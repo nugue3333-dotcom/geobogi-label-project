@@ -32,7 +32,8 @@ from .brand_assets import apply_window_icon, load_header_logo
 from .designer_clipboard import encode_objects, decode_objects, clone_objects
 from .barcode_layout import render_barcode_first, symbol_geometry, measure_barcode_first
 from .designer_print_dispatch import PrintSendResult, send_prepared_jobs
-from .label_media import read_label_size, save_label_size, outside_elements
+from .label_media import read_label_size, save_label_size, outside_elements, read_document_media, save_document_media
+from .media_geometry import logical_size, transform_image, needs_host_transform, ORIENTATIONS
 from .job_profile import data_profile, describe_profile, normalize_data_profile, profile_problem, workbook_sheets, default_sheet
 from .print_quantity import parse_print_quantity
 from .tool_icons import TOOL_ICON_NAMES, render_tool_icon
@@ -41,6 +42,7 @@ from .config import DEFAULTS
 from .config import SUPPORTED_BARCODE_TYPES as PRINT_SUPPORTED_BARCODE_TYPES
 from .config import SUPPORTED_MEDIA_HANDLING_BY_LANGUAGE
 from .config import load_config
+from .errors import ConfigError
 from .data_store import DB_HEADERS, LABEL_HEADERS, canonical_db_field, load_db_rows, load_db_source
 from .printers.network import send_raw as send_network_raw
 from .printers.windows_raw import send_raw as send_windows_raw
@@ -232,6 +234,10 @@ def _designer_print_job_context(config: object) -> dict[str, object]:
         target = str(getattr(printer, "windows_printer_name", ""))
     return {
         "source": "designer",
+        "media": {key: getattr(getattr(config, "label", None), key, None)
+                  for key in ("width_mm", "height_mm", "dpi", "gap_mm", "media_type",
+                              "offset_x_mm", "offset_y_mm", "gap_offset_mm", "feed_offset_mm")},
+        "orientation": str(getattr(printer, "print_orientation", "normal")),
         "mode": mode,
         "target": target,
         "language": str(getattr(printer, "language", "")),
@@ -292,7 +298,7 @@ def pyinstaller_bundle_dir() -> Path | None:
     return Path(str(bundle_dir)).resolve()
 
 
-def default_template(width_mm: int = DEFAULT_LABEL_WIDTH_MM, height_mm: int = DEFAULT_LABEL_HEIGHT_MM) -> dict[str, object]:
+def default_template(width_mm: int | float = DEFAULT_LABEL_WIDTH_MM, height_mm: int | float = DEFAULT_LABEL_HEIGHT_MM) -> dict[str, object]:
     return {
         "version": 1,
         "label": {"width_mm": width_mm, "height_mm": height_mm},
@@ -300,17 +306,24 @@ def default_template(width_mm: int = DEFAULT_LABEL_WIDTH_MM, height_mm: int = DE
     }
 
 
-def configured_label_size(config_path: str | Path) -> tuple[int, int]:
+def configured_label_size(config_path: str | Path) -> tuple[float, float]:
     try:
         config = load_config(config_path)
-        return config.label.width_mm, config.label.height_mm
+        return logical_size(config.label.width_mm, config.label.height_mm, config.printer.print_orientation)
     except Exception:
         return DEFAULT_LABEL_WIDTH_MM, DEFAULT_LABEL_HEIGHT_MM
 
 
 def default_template_from_config(config_path: str | Path) -> dict[str, object]:
     width_mm, height_mm = configured_label_size(config_path)
-    return default_template(width_mm, height_mm)
+    template = default_template(width_mm, height_mm)
+    try:
+        orientation = load_config(config_path).printer.print_orientation
+        if orientation != "normal":
+            template["label"]["print_orientation"] = orientation
+    except (OSError, ValueError, ConfigError):
+        return template
+    return template
 
 
 def ensure_blank_default_template(template_path: str | Path, config_path: str | Path) -> tuple[dict[str, object], Path | None]:
@@ -362,7 +375,7 @@ def _preview_code_value(value: str) -> str:
 def apply_configured_label_size(template: dict[str, object], config_path: str | Path) -> dict[str, object]:
     normalized = normalize_template(template)
     width_mm, height_mm = configured_label_size(config_path)
-    normalized["label"] = {"width_mm": width_mm, "height_mm": height_mm}
+    normalized["label"] = dict(default_template_from_config(config_path)["label"])
     return normalized
 
 
@@ -625,6 +638,11 @@ def normalize_template(template: dict[str, object]) -> dict[str, object]:
     height_mm = _normalize_label_mm(label.get("height_mm", DEFAULT_LABEL_HEIGHT_MM), DEFAULT_LABEL_HEIGHT_MM)  # type: ignore[union-attr]
     elements = template.get("elements") if isinstance(template.get("elements"), list) else []
     normalized = default_template(width_mm, height_mm)
+    if "print_orientation" in label:
+        orientation = str(label["print_orientation"])
+        if orientation not in ORIENTATIONS:
+            raise ValueError("도안의 인쇄 방향이 올바르지 않습니다.")
+        normalized["label"]["print_orientation"] = orientation
     normalized["elements"] = [_normalize_element(element) for element in elements if isinstance(element, dict)]
     if template.get("data_source"):
         normalized["data_source"] = normalize_data_profile(template["data_source"])
@@ -670,6 +688,8 @@ def _normalize_element(element: dict[str, object]) -> dict[str, object]:
     if element_type in TEXT_ELEMENT_TYPES | {"barcode", "qr"} and element.get("review_source"):
         normalized["review_source"] = str(element["review_source"])
         normalized["review_confirmed"] = bool(element.get("review_confirmed", False))
+        if element.get("ocr_analysis_rotation") in {0, 90, 180, 270}:
+            normalized["ocr_analysis_rotation"] = int(element["ocr_analysis_rotation"])
         if element.get("review_image_path"):
             normalized["review_image_path"] = str(element["review_image_path"])
     arrange = str(element.get("arrange") or ("behind" if element_type == "table" else "normal"))
@@ -755,7 +775,7 @@ def _fit_image_mm_size(image_size: tuple[int, int], max_width_mm: float, max_hei
 
 def _format_mm_value(value: object) -> str:
     number = _float_value(value, DEFAULT_LABEL_WIDTH_MM)
-    return f"{number:g}"
+    return str(number).removesuffix(".0")
 
 
 def _image_element_for_label(
@@ -1238,7 +1258,8 @@ def _tesseract_language(tessdata_dir: Path | None) -> str:
 
 
 def _prepare_ocr_image(image: Image.Image) -> Image.Image:
-    prepared = ImageOps.grayscale(_design_image_on_white(image))
+    from .ocr_orientation import clean_analysis_grid
+    prepared = clean_analysis_grid(_design_image_on_white(image))
     if prepared.width < 900:
         scale = max(2, min(5, round(900 / max(1, prepared.width))))
         prepared = prepared.resize((prepared.width * scale, prepared.height * scale), Image.Resampling.LANCZOS)
@@ -1724,6 +1745,11 @@ def _table_grid_from_image(image: Image.Image) -> dict[str, object] | None:
     if bottom >= height_px - edge_pad_y:
         bottom = height_px
 
+    # A detected outside rule is the table boundary. Do not turn the artwork's
+    # white margin into extra rows/columns of OCR cells.
+    if len(v_positions) >= 3 and len(h_positions) >= 3:
+        left, right = v_positions[0], v_positions[-1]
+        top, bottom = h_positions[0], h_positions[-1]
     col_positions = _complete_axis_boundaries(v_positions, left, right, min_gap=max(4, round(width_px * 0.01)))
     row_positions = _complete_axis_boundaries(h_positions, top, bottom, min_gap=max(4, round(height_px * 0.01)))
     if len(row_positions) < 3 or len(col_positions) < 3:
@@ -1755,6 +1781,14 @@ def _light_table_axis_lines(
     for index in range(count):
         dark_positions = [span for span in range(span_count) if value_at(index, span) <= threshold]
         if len(dark_positions) < span_count * min_dark_ratio:
+            continue
+        longest = run = 0
+        previous_dark = -2
+        for position in dark_positions:
+            run = run + 1 if position == previous_dark + 1 else 1
+            longest = max(longest, run)
+            previous_dark = position
+        if longest < span_count * .35:
             continue
         span_start = min(dark_positions)
         span_end = max(dark_positions)
@@ -1869,10 +1903,13 @@ def _table_cell_text_elements_from_image(
     col_positions = grid.get("cols")
     if not isinstance(image_size, tuple) or not isinstance(row_positions, list) or not isinstance(col_positions, list):
         return []
-    analysis = _analysis_grayscale_image(image, max_side=1200)
+    from .ocr_orientation import clean_analysis_grid
+    analysis = _analysis_grayscale_image(clean_analysis_grid(image), max_side=1200)
     pixels = analysis.load()
     source = image.convert("RGB")
-    known_table = _known_table_kind_from_grid(source, grid, base_dir=base_dir)
+    # Imported artwork must be transcribed from pixels, never completed from
+    # a hard-coded reference table with superficially similar headings.
+    known_table = None
     elements: list[dict[str, object]] = []
     for row_index in range(len(row_positions) - 1):
         for col_index in range(len(col_positions) - 1):
@@ -1970,13 +2007,11 @@ def _known_table_kind_from_grid(image: Image.Image, grid: dict[str, object], *, 
 
 
 def _ocr_table_cell_candidates(image: Image.Image, *, base_dir: Path | None = None) -> list[str]:
-    candidates: list[str] = []
-    for psm in ("6", "7", "11", "12", "13"):
-        text = _ocr_text_from_box(image, base_dir=base_dir, psm=psm) or ""
-        cleaned = _clean_table_cell_ocr_text(text)
-        if cleaned and cleaned not in candidates:
-            candidates.append(cleaned)
-    return candidates
+    from .ocr_orientation import best_cell_transcription
+    text, _confidence = best_cell_transcription(
+        image, lambda variant, **kwargs: _run_tesseract_stdout(variant, base_dir=base_dir, **kwargs))
+    cleaned = _clean_table_cell_ocr_text(text)
+    return [cleaned] if cleaned else []
 
 
 def _best_table_cell_text(candidates: list[str], row_index: int, col_index: int, *, known_table: str | None = None) -> str:
@@ -2049,6 +2084,42 @@ def _is_meaningful_design_text(text: str) -> bool:
 
 
 def _design_template_elements_from_image(
+    image: Image.Image,
+    label: dict[str, object],
+    *,
+    max_elements: int = 120,
+    base_dir: Path | None = None,
+) -> list[dict[str, object]]:
+    from .ocr_orientation import clean_analysis_grid, orientation_score, restore_elements
+
+    source = _design_image_on_white(image)
+    # Score bounded analysis copies in all cardinal directions. This works with
+    # the bundled kor+eng models and does not require optional osd.traineddata.
+    probe = source.copy()
+    probe.thumbnail((1200, 1200), Image.Resampling.LANCZOS)
+    probe = clean_analysis_grid(probe)
+    scores: dict[int, float] = {}
+    for angle in (0, 90, 180, 270):
+        result = _run_tesseract_stdout(
+            probe.rotate(angle, expand=True), base_dir=base_dir,
+            args=["--psm", "11", "tsv"], timeout_seconds=4,
+        )
+        scores[angle] = orientation_score(result[0]) if result else 0.0
+    angle = max(scores, key=scores.get)
+    # Do not rotate uncertain input or replace an equally plausible baseline.
+    if scores[angle] < 3 or scores[angle] < scores[0] * 1.25:
+        angle = 0
+    analysis_label = dict(label)
+    if angle in (90, 270):
+        analysis_label["width_mm"], analysis_label["height_mm"] = label["height_mm"], label["width_mm"]
+    oriented = source.rotate(angle, expand=True)
+    elements = _design_template_elements_upright(
+        oriented, analysis_label, max_elements=max_elements, base_dir=base_dir,
+    )
+    return restore_elements(elements, label, angle)
+
+
+def _design_template_elements_upright(
     image: Image.Image,
     label: dict[str, object],
     *,
@@ -3151,7 +3222,8 @@ class LabelDesignerApp(tk.Tk):
             if signature and signature != self.__dict__.get("_last_media_signature"):
                 self._last_media_signature = signature
                 try:
-                    width, height = read_label_size(self.config_path)
+                    media = read_document_media(self.config_path)
+                    width, height = media["width_mm"], media["height_mm"]
                     self._apply_shared_media_size(width, height)
                 except (OSError, ValueError) as exc:
                     self.status_var.set(f"용지 설정 확인 필요: {exc}")
@@ -3159,7 +3231,11 @@ class LabelDesignerApp(tk.Tk):
 
     def _apply_shared_media_size(self, width: int | float, height: int | float) -> bool:
         label = self.template["label"]
-        if float(label["width_mm"]) == float(width) and float(label["height_mm"]) == float(height):
+        orientation = (load_config(self.config_path).printer.print_orientation
+                       if self.__dict__.get("config_path") is not None and self.config_path.is_file()
+                       else str(label.get("print_orientation", "normal")))
+        if (float(label["width_mm"]) == float(width) and float(label["height_mm"]) == float(height)
+                and label.get("print_orientation", "normal") == orientation):
             return True
         outside = outside_elements(self.elements, float(width), float(height))
         self._record_history()
@@ -3167,7 +3243,9 @@ class LabelDesignerApp(tk.Tk):
         self._history_suspended += 1
         accepted = False
         try:
-            self.template["label"] = {"width_mm": width, "height_mm": height}
+            self.template["label"] = dict(self.template["label"], width_mm=width, height_mm=height)
+            if orientation != "normal" or "print_orientation" in previous:
+                self.template["label"]["print_orientation"] = orientation
             self._load_values_to_controls()
             self.redraw()
             self.update_idletasks()
@@ -3189,9 +3267,11 @@ class LabelDesignerApp(tk.Tk):
     def _resolve_document_media(self, template: dict[str, object]) -> dict[str, object] | None:
         if not self.__dict__.get("_media_watch_enabled") or not self.config_path.is_file():
             return template
-        width, height = read_label_size(self.config_path)
+        media = read_document_media(self.config_path)
+        width, height = media["width_mm"], media["height_mm"]
         label = template["label"]
-        if float(label["width_mm"]) == width and float(label["height_mm"]) == height:
+        if (float(label["width_mm"]) == width and float(label["height_mm"]) == height
+                and label.get("print_orientation", "normal") == media["print_orientation"]):
             return template
         choice = messagebox.askyesnocancel(
             "도안과 용지 규격 확인",
@@ -3200,11 +3280,11 @@ class LabelDesignerApp(tk.Tk):
         if choice is None:
             return None
         if choice:
-            save_label_size(self.config_path, label["width_mm"], label["height_mm"])
+            save_document_media(self.config_path, label)
             self._last_media_signature = self._media_signature()
         else:
             result = copy.deepcopy(template)
-            result["label"] = {"width_mm": width, "height_mm": height}
+            result["label"] = dict(media)
             outside = outside_elements(list(result["elements"]), width, height)
             if outside and not self._preview_outside_document(result, len(outside)):
                 return None
@@ -3245,8 +3325,8 @@ class LabelDesignerApp(tk.Tk):
         if not self.__dict__.get("_media_watch_enabled"):
             return True
         try:
-            width, height = read_label_size(self.config_path)
-            return self._apply_shared_media_size(width, height)
+            media = read_document_media(self.config_path)
+            return self._apply_shared_media_size(media["width_mm"], media["height_mm"])
         except (OSError, ValueError) as exc:
             messagebox.showwarning("용지 설정 확인", str(exc), parent=self)
             return False
@@ -3865,7 +3945,7 @@ class LabelDesignerApp(tk.Tk):
         label = self.template.get("label") if isinstance(self.template.get("label"), dict) else {}
         width = _normalize_label_mm(label.get("width_mm"), fallback_width)  # type: ignore[union-attr]
         height = _normalize_label_mm(label.get("height_mm"), fallback_height)  # type: ignore[union-attr]
-        self.template["label"] = {"width_mm": width, "height_mm": height}
+        self.template["label"] = dict(self.template["label"], width_mm=width, height_mm=height)
         width_var = self.__dict__.get("width_var")
         if width_var is not None:
             width_var.set(_format_mm_value(width))
@@ -7244,7 +7324,7 @@ class LabelDesignerApp(tk.Tk):
         except ValueError:
             messagebox.showerror("라벨 크기", "가로/세로를 숫자로 입력하세요.")
             return
-        self.template["label"] = {"width_mm": width, "height_mm": height}
+        self.template["label"] = dict(self.template["label"], width_mm=width, height_mm=height)
         self.redraw()
         self.status_var.set(f"라벨 크기를 {width:g}x{height:g}mm로 적용했습니다.")
 
@@ -8328,8 +8408,11 @@ class LabelDesignerApp(tk.Tk):
         label = self.template["label"]  # type: ignore[index]
         parser.set("data", "excel_file", str(out_dir / "designer_direct_queue.xlsx"))
         parser.set("data", "output_dir", str(out_dir))
-        parser.set("label", "width_mm", str(label["width_mm"]))  # type: ignore[index]
-        parser.set("label", "height_mm", str(label["height_mm"]))  # type: ignore[index]
+        orientation = str(label.get("print_orientation", "normal"))
+        physical_width, physical_height = logical_size(label["width_mm"], label["height_mm"], orientation)
+        parser.set("label", "width_mm", str(physical_width))
+        parser.set("label", "height_mm", str(physical_height))
+        parser.set("printer", "print_orientation", orientation)
         if barcode_type is not None and barcode_type in PRINT_SUPPORTED_BARCODE_TYPES:
             parser.set("barcode", "type", barcode_type)
         with config_path.open("w", encoding="utf-8") as config_file:
@@ -8367,7 +8450,6 @@ class LabelDesignerApp(tk.Tk):
         raise ValueError("printer.language must be slcs, tspl, or zpl.")
 
     def _render_logical_print_image(self, config, row):
-        from .media_geometry import logical_size
         dpi = config.label.dpi
         label = self.template["label"]
         size = (mm_to_dots(float(label["width_mm"]), dpi),
@@ -8389,7 +8471,7 @@ class LabelDesignerApp(tk.Tk):
             y = mm_to_dots(float(element.get("y", 0)), dpi)
             w = max(1, mm_to_dots(float(element.get("width", 1)), dpi))
             h = max(1, mm_to_dots(float(element.get("height", 1)), dpi))
-            if x < 0 or y < 0 or x + w > size[0] or y + h > size[1]:
+            if x < 0 or y < 0 or x+w > size[0] or y+h > size[1]:
                 raise ValueError("도트 변환 후 개체가 라벨 영역을 벗어납니다. 여백을 조정하세요.")
             if element.get("type") in {"barcode", "qr"}:
                 page.info["protected_bounds"].append((x, y, w, h))
@@ -8397,12 +8479,12 @@ class LabelDesignerApp(tk.Tk):
                 draw = ImageDraw.Draw(page)
                 thickness = _stroke_width_dots(element, dpi)
                 lx = _line_dot_x(x, w, thickness)
-                draw.line((lx, y, lx, y + h - 1), fill="black", width=thickness)
+                draw.line((lx, y, lx, y+h-1), fill="black", width=thickness)
                 continue
-            bitmap = self._render_element_bitmap(
-                dict(element, _render_dpi=dpi), row, w, h,
-                transparent=element.get("type") in STROKE_ELEMENT_TYPES,
-            )
+            # Native text/code/image bitmaps replace their complete rectangle,
+            # including white quiet zones. Only native stroke objects overlay.
+            bitmap = self._render_element_bitmap(dict(element, _render_dpi=dpi), row, w, h,
+                                                 transparent=element.get("type") in STROKE_ELEMENT_TYPES)
             rgba = bitmap.convert("RGBA")
             page.paste(rgba.convert("RGB"), (x, y), rgba.getchannel("A"))
         return page
@@ -8428,8 +8510,7 @@ class LabelDesignerApp(tk.Tk):
                 height_dot,
                 gap_dot,
                 str(getattr(config.label, "media_type", "gap")),  # type: ignore[attr-defined]
-                dpi,
-                getattr(config.label, "gap_offset_mm", None),
+                dpi, getattr(config.label, "gap_offset_mm", None),
                 getattr(config.label, "feed_offset_mm", None),
                 preserve_settings=config.printer.media_handling == "printer_default",
                 extended_stop=getattr(config.label, "bixolon_extended_stop", False),
@@ -8453,12 +8534,9 @@ class LabelDesignerApp(tk.Tk):
         width_dot = mm_to_dots(width_mm, dpi)
         height_dot = mm_to_dots(height_mm, dpi)
         parts = [
-            zebra_feed_command(
-                dpi,
-                getattr(config.label, "feed_offset_mm", None),
-                brand=getattr(config.printer, "brand", None),
-                model=getattr(config.printer, "model", ""),
-            ),
+            zebra_feed_command(dpi, getattr(config.label, "feed_offset_mm", None),
+                               brand=getattr(config.printer, "brand", None),
+                               model=getattr(config.printer, "model", "")),
             "^XA\n",
             "^CI28\n",
             print_orientation_command(
@@ -8504,14 +8582,11 @@ class LabelDesignerApp(tk.Tk):
         return b"".join(command for command in commands if command)
 
     @staticmethod
-    def _configured_tspl_media_command(config: object) -> str:
+    def _configured_tspl_media_command(config):
         from .templates import tspl_media_commands
-        return tspl_media_commands(
-            config.label.gap_mm,
-            config.label.media_type,
-            getattr(config.label, "gap_offset_mm", 0.0),
-            getattr(config.label, "feed_offset_mm", None),
-        )
+        return tspl_media_commands(config.label.gap_mm, config.label.media_type,
+                                            getattr(config.label, "gap_offset_mm", 0.0),
+                                            getattr(config.label, "feed_offset_mm", None))
 
     def _render_tspl_element(self, element: dict[str, object], row: dict[str, str], dpi: int, width_dot: int, height_dot: int, config: object) -> bytes:
         element = dict(element, _render_dpi=dpi)
@@ -9129,6 +9204,19 @@ class LabelDesignerApp(tk.Tk):
         return original_row
 
     def _render_preview_image_current_row(self) -> Image.Image:
+        config = self.__dict__.get("_preview_print_config")
+        config_path = self.__dict__.get("config_path")
+        if config is None and config_path is not None and config_path.is_file():
+            config = load_config(config_path)
+        if config is not None:
+            from dataclasses import replace
+            label = self.template["label"]
+            orientation = str(label.get("print_orientation", config.printer.print_orientation))
+            physical = logical_size(label["width_mm"], label["height_mm"], orientation)
+            preview_config = replace(config,
+                label=replace(config.label, width_mm=physical[0], height_mm=physical[1]),
+                printer=replace(config.printer, print_orientation=orientation))
+            return transform_image(self._render_logical_print_image(preview_config, self.preview_row), preview_config)
         label = self.template["label"]  # type: ignore[index]
         width = int(float(label["width_mm"]) * 8)  # type: ignore[index]
         height = int(float(label["height_mm"]) * 8)  # type: ignore[index]

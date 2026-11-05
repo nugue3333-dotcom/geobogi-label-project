@@ -246,8 +246,11 @@ def test_saved_template_preview_uses_active_config_dpi_and_print_geometry(tmp_pa
     print_bitmap = bitmap_from_command(command, "tspl").crop((
         0, 0, mm_to_dots(obj["width"], dpi), mm_to_dots(obj["height"], dpi)))
     preview = render_preview(template, {}, tmp_path)
-    preview_crop = preview.crop((16, 24, 416, 264)).convert("L").point(lambda p: 255 if p >= 128 else 0)
-    expected = print_bitmap.resize((400, 240), Image.Resampling.NEAREST).convert("L")
+    x, y = mm_to_dots(obj["x"], dpi), mm_to_dots(obj["y"], dpi)
+    width, height = mm_to_dots(obj["width"], dpi), mm_to_dots(obj["height"], dpi)
+    assert preview.size == (mm_to_dots(60, dpi), mm_to_dots(40, dpi))
+    preview_crop = preview.crop((x, y, x + width, y + height)).convert("L").point(lambda p: 255 if p >= 128 else 0)
+    expected = print_bitmap.convert("L")
     assert ImageChops.difference(preview_crop, expected).getbbox() is None
     stale_bitmap = direct_image(dict(obj, _render_dpi=203), 203).resize((400, 240), Image.Resampling.NEAREST).convert("L")
     assert ImageChops.difference(expected, stale_bitmap).getbbox() is not None

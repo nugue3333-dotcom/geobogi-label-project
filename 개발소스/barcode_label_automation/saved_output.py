@@ -22,7 +22,10 @@ def prepare_saved_output(args, config, *, dry_run: bool):
         raise ValueError("출력 도안이 변경되었습니다. 도안을 다시 선택하고 검증하세요.")
     template = load_template_file(source)
     label = template["label"]
-    if float(label["width_mm"]) != config.label.width_mm or float(label["height_mm"]) != config.label.height_mm:
+    from .media_geometry import logical_size
+    width, height = logical_size(config.label.width_mm, config.label.height_mm, config.printer.print_orientation)
+    if (float(label["width_mm"]) != width or float(label["height_mm"]) != height
+            or label.get("print_orientation", "normal") != config.printer.print_orientation):
         raise ValueError("도안과 공유 용지 설정의 크기가 다릅니다. 용지 설정과 실제 라벨을 확인하세요.")
     base_dir = Path(args.config).resolve().parent
     rules = template.get("value_rules", [])

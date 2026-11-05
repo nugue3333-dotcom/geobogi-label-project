@@ -420,7 +420,7 @@ def test_designer_clipboard_shared_paper_and_unlimited_quantity(tmp_path, monkey
         assert app.template_path == previous_path
         monkeypatch.setattr(label_designer_app.messagebox, 'askyesnocancel', lambda *_a, **_kw: False)
         app.open_template_path(path)
-        assert app.template['label'] == {'width_mm': 70, 'height_mm': 60}
+        assert app.template['label'] == {'width_mm': 70, 'height_mm': 60, 'print_orientation': 'normal'}
         assert path.read_bytes() == original_bytes
         assert app._has_unsaved_changes()
         app.undo()

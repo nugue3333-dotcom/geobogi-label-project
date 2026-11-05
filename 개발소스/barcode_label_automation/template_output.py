@@ -79,5 +79,7 @@ def render_preview(template: dict, row: dict, base_dir: Path):
     app = renderer(template, base_dir, row)
     config_path = Path(base_dir) / "config.ini"
     if config_path.is_file():
-        app.template.setdefault("label", {})["dpi"] = load_config(config_path).label.dpi
+        config = load_config(config_path)
+        app._preview_print_config = config
+        app.template.setdefault("label", {})["dpi"] = config.label.dpi
     return app.render_preview_image()

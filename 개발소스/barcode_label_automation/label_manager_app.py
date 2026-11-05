@@ -10,6 +10,7 @@ import subprocess
 import sys
 import queue
 import threading
+import tempfile
 import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
@@ -1635,7 +1636,7 @@ class LabelManagerApp(tk.Tk):
 
     def open_output_template(self, path: Path):
         from .label_designer_app import load_template_file
-        from .label_media import save_label_size
+        from .label_media import save_document_media, read_document_media
         if not self._confirm_replace_data("출력 도안 선택"):
             return False
         try:
@@ -1646,10 +1647,12 @@ class LabelManagerApp(tk.Tk):
                 raise ValueError("출력할 개체가 없는 도안입니다.")
             config = load_config(self.config_path)
             size = template["label"]
-            if float(size["width_mm"]) != config.label.width_mm or float(size["height_mm"]) != config.label.height_mm:
+            media = read_document_media(self.config_path)
+            if (float(size["width_mm"]) != media["width_mm"] or float(size["height_mm"]) != media["height_mm"]
+                    or size.get("print_orientation", "normal") != media["print_orientation"]):
                 if not messagebox.askyesno("도안 용지 크기", f"이 도안은 {size['width_mm']}×{size['height_mm']}mm입니다. 공유 용지 설정을 이 크기로 변경할까요? 프린터의 실제 라벨도 확인하세요.", parent=self):
                     return False
-                save_label_size(self.config_path, size["width_mm"], size["height_mm"])
+                save_document_media(self.config_path, size)
             profile = template.get("data_source", {})
             problem = profile_problem(profile)
             if profile and profile.get("path") and not problem:
@@ -1779,31 +1782,24 @@ class LabelManagerApp(tk.Tk):
                 caption = "첫 출력 대상 · 생성 값은 발급 전 예상값 · 번호를 소비하지 않습니다."
                 title = f"출력 미리보기 · {self.output_template_path.name}"
             else:
-                from .excel_reader import LabelRow, _source_fields
-                from .templates import render_auto_page
-                from .media_geometry import transform_image
-                row = _printable_rows_from_label_rows([rows[0]], self.label_headers)[0]
-                header_map = {name: i for i, name in enumerate(row)}
-                data = LabelRow(item_code=row.get("item_code", ""), item_name=row.get("item_name", ""),
-                                barcode=row.get("barcode", ""), lot_no=row.get("lot_no", ""),
-                                qty=1, print_qty=1, source_fields=_source_fields(header_map, row))
-                config = load_config(self.config_path)
-                page = render_auto_page(data, config.label.width_mm, config.label.height_mm, config.label.dpi,
-                                        config.barcode, config.printer.print_orientation, config.printer.language)
-                image = transform_image(page, config)
+                image = automatic_preview_image(rows[:1], self.label_headers, self.config_path)
                 caption = "자동 기본 배치 · 첫 출력 대상의 예상 모습입니다."
-                title = "출력 미리보기 · 자동 기본 배치"
+                title = "자동 기본 배치 미리보기"
             image.thumbnail((700, 650))
         except (ValueError, OSError, TypeError) as exc:
             messagebox.showerror("미리보기", str(exc), parent=self)
             return
+        self._show_output_preview(image, title, caption)
+
+    def _show_output_preview(self, image, title, note):
+        from PIL import ImageTk
         dialog = tk.Toplevel(self)
         dialog.title(title)
         picture = ImageTk.PhotoImage(image, master=dialog)
         preview = ttk.Label(dialog, image=picture, padding=20)
         preview.image = picture
         preview.pack()
-        ttk.Label(dialog, text=caption, padding=12).pack()
+        ttk.Label(dialog, text=note, padding=12).pack()
         ttk.Button(dialog, text="닫기", command=dialog.destroy).pack(pady=12)
         dialog.bind("<Escape>", lambda _event: dialog.destroy())
 
@@ -2366,6 +2362,27 @@ def _row_matches_query(row: dict[str, str], normalized_query: str) -> bool:
 
 def _normalize_search_text(value: object) -> str:
     return str(value).strip().casefold()
+
+
+def automatic_preview_image(rows, label_headers, config_path):
+    """Use the same queue conversion and physical raster as automatic printing."""
+    from PIL import Image
+    from .excel_reader import read_labels
+    from .templates import render_auto_page
+    from .media_geometry import transform_image
+    config = load_config(config_path)
+    with tempfile.TemporaryDirectory(prefix='chaeumlab-auto-preview-') as temporary:
+        path = Path(temporary)/'preview.xlsx'
+        save_label_rows(path, _printable_rows_from_label_rows(rows, label_headers))
+        labels = read_labels(path)
+    if not labels:
+        raise ValueError('미리보기할 출력 데이터가 없습니다.')
+    label, printer = config.label, config.printer
+    page = render_auto_page(labels[0], label.width_mm, label.height_mm, label.dpi,
+                            config.barcode, printer.print_orientation, printer.language)
+    # RAW bitmap output is monochrome. Show the same thresholded dots instead
+    # of a smoother image whose small text can differ from printed data.
+    return transform_image(page, config).convert('1', dither=Image.Dither.NONE).convert('RGB')
 
 
 def _printable_rows_from_label_rows(rows: list[dict[str, str]], label_headers: tuple[str, ...] = LABEL_HEADERS) -> list[dict[str, str]]:

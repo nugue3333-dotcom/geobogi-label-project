@@ -849,8 +849,8 @@ def test_table_design_template_creates_editable_table_and_bounded_text(monkeypat
     draw.text((218, 81), "RRC", fill="black")
 
     monkeypatch.setattr(
-        "barcode_label_automation.label_designer_app._ocr_text_from_box",
-        lambda *_args, **_kwargs: "셀 데이터",
+        "barcode_label_automation.label_designer_app._ocr_table_cell_candidates",
+        lambda *_args, **_kwargs: ["셀 데이터"],
     )
 
     label = {"width_mm": 58, "height_mm": 70}
