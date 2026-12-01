@@ -63,10 +63,21 @@ def save_label_size(path: Path, width: object, height: object) -> None:
     write_config_atomic(path, parser)
 
 
+def element_boundary_problem(element: dict, width: float, height: float) -> str:
+    x, y = (float(element.get(key, 0)) for key in ("x", "y"))
+    w, h = (float(element.get(key, 1)) for key in ("width", "height"))
+    if not all(math.isfinite(value) for value in (x, y, w, h)):
+        return "위치와 크기는 유한한 숫자여야 합니다."
+    if w <= 0 or h <= 0:
+        return "가로와 세로는 0mm보다 커야 합니다."
+    excess = [f"{side} {distance:.2f}mm" for side, distance in
+              (("왼쪽", -x), ("위쪽", -y), ("오른쪽", x + w - width), ("아래쪽", y + h - height))
+              if distance > .01]
+    return f"{', '.join(excess)} 초과." if excess else ""
+
+
 def outside_elements(elements: list[dict[str, object]], width: float, height: float) -> list[dict[str, object]]:
-    return [e for e in elements if float(e.get('x', 0)) < -.01 or float(e.get('y', 0)) < -.01
-            or float(e.get('x', 0)) + float(e.get('width', 1)) > width + .01
-            or float(e.get('y', 0)) + float(e.get('height', 1)) > height + .01]
+    return [element for element in elements if element_boundary_problem(element, width, height)]
 
 
 def read_document_media(path: Path) -> dict:

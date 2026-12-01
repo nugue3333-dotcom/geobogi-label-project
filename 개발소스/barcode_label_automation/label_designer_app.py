@@ -32,7 +32,7 @@ from .brand_assets import apply_window_icon, load_header_logo
 from .designer_clipboard import encode_objects, decode_objects, clone_objects
 from .barcode_layout import render_barcode_first, symbol_geometry, measure_barcode_first
 from .designer_print_dispatch import PrintSendResult, send_prepared_jobs
-from .label_media import read_label_size, save_label_size, outside_elements, read_document_media, save_document_media
+from .label_media import element_boundary_problem, read_label_size, save_label_size, outside_elements, read_document_media, save_document_media
 from .media_geometry import logical_size, transform_image, needs_host_transform, ORIENTATIONS
 from .job_profile import data_profile, describe_profile, normalize_data_profile, profile_problem, workbook_sheets, default_sheet
 from .print_quantity import parse_print_quantity
@@ -3249,11 +3249,7 @@ class LabelDesignerApp(tk.Tk):
             self._load_values_to_controls()
             self.redraw()
             self.update_idletasks()
-            accepted = not outside or messagebox.askyesno(
-                "라벨 크기 변경 확인",
-                f"새 규격 {width:g} × {height:g}mm 미리보기입니다.\n"
-                f"개체 {len(outside)}개가 용지 밖으로 나갑니다. 위치와 크기는 유지됩니다.\n"
-                "이 규격을 적용한 뒤 개체를 수정하시겠습니까?\n취소하면 기존 도안 규격을 유지합니다.", parent=self)
+            accepted = not outside or self._confirm_media_overflow(previous, width, height, outside)
             if not accepted:
                 self.template["label"] = previous
                 self._load_values_to_controls()
@@ -3262,6 +3258,58 @@ class LabelDesignerApp(tk.Tk):
             self._history_suspended -= 1
         self.redraw()
         self.status_var.set(f"용지 규격 {width:g} × {height:g}mm를 적용했습니다." if accepted else "용지 규격 적용 취소 · 현재 설정과 도안 규격이 달라 인쇄 전 확인이 필요합니다.")
+        return accepted
+
+    def _confirm_media_overflow(self, previous, width, height, outside) -> bool:
+        old_size = f"{previous['width_mm']:g} × {previous['height_mm']:g}mm"
+        summary = f"{old_size} → {width:g} × {height:g}mm"
+        details = [(index, element) for index, element in enumerate(self.elements, 1)
+                   if element in outside]
+        if self.__dict__.get("tk") is None:
+            return messagebox.askyesno("라벨 크기 변경 확인",
+                                       f"{summary}\n개체 {len(details)}개가 용지 밖으로 나갑니다.", parent=self)
+        dialog = tk.Toplevel(self)
+        dialog.title("라벨 크기 변경 확인")
+        dialog.transient(self)
+        body = ttk.Frame(dialog, padding=16)
+        body.pack(fill="both", expand=True)
+        ttk.Label(body, text=summary, style="Title.TLabel").pack(anchor="w")
+        ttk.Label(body, text="개체를 선택하면 도안에서 위치를 확인할 수 있습니다.").pack(anchor="w", pady=8)
+        listing = tk.Listbox(body, width=62, height=min(8, len(details)), exportselection=False)
+        listing.pack(fill="both", expand=True)
+        for number, element in details:
+            name = element.get("name") or element.get("type", "개체")
+            problem = element_boundary_problem(element, width, height)
+            listing.insert("end", f"{number}번 {name}  {problem}")
+        selected_id, selected_ids = self.selected_id, self.selected_ids
+
+        def highlight(_event=None):
+            selected = listing.curselection()
+            if selected:
+                self.selected_id = str(details[selected[0]][1]["id"])
+                self.selected_ids = {self.selected_id}
+                self.redraw()
+
+        accepted = False
+
+        def apply():
+            nonlocal accepted
+            accepted = True
+            dialog.destroy()
+
+        actions = ttk.Frame(body)
+        actions.pack(fill="x", pady=(12, 0))
+        ttk.Button(actions, text="취소", command=dialog.destroy).pack(side="right")
+        ttk.Button(actions, text="규격 적용 후 배치 수정", command=apply).pack(side="right", padx=8)
+        listing.bind("<<ListboxSelect>>", highlight)
+        listing.selection_set(0)
+        highlight()
+        dialog.bind("<Escape>", lambda _event: dialog.destroy())
+        dialog.grab_set()
+        listing.focus_set()
+        self.wait_window(dialog)
+        if not accepted:
+            self.selected_id, self.selected_ids = selected_id, selected_ids
         return accepted
 
     def _resolve_document_media(self, template: dict[str, object]) -> dict[str, object] | None:
@@ -3286,13 +3334,14 @@ class LabelDesignerApp(tk.Tk):
             result = copy.deepcopy(template)
             result["label"] = dict(media)
             outside = outside_elements(list(result["elements"]), width, height)
-            if outside and not self._preview_outside_document(result, len(outside)):
+            if outside and not self._preview_outside_document(result, label, outside):
                 return None
             return result
         return template
 
-    def _preview_outside_document(self, candidate: dict[str, object], count: int) -> bool:
+    def _preview_outside_document(self, candidate: dict[str, object], original_label: dict, outside: list) -> bool:
         previous_template, previous_elements = self.template, self.elements
+        previous_selection = self.selected_id, self.selected_ids
         self._history_suspended += 1
         try:
             self.template = candidate
@@ -3300,11 +3349,11 @@ class LabelDesignerApp(tk.Tk):
             self._load_values_to_controls()
             self.redraw()
             self.update_idletasks()
-            return messagebox.askyesno("용지 규격 확인",
-                f"현재 용지로 연 도안의 미리보기입니다. 개체 {count}개가 용지 밖으로 나갑니다.\n"
-                "이 상태로 열어 개체를 수정하시겠습니까?\n아니오를 누르면 도안 열기를 취소합니다.", parent=self)
+            label = candidate["label"]
+            return self._confirm_media_overflow(original_label, label["width_mm"], label["height_mm"], outside)
         finally:
             self.template, self.elements = previous_template, previous_elements
+            self.selected_id, self.selected_ids = previous_selection
             self._load_values_to_controls()
             self.redraw()
             self._history_suspended -= 1
@@ -3839,20 +3888,27 @@ class LabelDesignerApp(tk.Tk):
         try:
             rows = self.db_rows if self.data_source_path else [self.preview_row]
             rows, _job = self._generated_output_rows(rows, [1] * len(rows), reserve=False)
-            issues = validate_rows(self.template_payload(), rows, self.base_dir, dpi=load_config(self.config_path).label.dpi)
+            issues = validate_rows(self.template_payload(), rows, self.base_dir, dpi=load_config(self.config_path).label.dpi,
+                                   disconnected=not self.data_source_path)
         except (ValueError, OSError) as exc:
             messagebox.showerror("전체 데이터 검증", str(exc), parent=self)
             return
-        def navigate(issue):
-            if self.data_source_path and 0 < issue.row <= len(self.db_rows):
-                self._select_data_index(issue.row - 1, update_tree=True)
-            if 0 < issue.element <= len(self.elements):
-                self.selected_id = str(self.elements[issue.element - 1]["id"])
-                self.selected_ids = {self.selected_id}
-                self.redraw()
-                self.load_selected_properties()
-                self.open_element_editor(self.selected_element())
-        show_data_issues(self, issues, len(rows), navigate=navigate)
+        show_data_issues(self, issues, len(rows), navigate=lambda issue: self._navigate_output_issue(issue, select_db_row=True))
+
+    def _navigate_output_issue(self, issue, *, select_db_row=False) -> None:
+        if select_db_row and self.data_source_path and 0 < issue.row <= len(self.db_rows):
+            self._select_data_index(issue.row - 1, update_tree=True)
+        element_id = getattr(issue, "element_id", None)
+        if element_id:
+            element = next((e for e in self.elements if str(e.get("id")) == element_id), None)
+        else:
+            element = self.elements[issue.element - 1] if 0 < issue.element <= len(self.elements) else None
+        if element is not None:
+            self.selected_id = str(element["id"])
+            self.selected_ids = {self.selected_id}
+            self.redraw()
+            self.load_selected_properties()
+            self.open_element_editor(element)
 
     def disconnect_data_source(self) -> None:
         if getattr(self, "data_source_window", None) is not None:
@@ -7905,14 +7961,14 @@ class LabelDesignerApp(tk.Tk):
             messagebox.showwarning("인쇄할 내용 확인", "\n".join(issue.message for issue in issues))
             return
         from .profile_dialogs import show_data_issues
-        show_data_issues(self, issues, count)
+        show_data_issues(self, issues, count, navigate=self._navigate_output_issue)
 
     def _validation_dpi(self):
         config_path = self.__dict__.get("config_path")
         return (load_config(config_path).label.dpi if config_path is not None and config_path.is_file()
                 else int(self.template.get("label", {}).get("dpi", 203)))
 
-    def _validate_output_row(self, row: dict[str, str], *, row_number: int) -> None:
+    def _validate_output_row(self, row: dict[str, str], *, row_number: int, element_number: int | None = None) -> None:
         printable_elements = [element for element in self._drawing_elements() if bool(element.get("printable", True))]
         if not printable_elements:
             raise ValueError("출력 가능한 개체가 없습니다. 텍스트, 바코드, 도형 또는 그림을 먼저 추가하세요.")
@@ -7922,19 +7978,16 @@ class LabelDesignerApp(tk.Tk):
         label_height = float(label["height_mm"])  # type: ignore[index]
         has_renderable_content = False
         for element_index, element in enumerate(printable_elements, start=1):
+            if element_number is not None:
+                element_index = element_number
             element_type = str(element.get("type", "text"))
             if element.get("review_source") and not element.get("review_confirmed"):
                 raise ValueError(f"{element_index}번 도안 인식 값이 미확인입니다. '인식 값 전체 확인'에서 원본과 비교해 확인하세요.")
-            x_mm = float(element.get("x", 0))
-            y_mm = float(element.get("y", 0))
-            width_mm = float(element.get("width", 1))
-            height_mm = float(element.get("height", 1))
-            if (x_mm < -0.01 or y_mm < -0.01 or width_mm <= 0 or height_mm <= 0
-                    or x_mm + width_mm > label_width + 0.01
-                    or y_mm + height_mm > label_height + 0.01):
+            problem = element_boundary_problem(element, label_width, label_height)
+            if problem:
                 raise ValueError(
                     f"{element_index}번 개체가 라벨 {label_width:g}×{label_height:g}mm 경계를 벗어납니다. "
-                    "위치와 크기를 조정한 뒤 출력하세요."
+                    f"{problem} 위치와 크기를 조정한 뒤 출력하세요."
                 )
             if element_type in TEXT_ELEMENT_TYPES:
                 field = str(element.get("field", "")).strip()
@@ -7958,7 +8011,9 @@ class LabelDesignerApp(tk.Tk):
                 value = _designer_code_value(element, row)
                 code_type = _barcode_type(element)
                 dpi = self._validation_dpi()
-                source_w, source_h = _rotation_source_size(mm_to_dots(width_mm,dpi),mm_to_dots(height_mm,dpi),_element_rotation(element))
+                source_w, source_h = _rotation_source_size(
+                    mm_to_dots(float(element.get("width", 1)), dpi),
+                    mm_to_dots(float(element.get("height", 1)), dpi), _element_rotation(element))
                 try:
                     if code_type in BARCODE_2D_TYPES:
                         _render_2d_barcode_image(code_type,value,source_w,source_h,dict(element, _render_dpi=dpi))
@@ -8044,7 +8099,8 @@ class LabelDesignerApp(tk.Tk):
             validation_rows, _job = self._generated_output_rows(source_rows, [1] * len(source_rows), reserve=False)
             from .template_output import validate_rows
             from .profile_dialogs import show_data_issues
-            issues = validate_rows(self.template_payload(), validation_rows, self.base_dir, dpi=self._validation_dpi())
+            issues = validate_rows(self.template_payload(), validation_rows, self.base_dir,
+                                   dpi=self._validation_dpi(), disconnected=not self.data_source_path)
             if issues:
                 self._show_output_issues(issues, len(source_rows))
                 self.status_var.set(f"출력 전 검증: 수정할 항목 {len(issues)}건 · 전송하지 않았습니다.")

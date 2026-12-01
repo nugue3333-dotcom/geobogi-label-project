@@ -22,6 +22,7 @@ class DataIssue:
     element: int
     name: str
     message: str
+    element_id: str | None = None
 
 
 def renderer(template: dict, base_dir: Path, row: dict | None = None):
@@ -34,7 +35,7 @@ def renderer(template: dict, base_dir: Path, row: dict | None = None):
     return app
 
 
-def validate_rows(template: dict, rows: list[dict], base_dir: Path, *, dpi: int = 203) -> list[DataIssue]:
+def validate_rows(template: dict, rows: list[dict], base_dir: Path, *, dpi: int = 203, disconnected: bool = False) -> list[DataIssue]:
     from .label_designer_app import TEMPLATE_FIELD_RE
     app = renderer(template, base_dir)
     app.template.setdefault("label", {})["dpi"] = dpi
@@ -53,15 +54,23 @@ def validate_rows(template: dict, rows: list[dict], base_dir: Path, *, dpi: int 
             for item in element.get("gs1_elements", []):
                 if isinstance(item, dict) and item.get("source") == "db":
                     refs.add(str(item.get("field", "")))
+            element_id = str(element["id"]) if element.get("id") else None
             missing = sorted(ref for ref in refs if ref and ref not in row)
+            if disconnected and not missing:
+                missing = sorted(ref for ref in refs if ref and not str(row.get(ref, "")).strip())
+            if missing and disconnected:
+                issues.append(DataIssue(row_number, element_number, name,
+                    f"DB 연결이 해제되어 값이 비었습니다 ({', '.join(missing)}). "
+                    "개체의 데이터 원본에서 직접 입력하거나 상품 엑셀을 다시 연결하세요.", element_id))
+                continue
             if missing:
-                issues.append(DataIssue(row_number, element_number, name, "DB 열이 없습니다: " + ", ".join(missing) + " · 열 연결을 수정하세요."))
+                issues.append(DataIssue(row_number, element_number, name, "DB 열이 없습니다: " + ", ".join(missing) + " · 열 연결을 수정하세요.", element_id))
                 continue
             app.elements = [element]
             try:
-                app._validate_output_row(row, row_number=row_number)
+                app._validate_output_row(row, row_number=row_number, element_number=element_number)
             except (ValueError, OSError, TypeError) as exc:
-                issues.append(DataIssue(row_number, element_number, name, str(exc)))
+                issues.append(DataIssue(row_number, element_number, name, str(exc), element_id))
     return issues
 
 

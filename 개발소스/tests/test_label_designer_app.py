@@ -4041,3 +4041,26 @@ def test_designer_workbench_uses_a_print_layout_canvas_with_rulers():
     assert "radius=LABEL_CORNER_RADIUS" in source
     assert 'text="라벨디자이너"' in source
     assert 'RULER_BG = "#f7fafc"' in module_source
+
+
+def test_output_issues_keep_element_number_and_id(tmp_path):
+    from barcode_label_automation.template_output import validate_rows
+
+    first = dict(_element("text", "fixed", 5, 5, 15, 5), id="first")
+    overflow = dict(first, id="overflow", x=90)
+    bound = dict(first, id="bound", field="item_name")
+    template = {"label": {"width_mm": 100, "height_mm": 50},
+                "elements": [first, overflow, bound]}
+    issues = validate_rows(template, [{"item_name": ""}], tmp_path, disconnected=True)
+    assert [(issue.element, issue.element_id) for issue in issues] == [(2, "overflow"), (3, "bound")]
+    assert "2번 개체" in issues[0].message and "오른쪽 5.00mm" in issues[0].message
+    assert "직접 입력" in issues[1].message and "상품 엑셀을 다시 연결" in issues[1].message
+
+    app = LabelDesignerApp.__new__(LabelDesignerApp)
+    app.elements = [bound, first, overflow]
+    app.redraw = lambda: None
+    app.load_selected_properties = lambda: None
+    opened = []
+    app.open_element_editor = opened.append
+    app._navigate_output_issue(issues[0])
+    assert opened == [overflow]
