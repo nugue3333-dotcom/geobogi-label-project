@@ -198,21 +198,30 @@ def test_designer_dialog_actions_stay_visible_at_150_percent(
             "표",
         )
         main_action_labels = (
-            "상품 엑셀 연결",
-            "상품 선택",
-            "새 라벨",
+            "새로",
             "열기",
             "저장",
-            "실행취소",
-            "다시실행",
-            "좌우 가운데",
-            "상하 가운데",
-            "미리보기",
+            "DB",
             "인쇄",
+            "미리보기",
+            "자르기",
+            "복사",
+            "붙이기",
+            "삭제",
+            "취소",
+            "다시",
+            "텍스트",
+            "여러줄",
+            "바코드",
+            "2D",
+            "그림",
+            "박스",
+            "선",
+            "표",
         )
         main_actions: list[tk.Misc] = []
         for text in main_action_labels:
-            matches = _widgets_with_text(app, text)
+            matches = [widget for widget in _widgets_with_text(app._designer_toolbar, text) if widget.winfo_ismapped()]
             assert matches, f"메뉴를 찾을 수 없습니다: {text}"
             main_actions.extend(matches)
         _assert_visible_inside(app, *main_actions)
@@ -221,8 +230,9 @@ def test_designer_dialog_actions_stay_visible_at_150_percent(
         assert not _widgets_with_text(app, "선택 개체 편집")
         assert not _widgets_with_text(app, "정밀 편집")
         assert not _widgets_with_text(app, "편집·이동")
-        assert _only_widget(app, "인식 값 전체 확인").winfo_ismapped()
-        assert _only_widget(app, "상품 DB").winfo_ismapped()
+        assert not app._tools_card.winfo_ismapped()
+        assert not app._properties_card.winfo_ismapped()
+        app.toggle_side_panel("tools")
         tools_canvas = next(
             widget for widget in _descendants(app._tools_card)
             if isinstance(widget, tk.Canvas)
@@ -235,6 +245,7 @@ def test_designer_dialog_actions_stay_visible_at_150_percent(
             tools_canvas.yview_moveto(min(1.0, max(0.0, button.winfo_y() / scroll_height - 0.1)))
             _assert_visible_inside(app, button)
             _assert_text_not_clipped(button)
+        app.toggle_side_panel("tools")
 
         app.data_source_path = tmp_path / "barcode_db.xlsx"
         app.data_source_headers = ("barcode", "item_name")
@@ -353,7 +364,10 @@ def test_designer_clipboard_shared_paper_and_unlimited_quantity(tmp_path, monkey
     try:
         _settle(app)
         assert len(app._tool_icons) == 8
-        assert all(str(_only_widget(app, text).cget('image')) for text in ('텍스트', '여러 줄', '1D 바코드', '2D 코드', '그림', '박스', '선', '표'))
+        assert all(
+            any(str(widget.cget('image')) for widget in _widgets_with_text(app, text))
+            for text in ('텍스트', '여러 줄', '1D 바코드', '2D 코드', '그림', '박스', '선', '표')
+        )
         assert not _widgets_with_text(app, '크기 적용')
         assert any(isinstance(widget, ttk.Button) for widget in _widgets_with_text(app, '인쇄'))
         element = label_designer_app._element('text', '001234', 2, 2, 20, 5, field='barcode')
@@ -391,7 +405,7 @@ def test_designer_clipboard_shared_paper_and_unlimited_quantity(tmp_path, monkey
         assert app.template['label'] == {'width_mm': 70, 'height_mm': 60}
         assert '70' in app.media_summary_var.get()
         assert before == [(e['x'], e['y'], e['width'], e['height']) for e in app.elements]
-        monkeypatch.setattr(label_designer_app.messagebox, 'askyesno', lambda *_a, **_kw: False)
+        monkeypatch.setattr(app, '_confirm_media_overflow', lambda *_a, **_kw: False)
         save_label_size(tmp_path / 'config.ini', 10, 10)
         app._poll_printer_media()
         assert app.template['label'] == {'width_mm': 70, 'height_mm': 60}

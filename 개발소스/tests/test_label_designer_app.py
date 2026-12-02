@@ -1850,7 +1850,8 @@ def test_db_toolbar_reflows_in_narrow_window() -> None:
     source = inspect.getsource(LabelDesignerApp._build_canvas_toolbar)
     startup_source = inspect.getsource(LabelDesignerApp.__init__)
     shared = inspect.getsource(label_designer_app.build_command_bar)
-    assert '("열기", self.open_template, "Ribbon.TButton")' in source
+    assert '("열기", self.open_template)' in source
+    assert '"Classic.TButton"' in source
     assert "build_command_bar(parent" in source
     assert "button.winfo_reqwidth()" in shared
     assert "used + requested > width" in shared
@@ -1925,8 +1926,10 @@ def test_right_workspace_is_scrollable_on_small_screens() -> None:
 def test_main_workbench_keeps_a_small_canvas_request_between_side_panels() -> None:
     source = inspect.getsource(LabelDesignerApp._build_ui)
 
-    assert "body.columnconfigure(0, minsize=220)" in source
-    assert "body.columnconfigure(2, minsize=288)" in source
+    assert "body.columnconfigure(1, weight=1, minsize=240)" in source
+    assert "body.columnconfigure(3, minsize=56)" in source
+    assert "tools_card.grid_remove()" in source
+    assert "properties_card.grid_remove()" in source
     assert "if self.tools_panel_visible else 0" in source
     assert "if self.data_panel_visible else 0" in source
     assert "width=240" in source
@@ -4036,11 +4039,12 @@ def test_designer_workbench_uses_a_print_layout_canvas_with_rulers():
     source = inspect.getsource(LabelDesignerApp._build_ui) + inspect.getsource(LabelDesignerApp.redraw)
     module_source = Path(__file__).resolve().parents[1].joinpath("barcode_label_automation", "label_designer_app.py").read_text(encoding="utf-8")
 
-    assert "background=DESIGNER_BG" in source
+    assert "bg=DESIGNER_BG" in source
     assert "highlightbackground=WORKBENCH_BORDER" in source
     assert "radius=LABEL_CORNER_RADIUS" in source
-    assert 'text="라벨디자이너"' in source
-    assert 'RULER_BG = "#f7fafc"' in module_source
+    assert "textvariable=self.document_state_var" in source
+    assert "textvariable=self.printer_status_var" in source
+    assert 'RULER_BG = "#e8e4dc"' in module_source
 
 
 def test_output_issues_keep_element_number_and_id(tmp_path):

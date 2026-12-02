@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import copy
+import inspect
 import json
 import threading
 from configparser import ConfigParser
@@ -159,3 +160,70 @@ def test_font_registry_skips_missing_user_font_directory(tmp_path, monkeypatch):
     monkeypatch.setattr(designer_app, '_FONT_REGISTRY_CACHE', None)
 
     assert designer_app._font_registry()
+
+
+def test_designer_main_menu_has_seven_groups_and_nested_file_actions():
+    source = inspect.getsource(LabelDesignerApp._build_ui)
+    for title in ('파일', '편집', '객체', '데이터베이스', '설정', '보기', '도움말'):
+        assert f'("{title}", (' in source
+    assert '("인쇄", (' not in source
+    assert '("가져오기", (' in source
+    assert '("내보내기", (' in source
+    assert '("RFID", None)' in source
+    assert 'style="AlignToolbar.TFrame"' in source
+    assert 'textvariable=self.paper_status_var' in source
+
+
+def _fake_designer(elements):
+    from types import SimpleNamespace
+    app = LabelDesignerApp.__new__(LabelDesignerApp)
+    app.elements = elements
+    app.selected_id = str(elements[0]['id'])
+    app.selected_ids = {str(element['id']) for element in elements}
+    app.status_var = SimpleNamespace(set=lambda _value: None)
+    app.load_selected_properties = lambda: None
+    app.redraw = lambda: None
+    return app
+
+
+def test_designer_align_edges_and_rotate_selected():
+    elements = [
+        dict(_element('text', 'A', 2, 3, 10, 5), id='a'),
+        dict(_element('text', 'B', 20, 15, 8, 4), id='b'),
+    ]
+    app = _fake_designer(elements)
+    app.align_selected_right()
+    assert [element['x'] for element in elements] == [18, 20]
+    app.align_selected_bottom()
+    assert [element['y'] for element in elements] == [14, 15]
+    app.align_selected_top()
+    assert [element['y'] for element in elements] == [14, 14]
+    app.rotate_selected(90)
+    assert [element['rotation'] for element in elements] == [90, 90]
+    app.rotate_selected(-90)
+    assert [element['rotation'] for element in elements] == [0, 0]
+
+
+def test_designer_cut_only_deletes_after_successful_copy():
+    app = _fake_designer([dict(_element('text', 'A', 2, 3, 10, 5), id='a')])
+    deleted = []
+    app.delete_selected = lambda: deleted.append(True)
+    app.copy_selected = lambda: False
+    app.cut_selected()
+    assert deleted == []
+    app.copy_selected = lambda: True
+    app.cut_selected()
+    assert deleted == [True]
+
+
+def test_designer_toolbar_text_format_applies_to_selected_text():
+    from types import SimpleNamespace
+    element = dict(_element('text', '001234', 2, 3, 20, 5), id='a')
+    app = _fake_designer([element])
+    app.font_name_var = SimpleNamespace(get=lambda: 'Consolas')
+    app.font_var = SimpleNamespace(get=lambda: '14')
+    app.apply_toolbar_text_format(align='center')
+    assert element['font_name'] == 'Consolas'
+    assert element['font_size'] == 14
+    assert element['align'] == 'center'
+    assert element['text'] == '001234'
