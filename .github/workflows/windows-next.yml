@@ -18,9 +18,18 @@ jobs:
           python-version: '3.12'
       - run: python -m pip install -r requirements.txt
       - run: python -m pytest -q tests/test_designer_usability.py tests/test_barcode_data_integrity.py tests/test_print_progress.py tests/test_portable_project.py tests/test_media_engine_payload.py
-      - run: ./scripts/build_release_exes.ps1 -PythonPath (Get-Command python).Source -TestResult 'Focused Windows regression suite passed'
+      - name: Build six Windows applications
+        run: |
+          foreach ($spec in Get-ChildItem -Filter *.spec) {
+            python -m PyInstaller --clean --noconfirm $spec.FullName
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+          if (@(Get-ChildItem dist/*.exe).Count -ne 6) { throw 'Expected six executables' }
+      - name: Compile installer
+        run: |
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" installer/next.iss
       - uses: actions/upload-artifact@v4
         with:
-          name: chaeumlab-next-windows-executables
-          path: 개발소스/dist/*.exe
+          name: ChaeumLAB-Next-Setup
+          path: 개발소스/installer/output/Setup.exe
           if-no-files-found: error

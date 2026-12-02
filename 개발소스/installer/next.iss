@@ -1,0 +1,20 @@
+﻿[Setup]
+AppId=ChaeumLAB.LabelDesigner.Next
+AppName=채움랩 라벨디자이너 Next
+AppVersion=2026.12.02
+DefaultDirName={autopf}\ChaeumLAB\LabelDesigner Next
+DefaultGroupName=채움랩 라벨디자이너 Next
+OutputDir=output
+OutputBaseFilename=Setup
+WizardStyle=modern
+Compression=lzma2
+[Files]
+Source: "..\dist\*.exe"; DestDir: "{app}"
+Source: "..\assets\*"; DestDir: "{app}\assets"; Flags: recursesubdirs
+Source: "..\templates\*"; DestDir: "{app}\templates"; Flags: recursesubdirs
+Source: "..\config.example.ini"; DestDir: "{app}"; DestName: "config.ini"
+Source: "..\한눈에_사용안내.pdf"; DestDir: "{app}"
+[Icons]
+Name: "{group}\라벨디자이너"; Filename: "{app}\라벨디자이너.exe"
+Name: "{group}\출력 관리"; Filename: "{app}\라벨출력관리.exe"
+Name: "{group}\프린터 설정"; Filename: "{app}\프린터설정.exe"

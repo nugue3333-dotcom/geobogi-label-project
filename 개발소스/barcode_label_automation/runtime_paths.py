@@ -8,7 +8,7 @@ from pathlib import Path
 
 
 APP_DATA_VENDOR_DIR_NAME = "ChaeumLAB"
-APP_DATA_PRODUCT_DIR_NAME = "LabelPrint"
+APP_DATA_PRODUCT_DIR_NAME = "LabelPrintNext"
 LEGACY_APP_DATA_DIR_NAME = "GeobogiLabel"
 SEED_FILES = (
     "config.ini",
@@ -38,7 +38,6 @@ def runtime_base_dir(install_dir: Path | None = None) -> Path:
 
 def ensure_user_data_dir(install_dir: Path) -> Path:
     target = _local_app_data_dir()
-    _migrate_legacy_user_data(target)
     target.mkdir(parents=True, exist_ok=True)
     _copy_seed_files(install_dir, target)
     return target
