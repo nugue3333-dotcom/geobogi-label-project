@@ -205,22 +205,30 @@ def build_suite_menu_bar(
     - ``(label, callable, variable)``: check item
     """
 
-    def add_entries(menu: tk.Menu, entries: Sequence[tuple[str | None, object]]) -> None:
+    registry: dict[tuple[str, ...], tuple[tk.Menu, int]] = {}
+
+    def add_entries(menu: tk.Menu, entries: Sequence[tuple[str | None, object]], path: tuple[str, ...]) -> None:
         for entry in entries:
             label = entry[0]
             command = entry[1] if len(entry) > 1 else None
+            end = menu.index("end")
+            index = 0 if end is None else int(end) + 1
             if label is None:
                 menu.add_separator()
             elif isinstance(command, (list, tuple)):
                 submenu = tk.Menu(menu, tearoff=False)
-                add_entries(submenu, command)  # type: ignore[arg-type]
+                add_entries(submenu, command, (*path, label))  # type: ignore[arg-type]
                 menu.add_cascade(label=label, menu=submenu)
+                registry[(*path, label)] = (menu, index)
             elif len(entry) > 2:
                 menu.add_checkbutton(label=label, command=command, variable=entry[2])  # type: ignore[arg-type]
+                registry[(*path, label)] = (menu, index)
             elif command is None:
                 menu.add_command(label=label, state="disabled")
+                registry[(*path, label)] = (menu, index)
             else:
                 menu.add_command(label=label, command=command)  # type: ignore[arg-type]
+                registry[(*path, label)] = (menu, index)
 
     bar = ttk.Frame(parent, style="DesignerMenuBar.TFrame", padding=(4, 0))
     for title, entries in menus:
@@ -234,9 +242,10 @@ def build_suite_menu_bar(
             width=max(4, len(title) + 2),
         )
         menu = tk.Menu(button, tearoff=False)
-        add_entries(menu, entries)
+        add_entries(menu, entries, (title,))
         button.configure(menu=menu)
         button.pack(side="left", padx=(0, 2))
+    bar._menu_entries = registry  # type: ignore[attr-defined]
     return bar
 
 

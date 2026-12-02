@@ -23,7 +23,7 @@ YELLOW_DARK = (214, 158, 40, 255)
 GREEN = (61, 163, 93, 255)
 RED = (196, 52, 40, 255)
 
-_cache: dict[str, ImageTk.PhotoImage] = {}
+_cache: dict[tuple[int, str], ImageTk.PhotoImage] = {}
 
 
 def _canvas() -> tuple[Image.Image, ImageDraw.ImageDraw]:
@@ -81,6 +81,25 @@ def _draw(name: str) -> Image.Image:
         d.rectangle([14 * S, 5 * S, 16 * S, 9 * S], fill=GREY)
         d.rectangle([7 * S, 13 * S, 17 * S, 21 * S], fill=WHITE, outline=DARK, width=S)
         _lines(d, 9, 16, [6, 6])
+    elif name == "paper":
+        d.rectangle([4 * S, 5 * S, 20 * S, 19 * S], fill=WHITE, outline=BLUE, width=S)
+        for x in (7, 10, 13, 16):
+            d.line([(x * S, 5 * S), (x * S, 8 * S)], fill=GREY, width=S)
+        for y in (9, 12, 15):
+            d.line([(4 * S, y * S), (7 * S, y * S)], fill=GREY, width=S)
+        d.rectangle([9 * S, 10 * S, 17 * S, 16 * S], outline=GREEN, width=S)
+    elif name == "same_size":
+        d.rectangle([3 * S, 5 * S, 11 * S, 15 * S], fill=LIGHT, outline=BLUE, width=S)
+        d.rectangle([13 * S, 5 * S, 21 * S, 15 * S], fill=LIGHT, outline=BLUE, width=S)
+        d.line([(3 * S, 19 * S), (11 * S, 19 * S)], fill=RED, width=S)
+        d.line([(13 * S, 19 * S), (21 * S, 19 * S)], fill=RED, width=S)
+    elif name in ("rotate_left", "rotate_right"):
+        flip = name == "rotate_right"
+        def fx(x):
+            return (24 - x) * S if flip else x * S
+        d.rectangle([8 * S, 8 * S, 16 * S, 16 * S], fill=LIGHT, outline=BLUE, width=S)
+        d.arc([4 * S, 4 * S, 20 * S, 20 * S], 210 if flip else -30, 130 if flip else 50, fill=GREEN, width=2 * S)
+        d.polygon([(fx(4), 9 * S), (fx(9), 5 * S), (fx(9), 12 * S)], fill=GREEN)
     elif name == "db":
         d.ellipse([5 * S, 3 * S, 19 * S, 9 * S], fill=LIGHT, outline=BLUE, width=S)
         d.rectangle([5 * S, 6 * S, 19 * S, 18 * S], fill=(168, 198, 228, 255))
@@ -219,8 +238,22 @@ def _draw_text_align(d: ImageDraw.ImageDraw, kind: str) -> None:
         d.line([(x * S, y * S), ((x + w) * S, y * S)], fill=DARK, width=2 * S)
 
 
-def designer_icon(name: str) -> ImageTk.PhotoImage:
-    """Return a cached PhotoImage; the cache keeps Tk references alive."""
-    if name not in _cache:
-        _cache[name] = ImageTk.PhotoImage(_draw(name))
-    return _cache[name]
+def designer_icon(name: str, master: tk.Misc | None = None) -> ImageTk.PhotoImage:
+    """Return a PhotoImage bound to master's Tk interpreter.
+
+    A PhotoImage belongs to one interpreter: reusing a cached image after
+    its root was destroyed raises "image doesn't exist" in the next root,
+    so the cache is keyed per interpreter and validated before reuse.
+    """
+    key = (id(master.tk) if master is not None else 0, name)
+    cached = _cache.get(key)
+    if cached is not None and master is not None:
+        try:
+            if str(cached) not in master.tk.call("image", "names"):
+                cached = None
+        except tk.TclError:
+            cached = None
+    if cached is None:
+        cached = ImageTk.PhotoImage(_draw(name), master=master)
+        _cache[key] = cached
+    return cached

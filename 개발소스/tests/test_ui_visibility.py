@@ -198,34 +198,17 @@ def test_designer_dialog_actions_stay_visible_at_150_percent(
             "표",
         )
         main_action_labels = (
-            "새로",
-            "열기",
-            "저장",
-            "DB",
-            "인쇄",
-            "미리보기",
-            "자르기",
-            "복사",
-            "붙이기",
-            "삭제",
-            "취소",
-            "다시",
-            "텍스트",
-            "여러줄",
-            "바코드",
-            "2D",
-            "그림",
-            "박스",
-            "선",
-            "표",
+            "새로 만들기", "열기", "저장", "용지 설정", "데이터베이스", "인쇄", "미리보기",
+            "자르기", "복사", "붙이기", "삭제", "실행 취소", "다시 실행",
+            "텍스트", "여러줄 텍스트", "바코드", "2D 바코드", "그림", "박스", "선", "표",
+            "확대", "축소",
         )
-        main_actions: list[tk.Misc] = []
-        for text in main_action_labels:
-            matches = [widget for widget in _widgets_with_text(app._designer_toolbar, text) if widget.winfo_ismapped()]
-            assert matches, f"메뉴를 찾을 수 없습니다: {text}"
-            main_actions.extend(matches)
-        _assert_visible_inside(app, *main_actions)
-        _assert_text_not_clipped(*main_actions)
+        icon_buttons = [
+            widget for widget in _descendants(app._designer_toolbar)
+            if getattr(widget, "_tooltip_text", None) in main_action_labels and widget.winfo_ismapped()
+        ]
+        assert {widget._tooltip_text for widget in icon_buttons} == set(main_action_labels)
+        _assert_visible_inside(app, *icon_buttons)
         assert not _widgets_with_text(app, "개체 속성")
         assert not _widgets_with_text(app, "선택 개체 편집")
         assert not _widgets_with_text(app, "정밀 편집")
@@ -252,13 +235,14 @@ def test_designer_dialog_actions_stay_visible_at_150_percent(
         app.db_rows = [{"barcode": "001234", "item_name": "대형 글꼴 테스트"}]
         app.preview_row = app.db_rows[0]
         app.open_data_source_window()
-        data_dialog = _window_with_title(app, "데이터 소스 선택")
+        data_dialog = _window_with_title(app, "레코드 선택")
         _assert_visible_inside(
             data_dialog,
             _only_widget(data_dialog, "전체 선택"),
             _only_widget(data_dialog, "선택 해제"),
             _only_widget(data_dialog, "새로고침"),
-            _only_widget(data_dialog, "선택 완료"),
+            _only_widget(data_dialog, "적용"),
+            _only_widget(data_dialog, "취소"),
         )
         app.close_data_source_window()
 
@@ -369,7 +353,7 @@ def test_designer_clipboard_shared_paper_and_unlimited_quantity(tmp_path, monkey
             for text in ('텍스트', '여러 줄', '1D 바코드', '2D 코드', '그림', '박스', '선', '표')
         )
         assert not _widgets_with_text(app, '크기 적용')
-        assert any(isinstance(widget, ttk.Button) for widget in _widgets_with_text(app, '인쇄'))
+        assert any(getattr(widget, '_tooltip_text', None) == '인쇄' for widget in _descendants(app))
         element = label_designer_app._element('text', '001234', 2, 2, 20, 5, field='barcode')
         app.elements = [element]
         app.selected_id = element['id']

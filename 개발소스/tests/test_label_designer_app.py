@@ -2015,19 +2015,19 @@ def test_primary_print_routes_by_db_connection(tmp_path) -> None:
     assert calls == ["plain:True", "selected:True"]
 
 
-def test_ctrl_p_invokes_primary_print_route() -> None:
+def test_ctrl_p_opens_print_dialog() -> None:
     app = LabelDesignerApp.__new__(LabelDesignerApp)
     bindings: dict[str, object] = {}
     calls: list[str] = []
     app.config = lambda **_values: None
     app.bind_all = lambda sequence, callback: bindings.__setitem__(sequence, callback)
-    app.run_primary_print = lambda: calls.append("primary")
+    app.open_print_dialog = lambda: calls.append("print-dialog")
 
     app._build_menu()
     result = bindings["<Control-p>"](None)
 
     assert result == "break"
-    assert calls == ["primary"]
+    assert calls == ["print-dialog"]
 
 
 def test_every_exposed_windows_font_face_strict_loads() -> None:
