@@ -164,12 +164,12 @@ def test_font_registry_skips_missing_user_font_directory(tmp_path, monkeypatch):
 
 def test_designer_main_menu_has_seven_groups_and_nested_file_actions():
     source = inspect.getsource(LabelDesignerApp._build_ui)
-    for title in ('파일', '편집', '객체', '데이터베이스', '설정', '보기', '도움말'):
+    for title in ('파일(F)', '편집(E)', '객체(O)', '데이터베이스(D)', '설정(S)', '보기(V)', '도움말(H)'):
         assert f'("{title}", (' in source
     assert '("인쇄", (' not in source
     assert '("가져오기", (' in source
-    assert '("내보내기", (' in source
-    assert '("RFID", None)' in source
+    assert '("내보내기...", (' in source
+    assert '("RFID(F)", None)' in source
     assert 'style="AlignToolbar.TFrame"' in source
     assert 'textvariable=self.paper_status_var' in source
 

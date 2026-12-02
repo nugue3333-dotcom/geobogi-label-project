@@ -2434,7 +2434,7 @@ class LabelDesignerApp(tk.Tk):
         elif self._initial_template_notice:
             status_text = "기존 기본 템플릿 디자인을 복구 파일로 보존했습니다."
         self.status_var = tk.StringVar(value=status_text)
-        self.zoom_display_var = tk.StringVar(value="화면 맞춤")
+        self.zoom_display_var = tk.StringVar(value="100%")
         self.sample_var = tk.StringVar()
         self.data_search_var = tk.StringVar()
         self.data_search_hint_var = tk.StringVar(value="품목명, 바코드, 상품코드, 판매가 등 DB 전체 검색")
@@ -2633,114 +2633,105 @@ class LabelDesignerApp(tk.Tk):
 
     def _build_ui(self) -> None:
         menus = (
-            ("파일", (
-                ("새로 만들기  Ctrl+N", self.new_label),
-                ("열기  Ctrl+O", self.open_template),
-                ("저장  Ctrl+S", self.save_template),
-                ("다른 이름으로 저장  Ctrl+Shift+S", self.save_template_as),
+            ("파일(F)", (
+                ("새로 만들기(N)", self.new_label, "new", "Ctrl+N"),
+                ("열기(O)...", self.open_template, "open", "Ctrl+O"),
+                ("저장(S)", self.save_template, "save", "Ctrl+S"),
+                ("다른 이름으로 저장(A)...", self.save_template_as, None, "Ctrl+Shift+S"),
                 (None, None),
-                ("인쇄  Ctrl+P", self.open_print_dialog),
+                ("인쇄(P)...", self.open_print_dialog, "print", "Ctrl+P"),
                 ("가져오기", (
-                    ("JSON 파일 읽기", self.open_template),
+                    ("JSON 파일 읽기", self.open_template, "open"),
+                    (None, None),
                     ("도안 불러오기", self.add_label_image_element),
                     ("도안 적용", self.start_apply_design_template),
                     ("인식 값 전체 확인", self.open_ocr_review_dialog),
                     (None, None),
                     ("이동 프로젝트 가져오기", self.import_project),
                 )),
-                ("내보내기", (
+                ("내보내기...", (
                     ("프린터 코드 템플릿", lambda: self.run_output_test(send_to_printer=False)),
                     ("JSON 파일 저장", self.save_template_as),
                     ("이미지 파일", self.export_preview_png),
                     (None, None),
                     ("이동 프로젝트 내보내기", self.export_project),
                 )),
+                (None, None),
                 ("최근에 사용한 파일", self.open_recent_template),
                 (None, None),
-                ("끝내기", self.request_close),
+                ("끝내기(X)", self.request_close),
             )),
-            ("편집", (
-                ("잘라내기  Ctrl+X", self.cut_selected),
-                ("복사  Ctrl+C", self.copy_selected),
-                ("붙여넣기  Ctrl+V", self.paste_objects),
-                ("삭제  Delete", self.delete_selected),
+            ("편집(E)", (
+                ("잘라내기(T)", self.cut_selected, "cut"),
+                ("복사(C)", self.copy_selected, "copy"),
+                ("붙여넣기(P)", self.paste_objects, "paste"),
+                ("삭제(D)", self.delete_selected, "delete"),
                 (None, None),
-                ("실행 취소  Ctrl+Z", self.undo),
-                ("다시 실행  Ctrl+Y", self.redo),
+                ("실행 취소(U)", self.undo, "undo"),
+                ("다시 실행(R)", self.redo, "redo"),
                 (None, None),
                 ("순서", (
-                    ("앞으로", lambda: self.reorder_selected(1)),
-                    ("뒤로", lambda: self.reorder_selected(-1)),
-                    ("맨앞", lambda: self.reorder_selected_to(True)),
-                    ("맨뒤", lambda: self.reorder_selected_to(False)),
+                    ("앞으로 가져오기", lambda: self.reorder_selected(1), "copy"),
+                    ("뒤로 보내기", lambda: self.reorder_selected(-1), "copy"),
+                    ("맨 앞으로 가져오기", lambda: self.reorder_selected_to(True), "copy"),
+                    ("맨 뒤로 보내기", lambda: self.reorder_selected_to(False), "copy"),
                 )),
                 ("맞춤", (
-                    ("좌", self.align_selected_left),
-                    ("우", self.align_selected_right),
-                    ("상", self.align_selected_top),
-                    ("하", self.align_selected_bottom),
-                    ("가로가운데", self.center_selected),
-                    ("세로가운데", self.center_selected_vertically),
+                    ("왼쪽 맞춤", self.align_selected_left, "align_left"),
+                    ("오른쪽 맞춤", self.align_selected_right, "align_right"),
+                    ("위쪽 맞춤", self.align_selected_top, "align_top"),
+                    ("아래쪽 맞춤", self.align_selected_bottom, "align_bottom"),
+                    ("가로 가운데 맞춤", self.center_selected, "align_center_h"),
+                    ("세로 가운데 맞춤", self.center_selected_vertically, "align_center_v"),
                 )),
+                (None, None),
                 ("점선에 맞추기", lambda: None, self.snap_to_grid_var),
                 ("줄자에 맞추기", lambda: None, self.snap_to_ruler_var),
                 (None, None),
-                ("복제  Ctrl+D", self.duplicate_selected),
+                ("복제", self.duplicate_selected),
                 ("그룹 묶기", self.group_selected),
                 ("그룹 해제", self.ungroup_selected),
                 ("잠금/해제", self.toggle_lock_selected),
             )),
-            ("객체", (
-                ("텍스트", lambda: self.add_element("text")),
-                ("멀티라인 텍스트", lambda: self.add_element("multiline_text")),
-                ("바코드", lambda: self.add_element("barcode")),
-                ("2D 코드", lambda: self.add_barcode_element("qr")),
-                ("선", lambda: self.add_element("line")),
-                ("사각형", lambda: self.add_element("box")),
-                ("원형", None),
-                ("그림", self.add_image_element),
-                ("RFID", None),
+            ("객체(O)", (
+                ("텍스트(T)", lambda: self.add_element("text"), "text"),
+                ("멀티라인 텍스트(M)", lambda: self.add_element("multiline_text"), "multiline"),
+                ("바코드(B)", lambda: self.add_element("barcode"), "barcode"),
+                ("선(L)", lambda: self.add_element("line"), "line"),
+                ("사각형(R)", lambda: self.add_element("box"), "box"),
+                ("원형(E)", lambda: self.add_element("box"), "circle"),
+                ("그림(P)", self.add_image_element, "image"),
+                ("RFID(F)", None),
                 (None, None),
-                ("좌 90도 회전", lambda: self.rotate_selected(-90)),
-                ("우 90도 회전", lambda: self.rotate_selected(90)),
+                ("왼쪽으로 90도 회전", lambda: self.rotate_selected(-90), "rotate_left"),
+                ("오른쪽으로 90도 회전", lambda: self.rotate_selected(90), "rotate_right"),
             )),
-            ("데이터베이스", (
-                ("DB 연결하기", self.connect_data_source_async),
-                ("DB 연결끊기", lambda: self.disconnect_data_source(confirm=True)),
-                ("레코드 선택", self.open_data_source_window),
+            ("데이터베이스(D)", (
+                ("DB 연결하기(C)", self.connect_data_source_async),
+                ("DB 연결끊기(D)", lambda: self.disconnect_data_source(confirm=True)),
+                ("레코드 선택...", self.open_data_source_window),
                 ("스캔자동인쇄", self.open_scan_auto_print),
-                (None, None),
-                ("반복 출력", self.open_output_workspace),
             )),
-            ("설정", (
-                ("용지 설정", self.open_paper_settings),
-                ("프린터 설정", self.open_printer_settings),
-                (None, None),
-                ("고급 값 생성 규칙", self.edit_value_rules),
-                ("번호 발급 초기화", self.reset_value_sequence),
+            ("설정(S)", (
+                ("용지 설정(G)", self.open_paper_settings),
             )),
-            ("보기", (
-                ("줄자", self.redraw, self.show_rulers_var),
-                ("점선", self.redraw, self.show_grid_var),
+            ("보기(V)", (
+                ("줄자(R)", self.redraw, self.show_rulers_var),
+                ("점선(G)", self.redraw, self.show_grid_var),
                 (None, None),
-                ("확대", lambda: self.change_zoom(1)),
-                ("축소", lambda: self.change_zoom(-1)),
-                ("100% 크기", self.zoom_100),
-                ("높이에 맞춤", lambda: self.fit_zoom_axis("height")),
-                ("너비에 맞춤", lambda: self.fit_zoom_axis("width")),
-                ("화면 맞춤", self.fit_zoom),
-                (None, None),
-                ("도구 패널 표시/숨기기", lambda: self.toggle_side_panel("tools")),
-                ("DB 패널 표시/숨기기", lambda: self.toggle_side_panel("data")),
+                ("확대(I)", lambda: self.change_zoom(1), "zoom_in"),
+                ("축소(O)", lambda: self.change_zoom(-1), "zoom_out"),
+                ("100% 크기(1)", self.zoom_100),
+                ("높이에 맞춤(F)", lambda: self.fit_zoom_axis("height")),
+                ("너비에 맞춤(W)", lambda: self.fit_zoom_axis("width")),
             )),
-            ("도움말", (
-                ("정보", self.show_app_info),
-                ("언어", (
+            ("도움말(H)", (
+                ("정보(A)...", self.show_app_info, "zoom_fit"),
+                ("언어(L)", (
                     ("한국어", None),
                 )),
                 (None, None),
                 ("고객용 매뉴얼", self.open_customer_manual),
-                ("다른 프로그램 도안 가져오기", self.show_bartender_migration_help),
             )),
         )
         self.suite_menu_bar = build_suite_menu_bar(self, menus)
@@ -2927,14 +2918,12 @@ class LabelDesignerApp(tk.Tk):
 
         footer = ttk.Frame(self, style="DesignerStatusBar.TFrame", padding=(8, 4))
         footer.pack(fill="x")
-        ttk.Label(footer, textvariable=self.status_var, style="DesignerStatus.TLabel").pack(side="left", fill="x", expand=True)
-        ttk.Label(footer, textvariable=self.printer_status_var, style="DesignerStatus.TLabel").pack(side="left", padx=(12, 0))
-        ttk.Label(footer, textvariable=self.paper_status_var, style="DesignerStatus.TLabel").pack(side="left", padx=(12, 0))
+        ttk.Label(footer, textvariable=self.printer_status_var, style="DesignerStatus.TLabel").pack(side="left")
+        ttk.Separator(footer, orient="vertical").pack(side="left", fill="y", padx=12, pady=1)
+        ttk.Label(footer, textvariable=self.paper_status_var, style="DesignerStatus.TLabel").pack(side="left")
+        ttk.Label(footer, textvariable=self.status_var, style="DesignerStatus.TLabel").pack(side="left", padx=(16, 0))
         ttk.Label(footer, textvariable=self.db_status_var, style="DesignerStatus.TLabel").pack(side="left", padx=(12, 0))
-        ttk.Button(footer, text="화면 맞춤", command=self.fit_zoom, style="Classic.TButton").pack(side="right", padx=(12, 0))
-        ttk.Button(footer, text="+", command=lambda: self.change_zoom(1), style="Classic.TButton", width=3).pack(side="right", padx=(4, 0))
-        ttk.Label(footer, textvariable=self.zoom_display_var, style="DesignerStatus.TLabel").pack(side="right", padx=(8, 0))
-        ttk.Button(footer, text="−", command=lambda: self.change_zoom(-1), style="Classic.TButton", width=3).pack(side="right", padx=(4, 0))
+        ttk.Label(footer, textvariable=self.zoom_display_var, style="DesignerStatus.TLabel").pack(side="right")
         self._refresh_designer_status(load_printer=True)
 
     def show_app_info(self) -> None:
@@ -2951,8 +2940,7 @@ class LabelDesignerApp(tk.Tk):
         ttk.Label(frame, text=f"버전 {APP_VERSION}", style="Dialog.TLabel").grid(row=2, column=0, pady=(10, 22))
         buttons = ttk.Frame(frame, style="Dialog.TFrame")
         buttons.grid(row=3, column=0)
-        ttk.Button(buttons, text="매뉴얼 열기", command=self.open_customer_manual, style="Dialog.TButton").pack(side="left", padx=(0, 6))
-        confirm = ttk.Button(buttons, text="확인", command=dialog.destroy, style="DialogPrimary.TButton")
+        confirm = ttk.Button(buttons, text="확인", command=dialog.destroy, style="DialogPrimary.TButton", width=18)
         confirm.pack(side="left")
         dialog.bind("<Escape>", lambda _event: dialog.destroy())
         dialog.bind("<Return>", lambda _event: dialog.destroy())
@@ -2973,23 +2961,22 @@ class LabelDesignerApp(tk.Tk):
         history_index = int(self.__dict__.get("_history_index", 0))
         db_connected = self.__dict__.get("data_source_path") is not None
         states: dict[tuple[str, ...], bool] = {
-            ("편집", "잘라내기  Ctrl+X"): bool(unlocked),
-            ("편집", "복사  Ctrl+C"): bool(selected),
-            ("편집", "삭제  Delete"): bool(unlocked),
-            ("편집", "실행 취소  Ctrl+Z"): history_index > 0,
-            ("편집", "다시 실행  Ctrl+Y"): history_index < len(history) - 1,
-            ("편집", "순서"): bool(selected),
-            ("편집", "맞춤"): bool(unlocked),
-            ("편집", "복제  Ctrl+D"): bool(selected),
-            ("편집", "그룹 묶기"): len(selected) >= 2,
-            ("편집", "그룹 해제"): bool(selected),
-            ("편집", "잠금/해제"): bool(selected),
-            ("객체", "좌 90도 회전"): bool(unlocked),
-            ("객체", "우 90도 회전"): bool(unlocked),
-            ("데이터베이스", "DB 연결끊기"): db_connected,
-            ("데이터베이스", "레코드 선택"): db_connected,
-            ("데이터베이스", "스캔자동인쇄"): db_connected,
-            ("데이터베이스", "반복 출력"): bool(self.__dict__.get("elements")),
+            ("편집(E)", "잘라내기(T)"): bool(unlocked),
+            ("편집(E)", "복사(C)"): bool(selected),
+            ("편집(E)", "삭제(D)"): bool(unlocked),
+            ("편집(E)", "실행 취소(U)"): history_index > 0,
+            ("편집(E)", "다시 실행(R)"): history_index < len(history) - 1,
+            ("편집(E)", "순서"): bool(selected),
+            ("편집(E)", "맞춤"): bool(unlocked),
+            ("편집(E)", "복제"): bool(selected),
+            ("편집(E)", "그룹 묶기"): len(selected) >= 2,
+            ("편집(E)", "그룹 해제"): bool(selected),
+            ("편집(E)", "잠금/해제"): bool(selected),
+            ("객체(O)", "왼쪽으로 90도 회전"): bool(unlocked),
+            ("객체(O)", "오른쪽으로 90도 회전"): bool(unlocked),
+            ("데이터베이스(D)", "DB 연결끊기(D)"): db_connected,
+            ("데이터베이스(D)", "레코드 선택..."): db_connected,
+            ("데이터베이스(D)", "스캔자동인쇄"): db_connected,
         }
         for path, enabled in states.items():
             entry = registry.get(path)
@@ -3181,58 +3168,108 @@ class LabelDesignerApp(tk.Tk):
         dialog.grab_set()
 
     def open_print_dialog(self) -> None:
-        """Label print window; the actual send path stays run_primary_print."""
+        """Print dialog (report R09)."""
         dialog = tk.Toplevel(self)
-        dialog.title("라벨 인쇄")
+        dialog.title("인쇄")
         classic_dialog_window(dialog)
-        set_initial_window_size(dialog, preferred_width=520, preferred_height=430, minimum_width=440, minimum_height=380)
+        set_initial_window_size(dialog, preferred_width=620, preferred_height=700, minimum_width=520, minimum_height=600)
         dialog.transient(self)
         dialog.resizable(False, False)
         body = ttk.Frame(dialog, style="Dialog.TFrame", padding=16)
         body.pack(fill="both", expand=True)
-        body.columnconfigure(1, weight=1)
+        body.columnconfigure(0, weight=1)
         db_connected = self.data_source_path is not None
-        checked = len(self.selected_data_indexes)
-        range_text = f"체크 행 {checked}건" if db_connected else "현재 라벨"
         has_rules = bool(self.template.get("value_rules"))
         copies_var = tk.StringVar(value=str(self.preview_row.get("print_qty", "1") or "1"))
-        ttk.Label(body, text="프린터", style="Dialog.TLabel").grid(row=0, column=0, sticky="w", pady=5)
-        printer_row = ttk.Frame(body, style="Dialog.TFrame")
-        printer_row.grid(row=0, column=1, sticky="ew", pady=5)
-        ttk.Label(printer_row, textvariable=self.printer_status_var, style="Dialog.TLabel").pack(side="left")
-        ttk.Button(printer_row, text="설정", command=self.open_printer_settings, style="Dialog.TButton").pack(side="right")
-        ttk.Label(body, text="범위", style="Dialog.TLabel").grid(row=1, column=0, sticky="w", pady=5)
-        range_row = ttk.Frame(body, style="Dialog.TFrame")
-        range_row.grid(row=1, column=1, sticky="ew", pady=5)
-        ttk.Label(range_row, text=range_text, style="Dialog.TLabel").pack(side="left")
-        if db_connected:
-            ttk.Button(range_row, text="레코드 선택", command=self.open_data_source_window, style="Dialog.TButton").pack(side="right")
-        ttk.Label(body, text="사본 수", style="Dialog.TLabel").grid(row=2, column=0, sticky="w", pady=5)
-        ttk.Spinbox(
-            body, textvariable=copies_var, from_=1, to=9999, width=10,
-            state="disabled" if has_rules else "normal",
-        ).grid(row=2, column=1, sticky="w", pady=5)
-        ttk.Label(body, text="매수 필드", style="Dialog.TLabel").grid(row=3, column=0, sticky="w", pady=5)
-        quantity_field = ttk.Combobox(body, values=("사용 안 함",), state="disabled", width=16)
-        quantity_field.current(0)
-        quantity_field.grid(row=3, column=1, sticky="w", pady=5)
-        ttk.Label(body, text="일련번호", style="Dialog.TLabel").grid(row=4, column=0, sticky="w", pady=5)
-        serial_row = ttk.Frame(body, style="Dialog.TFrame")
-        serial_row.grid(row=4, column=1, sticky="ew", pady=5)
-        ttk.Label(
-            serial_row,
-            text="값 생성 규칙 사용 중 · 매수는 인쇄 요청 후 선택" if has_rules else "사용 안 함",
-            style="Dialog.TLabel",
-        ).pack(side="left")
-        ttk.Button(serial_row, text="설정 보기", command=self.edit_value_rules, style="Dialog.TButton").pack(side="right")
-        if db_connected and checked == 0:
-            ttk.Label(
-                body,
-                text="체크된 행이 없습니다. 레코드 선택에서 출력할 행을 먼저 체크하세요.",
-                style="DialogHint.TLabel", wraplength=440,
-            ).grid(row=5, column=0, columnspan=2, sticky="w", pady=(12, 0))
+        file_var = tk.BooleanVar(value=False)
+        record_set_var = tk.StringVar(value="체크 행" if db_connected else "모두 인쇄")
+        record_range_var = tk.StringVar()
+
+        top = ttk.Labelframe(body, text="", style="Dialog.TLabelframe", padding=14)
+        top.grid(row=0, column=0, sticky="ew", pady=(0, 12))
+        top.columnconfigure(2, weight=1)
+        ttk.Label(top, text="사본 :", style="Dialog.TLabel").grid(row=0, column=0, sticky="w", pady=4)
+        ttk.Spinbox(top, textvariable=copies_var, from_=1, to=9999, width=10,
+                    state="disabled" if has_rules else "normal").grid(row=0, column=1, sticky="w", padx=(12, 24), pady=4)
+        collate_var = tk.BooleanVar(value=True)
+        ttk.Checkbutton(top, text="한 부씩 인쇄", variable=collate_var, state="disabled").grid(row=0, column=2, sticky="w")
+        seq = ttk.Entry(top, width=28, state="disabled")
+        seq.insert(0, "1,2,3    1,2,3    1,2,3"); seq.configure(state="disabled")
+        seq.grid(row=1, column=2, sticky="w", pady=4)
+        qty_field_var = tk.BooleanVar(value=False)
+        ttk.Checkbutton(top, text="데이터베이스 필드를 사용하여\n인쇄 매수 지정", variable=qty_field_var,
+                        state="normal" if db_connected else "disabled").grid(row=2, column=0, columnspan=2, sticky="w", pady=(14, 4))
+        headers = _db_headers_from_rows(self.db_rows) if self.db_rows else ()
+        field_labels = [FIELD_LABELS.get(h, h) for h in headers]
+        qty_box = ttk.Combobox(top, values=field_labels or ["품목"], state="disabled", width=24)
+        qty_box.current(0); qty_box.grid(row=2, column=2, sticky="w", pady=(14, 4))
+
+        printer_group = ttk.Labelframe(body, text="프린터 정보", style="Dialog.TLabelframe", padding=14)
+        printer_group.grid(row=1, column=0, sticky="ew", pady=(0, 12))
+        printer_group.columnconfigure(1, weight=1)
+        ttk.Label(printer_group, text="프린터 이름 :", style="Dialog.TLabel").grid(row=0, column=0, sticky="w", pady=4)
+        ttk.Label(printer_group, textvariable=self.printer_status_var, style="Dialog.TLabel").grid(row=0, column=1, sticky="w", padx=16, pady=4)
+        ttk.Label(printer_group, text="포트 이름 :", style="Dialog.TLabel").grid(row=1, column=0, sticky="w", pady=4)
+        try:
+            cfg = load_config(self.config_path).printer
+            port_text = f"{cfg.ip}:{cfg.port}" if cfg.mode == "network" else cfg.windows_printer_name
+        except Exception:
+            port_text = ""
+        ttk.Label(printer_group, text=port_text or "-", style="Dialog.TLabel").grid(row=1, column=1, sticky="w", padx=16, pady=4)
+        ttk.Button(printer_group, text="프린터 선택", command=self.open_printer_settings, style="Dialog.TButton").grid(
+            row=2, column=1, sticky="ew", pady=(10, 0))
+
+        record_group = ttk.Labelframe(body, text="데이터베이스 레코드 선택", style="Dialog.TLabelframe", padding=14)
+        record_group.grid(row=2, column=0, sticky="ew", pady=(0, 16))
+        record_group.columnconfigure(1, weight=1)
+        ttk.Label(record_group, text="레코드 셋 :", style="Dialog.TLabel").grid(row=0, column=0, sticky="w", pady=4)
+        set_box = ttk.Combobox(record_group, textvariable=record_set_var,
+                               values=("체크 행", "모두 인쇄") if db_connected else ("모두 인쇄",),
+                               state="readonly" if db_connected else "disabled", width=26)
+        set_box.grid(row=0, column=1, sticky="w", padx=16, pady=4)
+        ttk.Label(record_group, text="인쇄할 레코드 :", style="Dialog.TLabel").grid(row=1, column=0, sticky="w", pady=4)
+        ttk.Entry(record_group, textvariable=record_range_var, width=28,
+                  state="normal" if db_connected else "disabled").grid(row=1, column=1, sticky="w", padx=16, pady=4)
+        ttk.Label(record_group, text="Ex) 1,3,5-10,20...", style="DialogHint.TLabel").grid(row=2, column=0, sticky="w", pady=2)
+        ttk.Button(record_group, text="레코드 보기", command=self.open_data_source_window,
+                   style="Dialog.TButton", state="normal" if db_connected else "disabled").grid(
+            row=3, column=0, columnspan=2, sticky="ew", pady=(10, 0))
+        if db_connected and not self.selected_data_indexes and record_set_var.get() == "체크 행":
+            ttk.Label(body, text="체크된 행이 없습니다. 레코드 보기에서 출력할 행을 먼저 체크하세요.",
+                      style="DialogHint.TLabel").grid(row=3, column=0, sticky="w", pady=(0, 8))
+
+        def apply_record_range() -> bool:
+            text = record_range_var.get().strip()
+            if not db_connected or not text:
+                if db_connected and record_set_var.get() == "모두 인쇄":
+                    self.selected_data_indexes = set(range(len(self.db_rows)))
+                return True
+            indexes: set[int] = set()
+            try:
+                for part in text.split(","):
+                    part = part.strip()
+                    if "-" in part:
+                        lo, hi = (int(v) for v in part.split("-", 1))
+                        indexes.update(range(lo - 1, hi))
+                    elif part:
+                        indexes.add(int(part) - 1)
+            except ValueError:
+                messagebox.showerror("인쇄", "인쇄할 레코드는 1,3,5-10 형식으로 입력하세요.", parent=dialog)
+                return False
+            indexes = {i for i in indexes if 0 <= i < len(self.db_rows)}
+            if not indexes:
+                messagebox.showerror("인쇄", "인쇄할 레코드가 없습니다.", parent=dialog)
+                return False
+            self.selected_data_indexes = indexes
+            return True
 
         def print_request() -> None:
+            if not apply_record_range():
+                return
+            if file_var.get():
+                dialog.destroy()
+                self.run_output_test(send_to_printer=False, selected_only=db_connected)
+                return
             if has_rules:
                 dialog.destroy()
                 self.run_primary_print()
@@ -3240,24 +3277,20 @@ class LabelDesignerApp(tk.Tk):
             try:
                 copies = int(copies_var.get())
             except ValueError:
-                messagebox.showerror("라벨 인쇄", "사본 수는 1 이상의 정수로 입력하세요.", parent=dialog)
+                messagebox.showerror("인쇄", "사본은 1 이상의 정수로 입력하세요.", parent=dialog)
                 return
             if copies < 1:
-                messagebox.showerror("라벨 인쇄", "사본 수는 1 이상의 정수로 입력하세요.", parent=dialog)
+                messagebox.showerror("인쇄", "사본은 1 이상의 정수로 입력하세요.", parent=dialog)
                 return
             dialog.destroy()
             self.run_primary_print(print_quantity=copies)
 
-        def file_request() -> None:
-            dialog.destroy()
-            self.run_output_test(send_to_printer=False, selected_only=db_connected)
-
         buttons = ttk.Frame(body, style="Dialog.TFrame")
-        buttons.grid(row=6, column=0, columnspan=2, sticky="e", pady=(20, 0))
-        ttk.Button(buttons, text="미리보기", command=self.show_label_preview, style="Dialog.TButton").pack(side="left", padx=(0, 6))
-        ttk.Button(buttons, text="파일 생성", command=file_request, style="Dialog.TButton").pack(side="left", padx=(0, 6))
-        ttk.Button(buttons, text="인쇄 요청", command=print_request, style="DialogPrimary.TButton").pack(side="left", padx=(0, 6))
-        ttk.Button(buttons, text="취소", command=dialog.destroy, style="Dialog.TButton").pack(side="left")
+        buttons.grid(row=4, column=0, sticky="ew")
+        ttk.Checkbutton(buttons, text="파일로 인쇄", variable=file_var).pack(side="left")
+        ttk.Button(buttons, text="취소", command=dialog.destroy, style="Dialog.TButton").pack(side="right")
+        ttk.Button(buttons, text="인쇄", command=print_request, style="DialogPrimary.TButton").pack(side="right", padx=(0, 8))
+        ttk.Button(buttons, text="미리보기", command=self.show_label_preview, style="Dialog.TButton").pack(side="right", padx=(0, 8))
         dialog.bind("<Escape>", lambda _event: dialog.destroy())
         dialog.grab_set()
 
@@ -3273,7 +3306,7 @@ class LabelDesignerApp(tk.Tk):
         try:
             width = float(label.get("width_mm", DEFAULT_LABEL_WIDTH_MM))
             height = float(label.get("height_mm", DEFAULT_LABEL_HEIGHT_MM))
-            self.paper_status_var.set(f"용지 {width:g} × {height:g} mm")
+            self.paper_status_var.set(f"용지 너비: {width:.2f} mm    용지 높이: {height:.2f} mm")
         except (TypeError, ValueError):
             self.paper_status_var.set("용지 확인 필요")
         if self.data_source_path is None:
@@ -3360,63 +3393,87 @@ class LabelDesignerApp(tk.Tk):
         widget.bind("<ButtonPress>", hide, add="+")
 
     def _build_canvas_toolbar(self, parent: ttk.Frame) -> None:
+        # R01 order: file group / edit group / object group / zoom+align group.
         groups = (
             (("new", "새로 만들기", self.new_label), ("open", "열기", self.open_template),
              ("save", "저장", self.save_template), ("paper", "용지 설정", self.open_paper_settings),
              ("db", "데이터베이스 연결", self.connect_data_source_async),
              ("print", "인쇄", self.open_print_dialog), ("preview", "미리보기", self.show_label_preview)),
-            (("cut", "자르기", self.cut_selected), ("copy", "복사", self.copy_selected),
-             ("paste", "붙이기", self.paste_objects), ("delete", "삭제", self.delete_selected),
+            (("cut", "잘라내기", self.cut_selected), ("copy", "복사", self.copy_selected),
+             ("paste", "붙여넣기", self.paste_objects),
              ("undo", "실행 취소", self.undo), ("redo", "다시 실행", self.redo)),
-            (("text", "텍스트", lambda: self.add_element("text")),
-             ("multiline", "여러줄 텍스트", lambda: self.add_element("multiline_text")),
+            (("select", "선택", self._deselect_all),
+             ("eraser", "삭제", self.delete_selected),
+             ("multiline", "멀티라인 텍스트", lambda: self.add_element("multiline_text")),
              ("barcode", "바코드", lambda: self.add_element("barcode")),
-             ("qr", "2D 바코드", lambda: self.add_barcode_element("qr")),
-             ("image", "그림", self.add_image_element), ("box", "박스", lambda: self.add_element("box")),
-             ("line", "선", lambda: self.add_element("line")), ("table", "표", lambda: self.add_element("table"))),
-            (("zoom_in", "확대", lambda: self.change_zoom(1)), ("zoom_out", "축소", lambda: self.change_zoom(-1))),
+             ("text", "텍스트", lambda: self.add_element("text")),
+             ("line", "선", lambda: self.add_element("line")),
+             ("shape", "사각형", lambda: self.add_element("box")),
+             ("image", "그림", self.add_image_element),
+             ("table", "표", lambda: self.add_element("table")),
+             ("grid", "점선", self._toggle_grid),
+             ("rfid", "RFID", None)),
+            (("zoom_in", "확대", lambda: self.change_zoom(1)),
+             ("zoom_out", "축소", lambda: self.change_zoom(-1)),
+             ("zoom_fit", "화면 맞춤", self.fit_zoom),
+             ("move", "이동", self.fit_zoom),
+             ("page", "용지 설정", self.open_paper_settings),
+             ("align_left", "왼쪽 맞춤", self.align_selected_left),
+             ("align_top", "위쪽 맞춤", self.align_selected_top)),
         )
         bar = ttk.Frame(parent, style="DesignerToolbar.TFrame")
         bar.grid(row=0, column=0, sticky="ew")
         for group_index, group in enumerate(groups):
             if group_index:
-                ttk.Separator(bar, orient="vertical").pack(side="left", fill="y", padx=6, pady=2)
+                ttk.Separator(bar, orient="vertical").pack(side="left", fill="y", padx=3, pady=2)
             for icon, tooltip, command in group:
-                self._icon_button(bar, icon, tooltip, command).pack(side="left", padx=1)
+                button = self._icon_button(bar, icon, tooltip, command or (lambda: None))
+                if command is None:
+                    button.configure(state="disabled")
+                button.pack(side="left", padx=0)
 
         format_row = ttk.Frame(parent, style="DesignerToolbar.TFrame", padding=(0, 4, 0, 0))
         format_row.grid(row=1, column=0, sticky="ew")
         font_combo = ttk.Combobox(
-            format_row,
-            textvariable=self.font_name_var,
-            values=self.font_choices,
-            state="readonly",
-            width=18,
+            format_row, textvariable=self.font_name_var, values=self.font_choices,
+            state="readonly", width=18,
         )
         font_combo.pack(side="left", padx=(0, 4))
         font_combo.bind("<<ComboboxSelected>>", lambda _event: self.apply_toolbar_text_format())
         size_combo = ttk.Combobox(
-            format_row,
-            textvariable=self.font_var,
-            values=tuple(str(size) for size in range(6, 49)),
-            width=5,
+            format_row, textvariable=self.font_var,
+            values=tuple(str(size) for size in range(6, 49)), width=5,
         )
         size_combo.pack(side="left", padx=(0, 8))
         size_combo.bind("<<ComboboxSelected>>", lambda _event: self.apply_toolbar_text_format())
         size_combo.bind("<Return>", lambda _event: self.apply_toolbar_text_format())
         size_combo.bind("<FocusOut>", lambda _event: self.apply_toolbar_text_format())
-        for label in ("B", "I", "U"):
+        for label in ("B", "I", "U", "S", "x₂", "x²"):
             ttk.Button(format_row, text=label, style="Classic.TButton", width=3, state="disabled").pack(side="left", padx=(0, 2))
+        ttk.Separator(format_row, orient="vertical").pack(side="left", fill="y", padx=6, pady=2)
+        for label in ("A", "ab", "W"):
+            ttk.Button(format_row, text=label, style="Classic.TButton", width=3, state="disabled").pack(side="left", padx=(0, 2))
+        ttk.Separator(format_row, orient="vertical").pack(side="left", fill="y", padx=6, pady=2)
         self._align_buttons = []
-        for label, align in (("왼쪽 맞춤", "left"), ("가운데 맞춤", "center"), ("오른쪽 맞춤", "right")):
+        for label, align in (("왼쪽 맞춤", "left"), ("가운데 맞춤", "center"), ("오른쪽 맞춤", "right"), ("양쪽 맞춤", "justify")):
             button = self._icon_button(
-                format_row, f"textalign_{align}", label,
+                format_row, f"textalign_{align if align != 'justify' else 'center'}", label,
                 lambda align=align: self.apply_toolbar_text_format(align=align),
             )
-            button.pack(side="left", padx=(4, 0))
+            button.pack(side="left", padx=(2, 0))
             self._align_buttons.append(button)
         self.media_summary_var = tk.StringVar()
         self.selection_hint_var = tk.StringVar(value="개체를 선택하세요 · 더블클릭하여 편집")
+
+    def _deselect_all(self) -> None:
+        self.selected_id = None
+        self.selected_ids = set()
+        self.load_selected_properties()
+        self.redraw()
+
+    def _toggle_grid(self) -> None:
+        self.show_grid_var.set(not self.show_grid_var.get())
+        self.redraw()
 
     def _build_data_panel(self, parent: ttk.Frame) -> None:
         parent.columnconfigure(0, weight=1)
@@ -4858,12 +4915,12 @@ class LabelDesignerApp(tk.Tk):
         current = float(self.__dict__.get("zoom_factor", 1.0))
         index = min(range(len(levels)), key=lambda item: abs(levels[item] - current))
         self.zoom_factor = levels[max(0, min(len(levels) - 1, index + direction))]
-        self.zoom_display_var.set(f"{round(self.zoom_factor * 100)}% · 맞춤 기준")
+        self.zoom_display_var.set(f"{round(self.zoom_factor * 100)}%")
         self.redraw()
 
     def fit_zoom(self) -> None:
         self.zoom_factor = 1.0
-        self.zoom_display_var.set("화면 맞춤")
+        self.zoom_display_var.set("100%")
         self.redraw()
 
     def zoom_100(self) -> None:
@@ -8155,7 +8212,7 @@ class LabelDesignerApp(tk.Tk):
         if self.elements or self._has_unsaved_changes() or self._initial_template_error:
             return
         dialog = tk.Toplevel(self)
-        dialog.title("라벨 작업 시작")
+        dialog.title("채움랩 라벨디자이너")
         classic_dialog_window(dialog)
         set_initial_window_size(dialog, preferred_width=520, preferred_height=430, minimum_width=440, minimum_height=380)
         dialog.transient(self)
@@ -8170,21 +8227,14 @@ class LabelDesignerApp(tk.Tk):
         frame.grid(row=2, column=0, sticky="nsew")
         frame.columnconfigure(0, weight=1)
         ttk.Label(frame, text="무엇을 하시겠습니까?", style="Dialog.TLabel").grid(row=0, column=0, sticky="w")
-        ttk.Label(
-            frame,
-            text="상품 엑셀 연결 → 라벨 배치 → 상품 선택 → 인쇄파일 확인 순서로 진행합니다.",
-            style="DialogHint.TLabel", wraplength=420,
-        ).grid(row=1, column=0, sticky="w", pady=(6, 14))
 
         def choose(action: Callable[[], None]) -> None:
             dialog.destroy()
             action()
 
         choices = (
-            ("예제로 시작 · 상품 엑셀 포함", self.start_with_example),
-            ("최근 라벨 열기", self.open_recent_template),
-            ("새 빈 라벨", self.new_label),
-            ("반복 출력 화면", self.open_output_workspace),
+            ("새 채움랩 문서 시작(N)...", self.new_label),
+            ("기존 채움랩 문서 열기(E)...", self.open_template),
         )
         for index, (text, action) in enumerate(choices):
             link = tk.Button(
@@ -8193,9 +8243,9 @@ class LabelDesignerApp(tk.Tk):
                 activeforeground="#1a5fb4", font=TYPOGRAPHY.body,
                 relief="flat", bd=0, highlightthickness=0, anchor="w", cursor="hand2", padx=12, pady=5,
             )
-            link.grid(row=2 + index, column=0, sticky="ew")
-        ttk.Separator(frame, orient="horizontal").grid(row=6, column=0, sticky="ew", pady=(14, 10))
-        ttk.Button(frame, text="취소(C)", command=dialog.destroy, style="Dialog.TButton").grid(row=7, column=0, sticky="e")
+            link.grid(row=1 + index, column=0, sticky="ew", pady=6)
+        ttk.Separator(frame, orient="horizontal").grid(row=3, column=0, sticky="ew", pady=(14, 10))
+        ttk.Button(frame, text="취소(C)", command=dialog.destroy, style="Dialog.TButton").grid(row=4, column=0, sticky="e")
         dialog.bind("<Escape>", lambda _event: dialog.destroy())
         dialog.grab_set()
 
@@ -8240,49 +8290,68 @@ class LabelDesignerApp(tk.Tk):
         dialog.bind("<Escape>", lambda _event: dialog.destroy())
 
     def open_scan_auto_print(self) -> None:
-        """Scan-to-print window: one exact DB match prints, anything else blocks."""
+        """Scan auto print (report R08): one exact DB match prints."""
         dialog = tk.Toplevel(self)
         dialog.title("스캔자동인쇄")
         classic_dialog_window(dialog)
-        set_initial_window_size(dialog, preferred_width=460, preferred_height=340, minimum_width=400, minimum_height=300)
+        set_initial_window_size(dialog, preferred_width=620, preferred_height=520, minimum_width=520, minimum_height=400)
         dialog.transient(self)
-        body = ttk.Frame(dialog, style="Dialog.TFrame", padding=16)
+        dialog.resizable(False, False)
+        body = ttk.Frame(dialog, style="Dialog.TFrame", padding=14)
         body.pack(fill="both", expand=True)
-        body.columnconfigure(1, weight=1)
+        body.columnconfigure(0, weight=1)
         headers = _db_headers_from_rows(self.db_rows) if self.db_rows else tuple(DB_HEADERS)
-        field_labels = {FIELD_LABELS.get(header, header): header for header in headers}
+        field_labels = {FIELD_LABELS.get(h, h): h for h in headers}
         default_field = "barcode" if "barcode" in headers else headers[0]
         field_var = tk.StringVar(value=FIELD_LABELS.get(default_field, default_field))
         copies_var = tk.StringVar(value="1")
         scan_var = tk.StringVar()
-        status_var = tk.StringVar(
-            value="DB를 먼저 연결하세요." if not self.db_rows else "대기 · 시작을 누른 뒤 스캔하세요."
-        )
-        armed = {"on": False, "busy": False}
-        ttk.Label(body, text="프린터", style="Dialog.TLabel").grid(row=0, column=0, sticky="w", pady=4)
-        ttk.Label(body, textvariable=self.printer_status_var, style="Dialog.TLabel").grid(row=0, column=1, sticky="w", pady=4)
-        ttk.Label(body, text="검색 필드", style="Dialog.TLabel").grid(row=1, column=0, sticky="w", pady=4)
-        ttk.Combobox(body, textvariable=field_var, values=tuple(field_labels), state="readonly").grid(row=1, column=1, sticky="ew", pady=4)
-        ttk.Label(body, text="매수", style="Dialog.TLabel").grid(row=2, column=0, sticky="w", pady=4)
-        ttk.Spinbox(body, textvariable=copies_var, from_=1, to=999, width=8).grid(row=2, column=1, sticky="w", pady=4)
-        ttk.Label(body, text="스캔 입력", style="Dialog.TLabel").grid(row=3, column=0, sticky="w", pady=4)
-        scan_entry = ttk.Entry(body, textvariable=scan_var)
-        scan_entry.grid(row=3, column=1, sticky="ew", pady=4)
-        ttk.Label(body, textvariable=status_var, style="DialogHint.TLabel", wraplength=400).grid(
-            row=4, column=0, columnspan=2, sticky="w", pady=(10, 4))
+        status_var = tk.StringVar(value="스캔 대기 중" if self.db_rows else "DB를 먼저 연결하세요.")
+        armed = {"busy": False}
+
+        db_group = ttk.Labelframe(body, text="데이터베이스", style="Dialog.TLabelframe", padding=12)
+        db_group.grid(row=0, column=0, sticky="ew", pady=(0, 12))
+        db_group.columnconfigure(1, weight=1)
+        use_var = tk.BooleanVar(value=bool(self.db_rows))
+        ttk.Checkbutton(db_group, text="DB 필드 사용", variable=use_var, state="disabled").grid(row=0, column=0, sticky="w")
+        ttk.Button(db_group, text="DB 연결...", command=self.connect_data_source_async, style="Dialog.TButton").grid(row=0, column=2, sticky="e")
+        db_name = self.data_source_path.name if self.data_source_path else "-"
+        ttk.Label(db_group, text=f"연결된 DB: {db_name}", style="Dialog.TLabel").grid(row=1, column=0, columnspan=3, sticky="w", pady=(8, 4))
+        ttk.Label(db_group, text="테이블", style="Dialog.TLabel").grid(row=2, column=0, sticky="w")
+        table_box = ttk.Combobox(db_group, values=("상품",), state="disabled", width=20)
+        table_box.current(0); table_box.grid(row=2, column=1, sticky="w", padx=(8, 16))
+        ttk.Label(db_group, text="필드", style="Dialog.TLabel").grid(row=2, column=2, sticky="w", padx=(0, 8))
+        ttk.Combobox(db_group, textvariable=field_var, values=tuple(field_labels), state="readonly", width=18).grid(row=2, column=3, sticky="w")
+
+        scan_group = ttk.Labelframe(body, text="스캔 데이터", style="Dialog.TLabelframe", padding=12)
+        scan_group.grid(row=1, column=0, sticky="ew", pady=(0, 12))
+        scan_group.columnconfigure(1, weight=1)
+        ttk.Label(scan_group, text="바코드 스캔", style="Dialog.TLabel").grid(row=0, column=0, sticky="w", pady=4)
+        scan_entry = ttk.Entry(scan_group, textvariable=scan_var, width=28)
+        scan_entry.grid(row=0, column=1, sticky="w", padx=16, pady=4)
+        ttk.Label(scan_group, text="인쇄 매수", style="Dialog.TLabel").grid(row=1, column=0, sticky="w", pady=4)
+        ttk.Spinbox(scan_group, textvariable=copies_var, from_=1, to=999, width=10).grid(row=1, column=1, sticky="w", padx=16, pady=4)
+
+        ttk.Label(body, text="스캔 후 Enter 또는 Tab → 일치하는 레코드 자동 인쇄", style="Dialog.TLabel").grid(row=2, column=0, sticky="w")
+        printer_row = ttk.Frame(body, style="Dialog.TFrame")
+        printer_row.grid(row=3, column=0, sticky="w", pady=(6, 0))
+        ttk.Label(printer_row, text="프린터:", style="Dialog.TLabel").pack(side="left")
+        ttk.Label(printer_row, textvariable=self.printer_status_var, style="Dialog.TLabel").pack(side="left", padx=8)
+        ttk.Label(body, textvariable=status_var, style="Dialog.TLabel").grid(row=4, column=0, sticky="w", pady=(6, 0))
+        ttk.Button(body, text="닫기", command=dialog.destroy, style="Dialog.TButton").grid(row=5, column=0, sticky="e", pady=(14, 0))
 
         def submit(_event=None) -> str:
             value = scan_var.get().strip()
             if armed["busy"]:
                 status_var.set("전송 중입니다. 완료 후 다시 스캔하세요.")
                 return "break"
-            if not armed["on"]:
-                status_var.set("중지 상태입니다. 시작을 먼저 누르세요.")
+            if not self.db_rows:
+                status_var.set("DB를 먼저 연결하세요.")
                 return "break"
             if not value:
                 return "break"
             field = field_labels.get(field_var.get(), field_var.get())
-            matches = [index for index, row in enumerate(self.db_rows) if str(row.get(field, "")).strip() == value]
+            matches = [i for i, row in enumerate(self.db_rows) if str(row.get(field, "")).strip() == value]
             if not matches:
                 status_var.set(f"미등록 값입니다: {value} · 전송하지 않았습니다.")
                 return "break"
@@ -8292,12 +8361,11 @@ class LabelDesignerApp(tk.Tk):
             try:
                 copies = max(1, int(copies_var.get()))
             except ValueError:
-                status_var.set("매수는 1 이상의 정수로 입력하세요.")
+                status_var.set("인쇄 매수는 1 이상의 정수로 입력하세요.")
                 return "break"
             index = matches[0]
             self.selected_data_indexes = {index}
             self.preview_row = self.db_rows[index]
-            status_var.set(f"일치 1건 · 인쇄 요청: {value} · {copies}장")
             armed["busy"] = True
             try:
                 self.run_output_test(send_to_printer=True, selected_only=True, print_quantity=copies)
@@ -8305,7 +8373,7 @@ class LabelDesignerApp(tk.Tk):
                 armed["busy"] = False
             if "전송 완료" in self.status_var.get() or "추가 전송하지 않았습니다" in self.status_var.get():
                 scan_var.set("")
-                status_var.set(f"전송 접수 · 다음 스캔을 기다립니다. ({value})")
+                status_var.set("스캔 대기 중")
             else:
                 status_var.set(f"전송이 완료되지 않았습니다. 입력값을 유지합니다: {value}")
             if dialog.winfo_exists():
@@ -8315,20 +8383,7 @@ class LabelDesignerApp(tk.Tk):
         scan_entry.bind("<Return>", submit)
         scan_entry.bind("<KP_Enter>", submit)
         scan_entry.bind("<Tab>", submit)
-        buttons = ttk.Frame(body, style="Dialog.TFrame")
-        buttons.grid(row=5, column=0, columnspan=2, sticky="e", pady=(16, 0))
-
-        def set_armed(on: bool) -> None:
-            if on and not self.db_rows:
-                status_var.set("DB를 먼저 연결하세요. 시작할 수 없습니다.")
-                return
-            armed["on"] = on
-            status_var.set("대기 · 스캔 입력을 기다립니다." if on else "중지됨 · 스캔해도 전송하지 않습니다.")
-            scan_entry.focus_set()
-
-        ttk.Button(buttons, text="시작", command=lambda: set_armed(True), style="DialogPrimary.TButton").pack(side="left", padx=(0, 6))
-        ttk.Button(buttons, text="중지", command=lambda: set_armed(False), style="Dialog.TButton").pack(side="left", padx=(0, 6))
-        ttk.Button(buttons, text="닫기", command=dialog.destroy, style="Dialog.TButton").pack(side="left")
+        dialog.bind("<Escape>", lambda _event: dialog.destroy())
         scan_entry.focus_set()
 
     def open_output_workspace(self) -> None:

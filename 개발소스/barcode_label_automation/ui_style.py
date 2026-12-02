@@ -5,6 +5,7 @@ import tkinter as tk
 from collections.abc import Callable, Sequence
 from tkinter import font as tkfont, ttk
 
+from .designer_icons import designer_icon
 from .ui_tokens import COLORS, TYPOGRAPHY, UI_FONT_FAMILY
 
 # NamuView 0.11 dialog surface: plain light gray, white input fields,
@@ -89,12 +90,21 @@ def configure_suite_style(
                   bordercolor=[("focus", COLORS.primary), ("active", COLORS.primary)],
                   relief=[("pressed", "sunken"), ("!pressed", "raised")])
     style.configure("Align.TButton", padding=(4, 6), anchor="center")
-    style.configure("Icon.TButton", padding=(4, 3), anchor="center")
+    style.configure("Icon.TButton", padding=(1, 2), anchor="center")
     style.configure("DocumentTab.TButton", padding=(5, 2), relief="flat", borderwidth=0, background="#ffedbc")
     style.configure("DesignerMenu.TMenubutton", font=TYPOGRAPHY.body, foreground=COLORS.text_primary,
                     background="#cfddee", bordercolor="#cfddee", lightcolor="#cfddee",
                     darkcolor="#cfddee", padding=(10, 4), relief="flat", borderwidth=0)
     style.map("DesignerMenu.TMenubutton", background=[("active", "#cce4f7"), ("pressed", "#b8d6f0")])
+    style.layout("DesignerMenu.TMenubutton", [
+        ("Menubutton.border", {"children": [
+            ("Menubutton.focus", {"children": [
+                ("Menubutton.padding", {"children": [
+                    ("Menubutton.label", {"side": "left", "expand": 1}),
+                ]}),
+            ]}),
+        ]}),
+    ])
     for name in ("TEntry", "TCombobox", "TSpinbox"):
         style.configure(name, padding=(8, 5), fieldbackground=COLORS.surface, foreground=COLORS.text_primary,
                         bordercolor=COLORS.border_strong, lightcolor=COLORS.surface, darkcolor=COLORS.surface)
@@ -220,14 +230,20 @@ def build_suite_menu_bar(
                 add_entries(submenu, command, (*path, label))  # type: ignore[arg-type]
                 menu.add_cascade(label=label, menu=submenu)
                 registry[(*path, label)] = (menu, index)
-            elif len(entry) > 2:
+            elif len(entry) > 2 and not isinstance(entry[2], str):
                 menu.add_checkbutton(label=label, command=command, variable=entry[2])  # type: ignore[arg-type]
                 registry[(*path, label)] = (menu, index)
-            elif command is None:
-                menu.add_command(label=label, state="disabled")
-                registry[(*path, label)] = (menu, index)
             else:
-                menu.add_command(label=label, command=command)  # type: ignore[arg-type]
+                kwargs: dict[str, object] = {"label": label}
+                if len(entry) > 2 and isinstance(entry[2], str):
+                    kwargs["image"] = designer_icon(entry[2], menu)
+                    kwargs["compound"] = "left"
+                if len(entry) > 3 and isinstance(entry[3], str):
+                    kwargs["accelerator"] = entry[3]
+                if command is None:
+                    menu.add_command(state="disabled", **kwargs)  # type: ignore[arg-type]
+                else:
+                    menu.add_command(command=command, **kwargs)  # type: ignore[arg-type]
                 registry[(*path, label)] = (menu, index)
 
     bar = ttk.Frame(parent, style="DesignerMenuBar.TFrame", padding=(4, 0))
@@ -243,6 +259,10 @@ def build_suite_menu_bar(
         menu = tk.Menu(button, tearoff=False)
         add_entries(menu, entries, (title,))
         button.configure(menu=menu)
+        try:
+            button.configure(indicatoron=False)
+        except Exception:
+            pass
         button.pack(side="left", padx=(0, 2))
     bar._menu_entries = registry  # type: ignore[attr-defined]
     return bar

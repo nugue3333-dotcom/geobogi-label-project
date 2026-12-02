@@ -189,6 +189,34 @@ def _draw(name: str) -> Image.Image:
         _magnifier(d, "+")
     elif name == "zoom_out":
         _magnifier(d, "-")
+    elif name == "select":
+        d.polygon([(7*S,3*S),(18*S,13*S),(12*S,14*S),(15*S,21*S),(12*S,22*S),(9*S,15*S),(6*S,19*S)], fill=WHITE, outline=DARK, width=S)
+    elif name == "eraser":
+        d.polygon([(5*S,16*S),(14*S,5*S),(20*S,10*S),(13*S,19*S),(7*S,19*S)], fill=(250,220,225,255), outline=BLUE, width=S)
+        d.line([(4*S,21*S),(21*S,21*S)], fill=DARK, width=S)
+    elif name == "rfid":
+        d.arc([5*S,4*S,19*S,18*S], 200, 340, fill=(190,60,160,255), width=2*S)
+        d.arc([8*S,7*S,16*S,15*S], 200, 340, fill=(190,60,160,255), width=2*S)
+        d.rectangle([4*S,17*S,20*S,21*S], fill=(90,100,112,255), outline=DARK, width=S)
+    elif name == "zoom_fit":
+        _magnifier(d)
+        d.rectangle([8*S,8*S,12*S,12*S], outline=BLUE, width=S)
+    elif name == "move":
+        d.rectangle([4*S,4*S,20*S,20*S], outline=BLUE, width=2*S)
+        for x,y in ((12,5),(12,19),(5,12),(19,12)):
+            d.ellipse([(x-2)*S,(y-2)*S,(x+2)*S,(y+2)*S], fill=BLUE)
+    elif name == "page":
+        d.rectangle([4*S,5*S,20*S,20*S], fill=(255,214,90,255), outline=YELLOW_DARK, width=S)
+        d.rectangle([7*S,9*S,17*S,17*S], fill=WHITE, outline=GREY, width=S)
+    elif name == "grid":
+        for i in range(4):
+            d.line([((4+i*5)*S,4*S),((4+i*5)*S,20*S)], fill=BLUE, width=S)
+            d.line([(4*S,(4+i*5)*S),(20*S,(4+i*5)*S)], fill=BLUE, width=S)
+    elif name == "shape":
+        d.rectangle([4*S,8*S,15*S,20*S], outline=BLUE, width=2*S)
+        d.ellipse([10*S,3*S,21*S,14*S], outline=GREY, width=2*S)
+    elif name == "circle":
+        d.ellipse([4*S,4*S,20*S,20*S], outline=BLUE, width=3*S)
     elif name.startswith("align_"):
         _draw_align(d, name.removeprefix("align_"))
     elif name.startswith("textalign_"):
