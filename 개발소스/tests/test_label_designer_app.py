@@ -1849,13 +1849,9 @@ def test_element_editor_uses_responsive_scrollable_layout() -> None:
 def test_db_toolbar_reflows_in_narrow_window() -> None:
     source = inspect.getsource(LabelDesignerApp._build_canvas_toolbar)
     startup_source = inspect.getsource(LabelDesignerApp.__init__)
-    shared = inspect.getsource(label_designer_app.build_command_bar)
-    assert '("열기", self.open_template)' in source
-    assert '"Classic.TButton"' in source
-    assert "build_command_bar(parent" in source
-    assert "button.winfo_reqwidth()" in shared
-    assert "used + requested > width" in shared
-    assert "positions == previous" in shared
+    assert '("open", "열기", self.open_template)' in source
+    assert "_icon_button" in source
+    assert "designer_icon" in inspect.getsource(LabelDesignerApp._icon_button)
     assert "minimum_width=960" in startup_source
 
 

@@ -59,7 +59,8 @@ from .templates import mm_to_dots, print_orientation_command
 from .ui_tokens import COLORS, SPACING, TYPOGRAPHY
 from .font_assets import APP_FONT_FAMILY, bundled_font_path
 from .ui_window import set_initial_window_size
-from .ui_style import DIALOG_BG, build_command_bar, build_suite_menu_bar, classic_dialog_window, configure_suite_style
+from .designer_icons import designer_icon
+from .ui_style import DIALOG_BG, build_suite_menu_bar, classic_dialog_window, configure_suite_style
 from .label_file_types import (
     LABEL_FILE_EXTENSION, LABEL_OPEN_FILE_TYPES, LABEL_SAVE_FILE_TYPES,
     PROJECT_OPEN_FILE_TYPES, PROJECT_SAVE_FILE_TYPES, is_label_file, is_project_file,
@@ -2892,16 +2893,16 @@ class LabelDesignerApp(tk.Tk):
         align_toolbar = ttk.Frame(body, style="AlignToolbar.TFrame", padding=(4, 6), width=56)
         align_toolbar.grid(row=0, column=3, sticky="nsew")
         align_toolbar.grid_propagate(False)
-        for label, command in (
-            ("왼쪽\n맞춤", self.align_selected_left),
-            ("오른쪽\n맞춤", self.align_selected_right),
-            ("위쪽\n맞춤", self.align_selected_top),
-            ("아래쪽\n맞춤", self.align_selected_bottom),
-            ("가로\n가운데", self.center_selected),
-            ("세로\n가운데", self.center_selected_vertically),
-            ("가로\n간격", self.distribute_selected_horizontally),
+        for icon, label, command in (
+            ("align_left", "왼쪽 맞춤", self.align_selected_left),
+            ("align_right", "오른쪽 맞춤", self.align_selected_right),
+            ("align_top", "위쪽 맞춤", self.align_selected_top),
+            ("align_bottom", "아래쪽 맞춤", self.align_selected_bottom),
+            ("align_center_h", "가로 가운데", self.center_selected),
+            ("align_center_v", "세로 가운데", self.center_selected_vertically),
+            ("align_distribute_h", "가로 간격", self.distribute_selected_horizontally),
         ):
-            ttk.Button(align_toolbar, text=label, command=command, style="Align.TButton", width=7).pack(fill="x", pady=2)
+            self._icon_button(align_toolbar, icon, label, command, style="Align.TButton").pack(fill="x", pady=2)
 
         footer = ttk.Frame(self, style="DesignerStatusBar.TFrame", padding=(8, 4))
         footer.pack(fill="x")
@@ -3001,22 +3002,56 @@ class LabelDesignerApp(tk.Tk):
         ), 10):
             ttk.Button(parent, text=label, command=command, style=style).grid(row=row, column=0, sticky="ew", pady=3)
 
+    def _icon_button(self, parent: tk.Misc, icon: str, tooltip: str, command, *, style: str = "Icon.TButton") -> ttk.Button:
+        button = ttk.Button(parent, image=designer_icon(icon), command=command, style=style)
+        self._attach_tooltip(button, tooltip)
+        return button
+
+    def _attach_tooltip(self, widget: tk.Misc, text: str) -> None:
+        tip: dict[str, tk.Toplevel | None] = {"window": None}
+
+        def show(_event=None) -> None:
+            if tip["window"] is not None:
+                return
+            window = tk.Toplevel(widget)
+            window.overrideredirect(True)
+            tk.Label(window, text=text, bg="#ffffe1", fg="#000000", relief="solid", borderwidth=1,
+                     font=TYPOGRAPHY.caption, padx=6, pady=2).pack()
+            window.geometry(f"+{widget.winfo_rootx()}+{widget.winfo_rooty() + widget.winfo_height() + 2}")
+            tip["window"] = window
+
+        def hide(_event=None) -> None:
+            if tip["window"] is not None:
+                tip["window"].destroy()
+                tip["window"] = None
+
+        widget.bind("<Enter>", show, add="+")
+        widget.bind("<Leave>", hide, add="+")
+        widget.bind("<ButtonPress>", hide, add="+")
+
     def _build_canvas_toolbar(self, parent: ttk.Frame) -> None:
-        commands = (
-            ("새로", self.new_label), ("열기", self.open_template), ("저장", self.save_template),
-            ("DB", self.open_data_source_window), ("인쇄", self.run_primary_print),
-            ("미리보기", self.show_label_preview), ("자르기", self.cut_selected),
-            ("복사", self.copy_selected), ("붙이기", self.paste_objects), ("삭제", self.delete_selected),
-            ("취소", self.undo), ("다시", self.redo), ("텍스트", lambda: self.add_element("text")),
-            ("여러줄", lambda: self.add_element("multiline_text")), ("바코드", lambda: self.add_element("barcode")),
-            ("2D", lambda: self.add_barcode_element("qr")), ("그림", self.add_image_element),
-            ("박스", lambda: self.add_element("box")), ("선", lambda: self.add_element("line")),
-            ("표", lambda: self.add_element("table")), ("+", lambda: self.change_zoom(1)),
-            ("−", lambda: self.change_zoom(-1)),
+        groups = (
+            (("new", "새로 만들기", self.new_label), ("open", "열기", self.open_template),
+             ("save", "저장", self.save_template), ("db", "데이터베이스 연결", self.open_data_source_window),
+             ("print", "인쇄", self.run_primary_print), ("preview", "미리보기", self.show_label_preview)),
+            (("cut", "자르기", self.cut_selected), ("copy", "복사", self.copy_selected),
+             ("paste", "붙이기", self.paste_objects), ("delete", "삭제", self.delete_selected),
+             ("undo", "실행 취소", self.undo), ("redo", "다시 실행", self.redo)),
+            (("text", "텍스트", lambda: self.add_element("text")),
+             ("multiline", "여러줄 텍스트", lambda: self.add_element("multiline_text")),
+             ("barcode", "바코드", lambda: self.add_element("barcode")),
+             ("qr", "2D 바코드", lambda: self.add_barcode_element("qr")),
+             ("image", "그림", self.add_image_element), ("box", "박스", lambda: self.add_element("box")),
+             ("line", "선", lambda: self.add_element("line")), ("table", "표", lambda: self.add_element("table"))),
+            (("zoom_in", "확대", lambda: self.change_zoom(1)), ("zoom_out", "축소", lambda: self.change_zoom(-1))),
         )
-        bar = build_command_bar(parent, tuple((label, command, "Classic.TButton") for label, command in commands))
-        bar.configure(style="DesignerToolbar.TFrame")
+        bar = ttk.Frame(parent, style="DesignerToolbar.TFrame")
         bar.grid(row=0, column=0, sticky="ew")
+        for group_index, group in enumerate(groups):
+            if group_index:
+                ttk.Separator(bar, orient="vertical").pack(side="left", fill="y", padx=6, pady=2)
+            for icon, tooltip, command in group:
+                self._icon_button(bar, icon, tooltip, command).pack(side="left", padx=1)
 
         format_row = ttk.Frame(parent, style="DesignerToolbar.TFrame", padding=(0, 4, 0, 0))
         format_row.grid(row=1, column=0, sticky="ew")
@@ -3042,19 +3077,15 @@ class LabelDesignerApp(tk.Tk):
         for label in ("B", "I", "U", "S"):
             ttk.Button(format_row, text=label, style="Classic.TButton", width=3, state="disabled").pack(side="left", padx=(0, 2))
         self._align_buttons = []
-        for label, align in (("왼쪽", "left"), ("가운데", "center"), ("오른쪽", "right")):
-            button = ttk.Button(
-                format_row,
-                text=label,
-                command=lambda align=align: self.apply_toolbar_text_format(align=align),
-                style="Classic.TButton",
+        for label, align in (("왼쪽 맞춤", "left"), ("가운데 맞춤", "center"), ("오른쪽 맞춤", "right")):
+            button = self._icon_button(
+                format_row, f"textalign_{align}", label,
+                lambda align=align: self.apply_toolbar_text_format(align=align),
             )
             button.pack(side="left", padx=(4, 0))
             self._align_buttons.append(button)
         self.media_summary_var = tk.StringVar()
-        ttk.Label(format_row, textvariable=self.media_summary_var, style="ToolbarCaption.TLabel").pack(side="left", padx=(16, 0))
         self.selection_hint_var = tk.StringVar(value="개체를 선택하세요 · 더블클릭하여 편집")
-        ttk.Label(format_row, textvariable=self.selection_hint_var, style="ToolbarCaption.TLabel", wraplength=360).pack(side="left", padx=(12, 0))
 
     def _build_data_panel(self, parent: ttk.Frame) -> None:
         parent.columnconfigure(0, weight=1)

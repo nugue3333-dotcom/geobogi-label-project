@@ -80,7 +80,7 @@ def configure_suite_style(
     style.configure("Blue.TButton", font=TYPOGRAPHY.button_text, foreground="#ffffff", background=COLORS.primary,
                     bordercolor=COLORS.primary, lightcolor=COLORS.primary, darkcolor=COLORS.primary, padding=(10, 6))
     style.map("Blue.TButton", background=[("active", COLORS.primary_hover)], bordercolor=[("focus", COLORS.accent)])
-    for name in ("Classic.TButton", "Align.TButton", "DocumentTab.TButton"):
+    for name in ("Classic.TButton", "Align.TButton", "DocumentTab.TButton", "Icon.TButton"):
         style.configure(name, font=(TYPOGRAPHY.body[0], 9), foreground=COLORS.text_primary, background="#eef3f9",
                         bordercolor="#a9bcd2", lightcolor="#ffffff", darkcolor="#a9bcd2",
                         padding=(7, 4), relief="raised", borderwidth=1)
@@ -89,6 +89,7 @@ def configure_suite_style(
                   bordercolor=[("focus", COLORS.primary), ("active", COLORS.primary)],
                   relief=[("pressed", "sunken"), ("!pressed", "raised")])
     style.configure("Align.TButton", padding=(4, 6), anchor="center")
+    style.configure("Icon.TButton", padding=(4, 3), anchor="center")
     style.configure("DocumentTab.TButton", padding=(5, 2), relief="flat", borderwidth=0, background="#ffffff")
     style.configure("DesignerMenu.TMenubutton", font=TYPOGRAPHY.body, foreground=COLORS.text_primary,
                     background="#f0f0f0", bordercolor="#f0f0f0", lightcolor="#f0f0f0",
