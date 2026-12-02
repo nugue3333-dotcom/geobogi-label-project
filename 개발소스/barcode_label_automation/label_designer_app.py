@@ -9756,7 +9756,7 @@ def _font_registry() -> dict[str, FontFace]:
 
     for directory in font_directories:
         try:
-            entries = directory.iterdir()
+            entries = list(directory.iterdir())
         except OSError:
             continue
         for path in entries:

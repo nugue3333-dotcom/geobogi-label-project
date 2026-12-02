@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from barcode_label_automation import label_designer_app as designer_app
 from barcode_label_automation.designer_clipboard import PREFIX, clone_objects, decode_objects, encode_objects
 from barcode_label_automation.designer_print_dispatch import send_prepared_jobs
 from barcode_label_automation.label_designer_app import LabelDesignerApp, _element, default_template
@@ -145,3 +146,16 @@ def test_designer_commands_retain_requested_quantity(quantity, language, marker)
         print_speed=4, print_density=8), label=SimpleNamespace(dpi=203, gap_mm=2, media_type='gap'))
     payload = app.render_designer_print_command(config, {'barcode': '001234'}, quantity)
     assert marker + str(quantity).encode('ascii') in payload
+
+
+def test_font_registry_skips_missing_user_font_directory(tmp_path, monkeypatch):
+    system_fonts = tmp_path / 'system-fonts'
+    system_fonts.mkdir()
+    monkeypatch.setattr(
+        designer_app,
+        '_windows_font_directories',
+        lambda: (tmp_path / 'missing-user-fonts', system_fonts),
+    )
+    monkeypatch.setattr(designer_app, '_FONT_REGISTRY_CACHE', None)
+
+    assert designer_app._font_registry()
