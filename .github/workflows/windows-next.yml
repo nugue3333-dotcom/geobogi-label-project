@@ -1,0 +1,26 @@
+name: Windows next-version verification
+on:
+  push:
+    branches: [feature/chaeumlab-ui-next]
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-2022
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: 개발소스
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements.txt
+      - run: python -m pytest -q tests/test_designer_usability.py tests/test_barcode_data_integrity.py tests/test_print_progress.py tests/test_portable_project.py tests/test_media_engine_payload.py
+      - run: ./scripts/build_release_exes.ps1 -PythonPath (Get-Command python).Source -TestResult 'Focused Windows regression suite passed'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: chaeumlab-next-windows-executables
+          path: 개발소스/dist/*.exe
+          if-no-files-found: error
