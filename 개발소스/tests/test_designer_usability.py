@@ -227,3 +227,39 @@ def test_designer_toolbar_text_format_applies_to_selected_text():
     assert element['font_size'] == 14
     assert element['align'] == 'center'
     assert element['text'] == '001234'
+
+
+def test_reference_property_keys_survive_normalize_and_render():
+    element = _element('text', '{{item_name}}', 5, 5, 22, 5, field='item_name', font_size=12)
+    element.update(bold=True, italic=True, underline=True, text_color='#ff0000',
+                   prefix='[', suffix=']',
+                   serialization={'mode': 'increase', 'step': 2, 'preserve_length': True})
+    normalized = designer_app._normalize_element(element)
+    assert normalized['bold'] is True and normalized['italic'] is True
+    assert normalized['underline'] is True and normalized['text_color'] == '#ff0000'
+    assert normalized['prefix'] == '[' and normalized['suffix'] == ']'
+    assert normalized['serialization']['mode'] == 'increase'
+    assert designer_app.render_element_text(element, {'item_name': '예시'}) == '[예시]'
+    assert designer_app._serialization_summary(element['serialization']) == '증가 · 2씩'
+    assert designer_app._serialization_examples('001247', element['serialization'])[:3] == [
+        '001247', '001249', '001251']
+
+
+def test_shape_property_keys_survive_normalize():
+    element = _element('box', '', 5, 5, 20, 10)
+    element.update(stroke_color='#000000', line_style='dash',
+                   fill_enabled=True, fill_color='#ffee00')
+    normalized = designer_app._normalize_element(element)
+    assert normalized['stroke_color'] == '#000000'
+    assert normalized['line_style'] == 'dash'
+    assert normalized['fill_enabled'] is True and normalized['fill_color'] == '#ffee00'
+    assert designer_app._canvas_dash(element) == (6, 4)
+
+
+def test_reference_property_dialogs_route_by_type():
+    source = inspect.getsource(LabelDesignerApp.open_element_editor)
+    for opener in ('_open_text_properties', '_open_barcode_properties',
+                   '_open_shape_properties', '_open_table_dialog'):
+        assert opener in source
+    add_source = inspect.getsource(LabelDesignerApp.add_element)
+    assert '_open_table_dialog' in add_source

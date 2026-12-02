@@ -20,7 +20,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from queue import Empty, Queue
-from tkinter import filedialog, messagebox, simpledialog, ttk
+from tkinter import colorchooser, filedialog, messagebox, simpledialog, ttk
 from uuid import uuid4
 
 import qrcode
@@ -494,7 +494,57 @@ def render_element_text(element: dict[str, object], row: dict[str, str]) -> str:
     field = str(element.get("field", "")).strip()
     if not template_text and field:
         template_text = "{{" + field + "}}"
-    return render_template_text(template_text, row)
+    value = render_template_text(template_text, row)
+    return f"{element.get('prefix', '')}{value}{element.get('suffix', '')}"
+
+
+SERIALIZATION_MODES = {"off": "일련화하지 않음", "increase": "증가", "decrease": "감소"}
+
+
+def _normalize_serialization(raw: object) -> dict[str, object]:
+    if not isinstance(raw, dict):
+        return {}
+    mode = str(raw.get("mode", "off"))
+    if mode not in SERIALIZATION_MODES or mode == "off":
+        return {}
+    try:
+        step = max(1, int(raw.get("step", 1)))
+    except (TypeError, ValueError):
+        step = 1
+    return {
+        "mode": mode,
+        "method": str(raw.get("method", "사전순 및/또는 숫자순")),
+        "charset": str(raw.get("charset", "대문자 A-Z")),
+        "preserve_length": bool(raw.get("preserve_length", False)),
+        "step": step,
+        "reset": str(raw.get("reset", "never")),
+    }
+
+
+def _serialization_summary(raw: object) -> str:
+    config = _normalize_serialization(raw)
+    if not config:
+        return "<없음>"
+    return f"{SERIALIZATION_MODES[str(config['mode'])]} · {config['step']}씩"
+
+
+def _serialization_examples(base: str, raw: object) -> list[str]:
+    """Next values for the R07 example line; print-time issuing stays in value_rules."""
+    config = _normalize_serialization(raw)
+    if not config:
+        return [base] * 5
+    step = int(config["step"]) * (1 if config["mode"] == "increase" else -1)
+    match = re.search(r"(\d+)(?!.*\d)", base)
+    if not match:
+        return [base] * 5
+    digits = match.group(1)
+    start = int(digits)
+    values = []
+    for offset in range(5):
+        number = start + step * offset
+        text = str(number).zfill(len(digits)) if config["preserve_length"] and number >= 0 else str(number)
+        values.append(base[:match.start(1)] + text + base[match.end(1):])
+    return values
 
 
 def _designer_code_value(element: dict[str, object], row: dict[str, str]) -> str:
@@ -688,6 +738,18 @@ def _normalize_element(element: dict[str, object]) -> dict[str, object]:
     if element_type in TEXT_ELEMENT_TYPES:
         normalized["fit_text_to_box"] = bool(element.get("fit_text_to_box", True))
         normalized["required"] = bool(element.get("required", False))
+    if element_type in TEXT_ELEMENT_TYPES | {"barcode", "qr"}:
+        for style_key in ("bold", "italic", "underline", "strikethrough"):
+            if element.get(style_key):
+                normalized[style_key] = True
+        if element.get("text_color"):
+            normalized["text_color"] = str(element["text_color"])
+        for affix_key in ("prefix", "suffix"):
+            if element.get(affix_key):
+                normalized[affix_key] = str(element[affix_key])
+        serialization = _normalize_serialization(element.get("serialization"))
+        if serialization:
+            normalized["serialization"] = serialization
     if element_type in TEXT_ELEMENT_TYPES | {"barcode", "qr"} and element.get("review_source"):
         normalized["review_source"] = str(element["review_source"])
         normalized["review_confirmed"] = bool(element.get("review_confirmed", False))
@@ -713,6 +775,14 @@ def _normalize_element(element: dict[str, object]) -> dict[str, object]:
         normalized["table_col_positions"] = _normalize_table_axis_positions(element.get("table_col_positions"), normalized["table_cols"])
     if element_type in STROKE_ELEMENT_TYPES:
         normalized["stroke_width"] = _normalize_stroke_width(element.get("stroke_width"))
+        if element.get("stroke_color"):
+            normalized["stroke_color"] = str(element["stroke_color"])
+        line_style = str(element.get("line_style", "solid"))
+        if line_style in {"dash", "dot", "dashdot"}:
+            normalized["line_style"] = line_style
+        if element.get("fill_enabled"):
+            normalized["fill_enabled"] = True
+            normalized["fill_color"] = str(element.get("fill_color") or "#ffffff")
     if element_type == "image":
         normalized["image_path"] = str(element.get("image_path", ""))
         image_fit = str(element.get("image_fit") or "contain")
@@ -5068,13 +5138,14 @@ class LabelDesignerApp(tk.Tk):
         stroke_width = _stroke_width_px(element, self.scale)
         tag = f"element:{element_id}"
 
+        shape_color = SELECT_COLOR if selected else str(element.get("stroke_color") or outline)
         if element_type == "line":
             if _line_is_vertical(element):
                 line_x = _line_center_x(x1, x2)
-                self.canvas.create_line(line_x, y1, line_x, y2, fill=outline, width=stroke_width, tags=(tag,))
+                self.canvas.create_line(line_x, y1, line_x, y2, fill=shape_color, width=stroke_width, dash=_canvas_dash(element), tags=(tag,))
             else:
                 line_y = _line_center_y(y1, y2)
-                self.canvas.create_line(x1, line_y, x2, line_y, fill=outline, width=stroke_width, tags=(tag,))
+                self.canvas.create_line(x1, line_y, x2, line_y, fill=shape_color, width=stroke_width, dash=_canvas_dash(element), tags=(tag,))
         elif _element_rotation(element):
             try:
                 renderer = self._render_2d_preview_bitmap if _barcode_first(element) else self._render_element_bitmap
@@ -5118,7 +5189,9 @@ class LabelDesignerApp(tk.Tk):
             else:
                 self._draw_unsupported_barcode_preview(x1 + 5, y1 + 5, x2 - 5, y2 - 5, code_type, tag)
         elif element_type == "box":
-            self.canvas.create_rectangle(x1, y1, x2, y2, outline=outline, width=stroke_width, tags=(tag,))
+            self.canvas.create_rectangle(
+                x1, y1, x2, y2, outline=shape_color, width=stroke_width, dash=_canvas_dash(element),
+                fill=str(element.get("fill_color") or "") if element.get("fill_enabled") else "", tags=(tag,))
         elif element_type == "table":
             self._draw_table_on_canvas(x1, y1, x2, y2, outline, tag, element)
         elif element_type == "image":
@@ -5151,7 +5224,11 @@ class LabelDesignerApp(tk.Tk):
 
     def _draw_table_on_canvas(self, x1: float, y1: float, x2: float, y2: float, outline: str, tag: str, element: dict[str, object]) -> None:
         stroke_width = _stroke_width_px(element, self.scale)
-        self.canvas.create_rectangle(x1, y1, x2, y2, outline=outline, width=stroke_width, tags=(tag,))
+        if str(element.get("id")) != self.selected_id and element.get("stroke_color"):
+            outline = str(element["stroke_color"])
+        self.canvas.create_rectangle(
+            x1, y1, x2, y2, outline=outline, width=stroke_width, dash=_canvas_dash(element),
+            fill=str(element.get("fill_color") or "") if element.get("fill_enabled") else "", tags=(tag,))
         selected = str(element.get("id")) == self.selected_id
         for ratio in _table_axis_positions(element, "col"):
             x = x1 + ((x2 - x1) * ratio)
@@ -5258,7 +5335,10 @@ class LabelDesignerApp(tk.Tk):
         stroke_width = self._element_bitmap_stroke_width(element, source_width, source_height, rotation)
 
         if element_type == "box":
-            draw.rectangle((0, 0, source_width - 1, source_height - 1), outline=stroke_fill, width=stroke_width)
+            fill_value = None
+            if element.get("fill_enabled"):
+                fill_value = stroke_fill if not transparent else str(element.get("fill_color") or "#ffffff")
+            draw.rectangle((0, 0, source_width - 1, source_height - 1), outline=stroke_fill, fill=fill_value, width=stroke_width)
         elif element_type == "line":
             line_y = _line_bitmap_y(source_height, stroke_width)
             draw.line((0, line_y, source_width - 1, line_y), fill=stroke_fill, width=stroke_width)
@@ -5607,6 +5687,9 @@ class LabelDesignerApp(tk.Tk):
         return x1, y1, x2, y2
 
     def add_element(self, element_type: str) -> None:
+        if element_type == "table":
+            self._open_table_dialog()
+            return
         text_field = ""
         text_value = "새 텍스트"
         if element_type == "text" and getattr(self, "data_source_path", None) is not None:
@@ -6228,6 +6311,542 @@ class LabelDesignerApp(tk.Tk):
         self.delete_selected()
         return "break"
 
+    # --- R06/R07 reference property dialogs -------------------------------
+    def _property_dialog(self, title: str, width: int, height: int) -> tuple[tk.Toplevel, ttk.Frame]:
+        dialog = tk.Toplevel(self)
+        dialog.title(title)
+        classic_dialog_window(dialog)
+        set_initial_window_size(dialog, preferred_width=width, preferred_height=height,
+                                minimum_width=min(width, 480), minimum_height=min(height, 420))
+        dialog.transient(self)
+        dialog.resizable(False, False)
+        body = ttk.Frame(dialog, style="Dialog.TFrame", padding=16)
+        body.pack(fill="both", expand=True)
+        body.columnconfigure(1, weight=1)
+        dialog.bind("<Escape>", lambda _event: dialog.destroy())
+        return dialog, body
+
+    @staticmethod
+    def _dialog_buttons(body: ttk.Frame, row: int, dialog: tk.Toplevel, apply: Callable[[], None]) -> None:
+        buttons = ttk.Frame(body, style="Dialog.TFrame")
+        buttons.grid(row=row, column=0, columnspan=4, sticky="e", pady=(16, 0))
+        ttk.Button(buttons, text="취소", command=dialog.destroy, style="Dialog.TButton", width=14).pack(side="right")
+        ttk.Button(buttons, text="확인", command=apply, style="DialogPrimary.TButton", width=14).pack(side="right", padx=(0, 8))
+
+    def _db_field_choices(self) -> tuple[list[str], dict[str, str]]:
+        headers = tuple(getattr(self, "data_source_headers", ()) or ())
+        if not headers and getattr(self, "db_rows", None):
+            headers = _db_headers_from_rows(self.db_rows)
+        labels = [FIELD_LABELS.get(header, header) for header in headers]
+        return labels, {FIELD_LABELS.get(header, header): header for header in headers}
+
+    def _build_db_transform_groups(
+        self, body: ttk.Frame, start_row: int, element: dict[str, object],
+        state: dict[str, object], base_text: Callable[[], str],
+    ) -> int:
+        """Database + transform groups shared by text/barcode dialogs (R06)."""
+        db_group = ttk.Labelframe(body, text="데이터베이스", style="Dialog.TLabelframe", padding=12)
+        db_group.grid(row=start_row, column=0, columnspan=4, sticky="ew", pady=(12, 0))
+        db_group.columnconfigure(1, weight=1)
+        db_group.columnconfigure(3, weight=1)
+        use_var = tk.BooleanVar(value=bool(str(element.get("field", "")).strip()))
+        state["db_use_var"] = use_var
+        ttk.Checkbutton(db_group, text="DB 필드 사용", variable=use_var).grid(row=0, column=0, sticky="w")
+        ttk.Button(db_group, text="DB 연결...", command=self.connect_data_source_async,
+                   style="Dialog.TButton", width=14).grid(row=0, column=3, sticky="e")
+        file_label = ttk.Label(db_group, style="Dialog.TLabel")
+        file_label.grid(row=1, column=0, columnspan=4, sticky="w", pady=(8, 4))
+        ttk.Label(db_group, text="테이블", style="Dialog.TLabel").grid(row=2, column=0, sticky="w", padx=(0, 8))
+        table_var = tk.StringVar()
+        table_box = ttk.Combobox(db_group, textvariable=table_var, state="disabled")
+        table_box.grid(row=2, column=1, sticky="ew", padx=(0, 16))
+        ttk.Label(db_group, text="필드", style="Dialog.TLabel").grid(row=2, column=2, sticky="w", padx=(0, 8))
+        labels, label_to_key = self._db_field_choices()
+        current_field = str(element.get("field", "")).strip()
+        field_var = tk.StringVar(value=FIELD_LABELS.get(current_field, current_field))
+        field_box = ttk.Combobox(db_group, textvariable=field_var, values=labels, state="readonly")
+        field_box.grid(row=2, column=3, sticky="ew")
+        hint_var = tk.StringVar()
+        ttk.Label(db_group, textvariable=hint_var, style="Dialog.TLabel").grid(
+            row=3, column=0, columnspan=4, sticky="w", pady=(10, 0))
+        state["db_field_var"] = field_var
+        state["db_label_to_key"] = label_to_key
+
+        def refresh_db() -> None:
+            connected = getattr(self, "data_source_path", None) is not None
+            file_label.configure(text=self.data_source_path.name if connected else "")
+            table_var.set(self.data_source_path.stem if connected else "")
+            new_labels, new_map = self._db_field_choices()
+            field_box.configure(values=new_labels)
+            state["db_label_to_key"] = new_map
+            if field_var.get() not in new_labels and new_labels:
+                field_var.set(new_labels[0])
+            field_box.configure(state="readonly" if use_var.get() and connected else "disabled")
+            hint_var.set("DB 필드 값을 사용합니다." if use_var.get() and connected
+                         else "직접 입력한 내용을 사용합니다.")
+
+        use_var.trace_add("write", lambda *_args: refresh_db())
+        body.bind("<FocusIn>", lambda _event: refresh_db(), add="+")
+        refresh_db()
+
+        transform = ttk.Labelframe(body, text="변환", style="Dialog.TLabelframe", padding=12)
+        transform.grid(row=start_row + 1, column=0, columnspan=4, sticky="ew", pady=(12, 0))
+        transform.columnconfigure(1, weight=1)
+        state["serialization"] = _normalize_serialization(element.get("serialization"))
+        state["prefix"] = str(element.get("prefix", ""))
+        state["suffix"] = str(element.get("suffix", ""))
+        serial_var = tk.StringVar(value=_serialization_summary(state["serialization"]))
+        affix_var = tk.StringVar(value=(
+            f"{state['prefix']}…{state['suffix']}" if state["prefix"] or state["suffix"] else "<없음>"))
+        result_var = tk.StringVar()
+        state["transform_result_var"] = result_var
+
+        def refresh_result() -> None:
+            serial_var.set(_serialization_summary(state["serialization"]))
+            affix_var.set(f"{state['prefix']}…{state['suffix']}"
+                          if state["prefix"] or state["suffix"] else "<없음>")
+            result_var.set(f"변환 결과: {state['prefix']}{base_text()}{state['suffix']}")
+
+        state["refresh_transform"] = refresh_result
+        ttk.Label(transform, text="일련화(E):", style="Dialog.TLabel").grid(row=0, column=0, sticky="w", pady=4, padx=(0, 12))
+        ttk.Entry(transform, textvariable=serial_var, state="readonly").grid(row=0, column=1, sticky="ew", pady=4)
+        ttk.Button(transform, text="설정", width=6, style="Dialog.TButton",
+                   command=lambda: self._open_serialization_dialog(
+                       body.winfo_toplevel(), state["serialization"], base_text(),
+                       lambda value: (state.__setitem__("serialization", value), refresh_result())),
+                   ).grid(row=0, column=2, padx=(8, 0), pady=4)
+        ttk.Label(transform, text="접두사 및 접미사(P):", style="Dialog.TLabel").grid(row=1, column=0, sticky="w", pady=4, padx=(0, 12))
+        ttk.Entry(transform, textvariable=affix_var, state="readonly").grid(row=1, column=1, sticky="ew", pady=4)
+        ttk.Button(transform, text="설정", width=6, style="Dialog.TButton",
+                   command=lambda: self._open_prefix_suffix_dialog(
+                       body.winfo_toplevel(), str(state["prefix"]), str(state["suffix"]),
+                       lambda prefix, suffix: (state.__setitem__("prefix", prefix),
+                                               state.__setitem__("suffix", suffix), refresh_result())),
+                   ).grid(row=1, column=2, padx=(8, 0), pady=4)
+        ttk.Label(transform, textvariable=result_var, style="Dialog.TLabel").grid(
+            row=2, column=0, columnspan=3, sticky="w", pady=(10, 0))
+        refresh_result()
+        return start_row + 2
+
+    @staticmethod
+    def _apply_db_transform(element: dict[str, object], state: dict[str, object],
+                            content: str) -> None:
+        use_var = state["db_use_var"]  # type: ignore[assignment]
+        field_var = state["db_field_var"]  # type: ignore[assignment]
+        label_to_key = state["db_label_to_key"]  # type: ignore[assignment]
+        if use_var.get():  # type: ignore[attr-defined]
+            field = label_to_key.get(field_var.get(), field_var.get())  # type: ignore[attr-defined]
+            element["field"] = field
+            element["text"] = "{{" + field + "}}"
+        else:
+            element["field"] = ""
+            element["text"] = content
+        for key in ("prefix", "suffix"):
+            if state[key]:
+                element[key] = state[key]
+            else:
+                element.pop(key, None)
+        if state["serialization"]:
+            element["serialization"] = state["serialization"]
+        else:
+            element.pop("serialization", None)
+
+    def _open_text_properties(self, element: dict[str, object]) -> None:
+        dialog, body = self._property_dialog("텍스트 속성", 640, 760)
+        is_multiline = str(element.get("type")) == "multiline_text"
+        field = str(element.get("field", "")).strip()
+        initial = render_element_text(element, self.preview_row) if field else str(element.get("text", ""))
+        content_var = tk.StringVar(value=initial)
+        ttk.Label(body, text="내용", style="Dialog.TLabel").grid(row=0, column=0, sticky="w", pady=6, padx=(0, 16))
+        if is_multiline:
+            content_text = tk.Text(body, height=3, font=TYPOGRAPHY.body)
+            content_text.insert("1.0", initial)
+            content_text.grid(row=0, column=1, columnspan=3, sticky="ew", pady=6)
+            get_content = lambda: content_text.get("1.0", "end-1c")
+        else:
+            ttk.Entry(body, textvariable=content_var).grid(row=0, column=1, columnspan=3, sticky="ew", pady=6)
+            get_content = content_var.get
+        ttk.Label(body, text="글꼴", style="Dialog.TLabel").grid(row=1, column=0, sticky="w", pady=6, padx=(0, 16))
+        font_var = tk.StringVar(value=str(element.get("font_name") or DEFAULT_FONT_NAME))
+        ttk.Combobox(body, textvariable=font_var, values=self.font_choices, state="readonly").grid(
+            row=1, column=1, columnspan=3, sticky="ew", pady=6)
+        ttk.Label(body, text="크기 (pt)", style="Dialog.TLabel").grid(row=2, column=0, sticky="w", pady=6, padx=(0, 16))
+        size_var = tk.StringVar(value=f"{float(element.get('font_size', 12)):.2f}")
+        ttk.Spinbox(body, textvariable=size_var, from_=4, to=144, increment=0.5, width=12).grid(
+            row=2, column=1, sticky="w", pady=6)
+        style_group = ttk.Labelframe(body, text="글꼴 스타일", style="Dialog.TLabelframe", padding=12)
+        style_group.grid(row=3, column=0, columnspan=4, sticky="ew", pady=(10, 0))
+        style_vars = {}
+        for column, (key, label) in enumerate((("bold", "굵게"), ("italic", "기울임"),
+                                               ("underline", "밑줄"), ("strikethrough", "취소선"))):
+            var = tk.BooleanVar(value=bool(element.get(key)))
+            style_vars[key] = var
+            ttk.Checkbutton(style_group, text=label, variable=var).grid(row=0, column=column, sticky="w", padx=(0, 48))
+        ttk.Label(body, text="글자 색", style="Dialog.TLabel").grid(row=4, column=0, sticky="w", pady=(14, 6), padx=(0, 16))
+        color_state = {"value": str(element.get("text_color") or "#111820")}
+        color_button = tk.Button(body, text=" ", width=18, bg=color_state["value"],
+                                 activebackground=color_state["value"], relief="groove", bd=1)
+        color_button.grid(row=4, column=1, sticky="w", pady=(14, 6))
+
+        def pick_color() -> None:
+            _rgb, chosen = colorchooser.askcolor(color=color_state["value"], parent=dialog, title="글자 색")
+            if chosen:
+                color_state["value"] = chosen
+                color_button.configure(bg=chosen, activebackground=chosen)
+
+        color_button.configure(command=pick_color)
+        align_labels = {"left": "왼쪽 정렬", "center": "가운데 정렬", "right": "오른쪽 정렬"}
+        align_var = tk.StringVar(value=align_labels.get(str(element.get("align", "left")), "왼쪽 정렬"))
+        ttk.Combobox(body, textvariable=align_var, values=tuple(align_labels.values()), state="readonly").grid(
+            row=4, column=2, columnspan=2, sticky="ew", padx=(16, 0), pady=(14, 6))
+        state: dict[str, object] = {}
+        next_row = self._build_db_transform_groups(body, 5, element, state, get_content)
+        content_var.trace_add("write", lambda *_args: state["refresh_transform"]())  # type: ignore[operator]
+
+        def apply() -> None:
+            try:
+                font_size = float(size_var.get())
+            except ValueError:
+                messagebox.showerror("텍스트 속성", "크기는 숫자로 입력하세요.", parent=dialog)
+                return
+            if not 4 <= font_size <= 144:
+                messagebox.showerror("텍스트 속성", "크기는 4~144pt 범위여야 합니다.", parent=dialog)
+                return
+            self._apply_db_transform(element, state, get_content())
+            element["font_name"] = font_var.get()
+            element["font_size"] = int(font_size) if font_size == int(font_size) else font_size
+            element["align"] = {label: key for key, label in align_labels.items()}[align_var.get()]
+            for key, var in style_vars.items():
+                if var.get():
+                    element[key] = True
+                else:
+                    element.pop(key, None)
+            if color_state["value"].lower() != "#111820":
+                element["text_color"] = color_state["value"]
+            else:
+                element.pop("text_color", None)
+            dialog.destroy()
+            self.load_selected_properties()
+            self.redraw()
+            self.status_var.set("텍스트 속성을 적용했습니다.")
+
+        self._dialog_buttons(body, next_row, dialog, apply)
+        dialog.grab_set()
+
+    def _open_barcode_properties(self, element: dict[str, object]) -> None:
+        dialog, body = self._property_dialog("바코드 속성", 720, 850)
+        ttk.Label(body, text="바코드 종류", style="Dialog.TLabel").grid(row=0, column=0, sticky="w", pady=6, padx=(0, 16))
+        type_labels = {label: key for key, label in BARCODE_TYPES.items()}
+        type_var = tk.StringVar(value=BARCODE_TYPES.get(_barcode_type(element), "Code 128"))
+        ttk.Combobox(body, textvariable=type_var, values=tuple(type_labels), state="readonly").grid(
+            row=0, column=1, columnspan=3, sticky="ew", pady=6)
+        ttk.Label(body, text="데이터", style="Dialog.TLabel").grid(row=1, column=0, sticky="w", pady=6, padx=(0, 16))
+        field = str(element.get("field", "")).strip()
+        initial = render_element_text(element, self.preview_row) if field else str(element.get("text", ""))
+        data_var = tk.StringVar(value=initial)
+        ttk.Entry(body, textvariable=data_var).grid(row=1, column=1, columnspan=3, sticky="ew", pady=6)
+
+        group = ttk.Labelframe(body, text="바코드", style="Dialog.TLabelframe", padding=12)
+        group.grid(row=2, column=0, columnspan=2, sticky="nsew", pady=(12, 0))
+        group.columnconfigure(1, weight=1)
+        options = _barcode_options(element)
+        ttk.Label(group, text="데이터 위치", style="Dialog.TLabel").grid(row=0, column=0, columnspan=3, sticky="w")
+        show_var = tk.BooleanVar(value=bool(options.get("human_readable", True)))
+        ttk.Radiobutton(group, text="보이기", value=True, variable=show_var).grid(row=1, column=0, sticky="w", pady=6)
+        ttk.Radiobutton(group, text="숨기기", value=False, variable=show_var).grid(row=1, column=1, sticky="w", pady=6)
+        layout = element.get("barcode_layout") if isinstance(element.get("barcode_layout"), dict) else None
+        position_var = tk.StringVar(value="바코드 오른쪽" if layout and layout.get("hri_position") == "right" else "바코드 아래")
+        ttk.Combobox(group, textvariable=position_var, values=("바코드 아래", "바코드 오른쪽"),
+                     state="readonly" if layout else "disabled", width=14).grid(row=1, column=2, sticky="w", pady=6)
+        ttk.Label(group, text="텍스트", style="Dialog.TLabel").grid(row=2, column=0, columnspan=3, sticky="w", pady=(10, 4))
+        ttk.Label(group, text="글꼴", style="Dialog.TLabel").grid(row=3, column=0, sticky="w", pady=4, padx=(0, 12))
+        font_var = tk.StringVar(value=str(element.get("font_name") or "Arial"))
+        ttk.Combobox(group, textvariable=font_var, values=self.font_choices, state="readonly").grid(
+            row=3, column=1, columnspan=2, sticky="ew", pady=4)
+        ttk.Label(group, text="크기 (pt)", style="Dialog.TLabel").grid(row=4, column=0, sticky="w", pady=4, padx=(0, 12))
+        size_var = tk.StringVar(value=f"{float(element.get('font_size', 9)):.2f}")
+        ttk.Spinbox(group, textvariable=size_var, from_=4, to=72, increment=0.5, width=10).grid(
+            row=4, column=1, sticky="w", pady=4)
+        bold_var = tk.BooleanVar(value=bool(element.get("bold")))
+        italic_var = tk.BooleanVar(value=bool(element.get("italic")))
+        ttk.Checkbutton(group, text="진하게", variable=bold_var).grid(row=5, column=0, sticky="w", pady=(8, 0))
+        ttk.Checkbutton(group, text="기울임", variable=italic_var).grid(row=5, column=1, sticky="w", pady=(8, 0))
+
+        preview = tk.Canvas(body, width=200, height=200, bg="#ffffff",
+                            highlightbackground="#9aa9b7", highlightthickness=1)
+        preview.grid(row=2, column=2, columnspan=2, sticky="ne", padx=(16, 0), pady=(12, 0))
+        preview_images: list[object] = []
+
+        def refresh_preview(*_args: object) -> None:
+            preview.delete("all")
+            value = data_var.get().strip() or BARCODE_FALLBACK_VALUE
+            code_type = type_labels.get(type_var.get(), "code128")
+            try:
+                image = encode_barcode_image(code_type, value, dict(options, human_readable=show_var.get()))
+                image.thumbnail((200, 200))
+                photo = ImageTk.PhotoImage(image, master=dialog)
+                preview_images.clear()
+                preview_images.append(photo)
+                preview.create_image(120, 105, image=photo, anchor="center")
+                if show_var.get():
+                    preview.create_text(120, 215, text=value, font=TYPOGRAPHY.body)
+            except Exception as exc:
+                preview.create_text(120, 120, text=str(exc), width=210, font=TYPOGRAPHY.caption)
+
+        type_var.trace_add("write", refresh_preview)
+        data_var.trace_add("write", refresh_preview)
+        show_var.trace_add("write", refresh_preview)
+        refresh_preview()
+
+        state: dict[str, object] = {}
+        next_row = self._build_db_transform_groups(body, 3, element, state, data_var.get)
+        data_var.trace_add("write", lambda *_args: state["refresh_transform"]())  # type: ignore[operator]
+
+        def apply() -> None:
+            if not state["db_use_var"].get() and not data_var.get().strip():  # type: ignore[attr-defined]
+                messagebox.showerror("바코드 속성", "데이터를 입력하세요.", parent=dialog)
+                return
+            try:
+                font_size = float(size_var.get())
+            except ValueError:
+                messagebox.showerror("바코드 속성", "크기는 숫자로 입력하세요.", parent=dialog)
+                return
+            code_type = type_labels.get(type_var.get(), "code128")
+            self._apply_db_transform(element, state, data_var.get())
+            element["barcode_type"] = code_type
+            element["type"] = "qr" if code_type in BARCODE_2D_TYPES else "barcode"
+            new_options = dict(_barcode_options(element))
+            new_options["human_readable"] = bool(show_var.get())
+            element["barcode_options"] = new_options
+            if layout is not None:
+                element["barcode_layout"] = dict(layout, hri_position=(
+                    "right" if position_var.get() == "바코드 오른쪽" else "below"))
+            element["font_name"] = font_var.get()
+            element["font_size"] = int(font_size) if font_size == int(font_size) else font_size
+            for key, var in (("bold", bold_var), ("italic", italic_var)):
+                if var.get():
+                    element[key] = True
+                else:
+                    element.pop(key, None)
+            dialog.destroy()
+            self.load_selected_properties()
+            self.redraw()
+            self.status_var.set("바코드 속성을 적용했습니다.")
+
+        self._dialog_buttons(body, next_row, dialog, apply)
+        dialog.grab_set()
+
+    def _open_shape_properties(self, element: dict[str, object]) -> None:
+        dialog, body = self._property_dialog("도형 속성", 520, 420)
+        ttk.Label(body, text="선 두께 (pt)", style="Dialog.TLabel").grid(row=0, column=0, sticky="w", pady=8, padx=(0, 20))
+        width_var = tk.StringVar(value=f"{_stroke_width_mm(element) * 72 / 25.4:.2f}")
+        ttk.Spinbox(body, textvariable=width_var, from_=0.25, to=14, increment=0.25, width=16).grid(
+            row=0, column=1, columnspan=3, sticky="ew", pady=8)
+        style_labels = {"solid": "실선 ─────", "dash": "파선 - - -", "dot": "점선 ·····", "dashdot": "일점쇄선 -·-·-"}
+        ttk.Label(body, text="선 스타일", style="Dialog.TLabel").grid(row=1, column=0, sticky="w", pady=8, padx=(0, 20))
+        style_var = tk.StringVar(value=style_labels.get(str(element.get("line_style", "solid")), "실선 ─────"))
+        ttk.Combobox(body, textvariable=style_var, values=tuple(style_labels.values()), state="readonly").grid(
+            row=1, column=1, columnspan=3, sticky="ew", pady=8)
+        ttk.Label(body, text="선 종류", style="Dialog.TLabel").grid(row=2, column=0, sticky="w", pady=8, padx=(0, 20))
+        kind_box = ttk.Combobox(body, values=("실선 ─────",), state="disabled")
+        kind_box.current(0)
+        kind_box.grid(row=2, column=1, columnspan=3, sticky="ew", pady=8)
+        ttk.Label(body, text="선 색상", style="Dialog.TLabel").grid(row=3, column=0, sticky="w", pady=8, padx=(0, 20))
+        stroke_state = {"value": str(element.get("stroke_color") or "#000000")}
+        stroke_button = tk.Button(body, text="선 색상 선택...", bg=stroke_state["value"],
+                                  fg="#ffffff" if stroke_state["value"].lower() in {"#000000", "#111820"} else "#111820",
+                                  activebackground=stroke_state["value"], relief="groove", bd=1)
+        stroke_button.grid(row=3, column=1, columnspan=3, sticky="ew", pady=8)
+
+        def pick(target: dict[str, str], button: tk.Button, title: str) -> None:
+            _rgb, chosen = colorchooser.askcolor(color=target["value"], parent=dialog, title=title)
+            if chosen:
+                target["value"] = chosen
+                button.configure(bg=chosen, activebackground=chosen)
+
+        stroke_button.configure(command=lambda: pick(stroke_state, stroke_button, "선 색상"))
+        fill_var = tk.BooleanVar(value=bool(element.get("fill_enabled")))
+        ttk.Checkbutton(body, text="채우기 사용", variable=fill_var).grid(row=4, column=0, sticky="w", pady=8, padx=(0, 20))
+        fill_state = {"value": str(element.get("fill_color") or "#ffffff")}
+        fill_button = tk.Button(body, text="채우기 색상 선택...", bg=fill_state["value"],
+                                activebackground=fill_state["value"], relief="groove", bd=1)
+        fill_button.grid(row=4, column=1, columnspan=3, sticky="ew", pady=8)
+        fill_button.configure(command=lambda: pick(fill_state, fill_button, "채우기 색상"))
+
+        def refresh_fill(*_args: object) -> None:
+            fill_button.configure(state="normal" if fill_var.get() else "disabled")
+
+        fill_var.trace_add("write", refresh_fill)
+        refresh_fill()
+
+        def apply() -> None:
+            try:
+                points = float(width_var.get())
+            except ValueError:
+                messagebox.showerror("도형 속성", "선 두께는 숫자로 입력하세요.", parent=dialog)
+                return
+            element["stroke_width"] = round(max(MIN_STROKE_WIDTH_MM,
+                                                 min(MAX_STROKE_WIDTH_MM, points * 25.4 / 72)), 3)
+            element["line_style"] = {label: key for key, label in style_labels.items()}[style_var.get()]
+            element["stroke_color"] = stroke_state["value"]
+            if fill_var.get():
+                element["fill_enabled"] = True
+                element["fill_color"] = fill_state["value"]
+            else:
+                element.pop("fill_enabled", None)
+                element.pop("fill_color", None)
+            dialog.destroy()
+            self.load_selected_properties()
+            self.redraw()
+            self.status_var.set("도형 속성을 적용했습니다.")
+
+        self._dialog_buttons(body, 5, dialog, apply)
+        dialog.grab_set()
+
+    def _open_table_dialog(self, element: dict[str, object] | None = None) -> None:
+        dialog, body = self._property_dialog("표 삽입", 520, 340)
+        ttk.Label(body, text="행 수", style="Dialog.TLabel").grid(row=0, column=0, sticky="w", pady=10, padx=(0, 24))
+        rows_var = tk.StringVar(value=str(element.get("table_rows", 3) if element else 3))
+        rows_entry = ttk.Entry(body, textvariable=rows_var)
+        rows_entry.grid(row=0, column=1, columnspan=3, sticky="ew", pady=10)
+        ttk.Label(body, text="열 수", style="Dialog.TLabel").grid(row=1, column=0, sticky="w", pady=10, padx=(0, 24))
+        cols_var = tk.StringVar(value=str(element.get("table_cols", 3) if element else 3))
+        ttk.Entry(body, textvariable=cols_var).grid(row=1, column=1, columnspan=3, sticky="ew", pady=10)
+        ttk.Label(body, text="위치와 크기는 작업장에서 드래그해 정합니다.", style="Dialog.TLabel").grid(
+            row=2, column=0, columnspan=4, sticky="w", pady=(16, 0))
+
+        def apply() -> None:
+            try:
+                rows, cols = int(rows_var.get()), int(cols_var.get())
+            except ValueError:
+                messagebox.showerror("표 삽입", "행 수와 열 수는 정수로 입력하세요.", parent=dialog)
+                return
+            if not (1 <= rows <= 20 and 1 <= cols <= 20):
+                messagebox.showerror("표 삽입", "행 수와 열 수는 1~20 범위여야 합니다.", parent=dialog)
+                return
+            if element is None:
+                new_element = _element("table", "", 5, 5, 35, 18)
+                self.elements.append(new_element)
+                target = new_element
+            else:
+                target = element
+            target["table_rows"] = rows
+            target["table_cols"] = cols
+            target["table_row_positions"] = _even_table_positions(rows)
+            target["table_col_positions"] = _even_table_positions(cols)
+            self.selected_id = str(target["id"])
+            dialog.destroy()
+            self.load_selected_properties()
+            self.redraw()
+            self.status_var.set(f"표 {rows}행 × {cols}열을 적용했습니다.")
+
+        self._dialog_buttons(body, 3, dialog, apply)
+        rows_entry.focus_set()
+        rows_entry.select_range(0, "end")
+        dialog.grab_set()
+
+    def _open_serialization_dialog(self, parent: tk.Misc, current: object, base_text: str,
+                                   on_apply: Callable[[dict[str, object]], None]) -> None:
+        dialog = tk.Toplevel(parent)
+        dialog.title("일련화")
+        classic_dialog_window(dialog)
+        set_initial_window_size(dialog, preferred_width=620, preferred_height=460,
+                                minimum_width=520, minimum_height=400)
+        dialog.transient(parent)  # type: ignore[arg-type]
+        dialog.resizable(False, False)
+        body = ttk.Frame(dialog, style="Dialog.TFrame", padding=14)
+        body.pack(fill="both", expand=True)
+        body.columnconfigure(0, weight=1)
+        notebook = ttk.Notebook(body)
+        notebook.grid(row=0, column=0, sticky="nsew")
+        page = ttk.Frame(notebook, style="Dialog.TFrame", padding=14)
+        page.columnconfigure(1, weight=1)
+        notebook.add(page, text="일련화")
+        reset_page = ttk.Frame(notebook, style="Dialog.TFrame", padding=14)
+        notebook.add(reset_page, text="다시 설정")
+        config = _normalize_serialization(current)
+        mode_var = tk.StringVar(value=str(config.get("mode", "off")))
+        for column, (value, label) in enumerate((("off", "일련화하지 않음(N)"),
+                                                 ("increase", "증가(I)"), ("decrease", "감소(D)"))):
+            ttk.Radiobutton(page, text=label, value=value, variable=mode_var).grid(
+                row=0, column=column, sticky="w", padx=(0, 32), pady=(0, 14))
+        ttk.Label(page, text="방법(M):", style="Dialog.TLabel").grid(row=1, column=0, sticky="w", pady=6, padx=(0, 16))
+        method_var = tk.StringVar(value=str(config.get("method", "사전순 및/또는 숫자순")))
+        ttk.Combobox(page, textvariable=method_var, values=("사전순 및/또는 숫자순", "숫자순", "사전순"),
+                     state="readonly").grid(row=1, column=1, columnspan=2, sticky="ew", pady=6)
+        ttk.Label(page, text="문자(L):", style="Dialog.TLabel").grid(row=2, column=0, sticky="w", pady=6, padx=(0, 16))
+        charset_var = tk.StringVar(value=str(config.get("charset", "대문자 A-Z")))
+        ttk.Combobox(page, textvariable=charset_var, values=("대문자 A-Z", "소문자 a-z", "숫자 0-9"),
+                     state="readonly").grid(row=2, column=1, columnspan=2, sticky="ew", pady=6)
+        preserve_var = tk.BooleanVar(value=bool(config.get("preserve_length", False)))
+        ttk.Checkbutton(page, text="문자 수 보존(P)", variable=preserve_var).grid(
+            row=3, column=0, columnspan=3, sticky="w", pady=(10, 6))
+        ttk.Label(page, text="증가분", style="Dialog.TLabel").grid(row=4, column=0, sticky="w", pady=6, padx=(0, 16))
+        step_var = tk.StringVar(value=str(config.get("step", 1)))
+        ttk.Spinbox(page, textvariable=step_var, from_=1, to=9999, width=12).grid(row=4, column=1, sticky="w", pady=6)
+        ttk.Label(page, text="문자 수 보존: 자릿수를 넘으면 처음 값으로 순환합니다.",
+                  style="DialogHint.TLabel").grid(row=5, column=0, columnspan=3, sticky="w", pady=(12, 0))
+        example_var = tk.StringVar()
+        ttk.Label(body, textvariable=example_var, style="Dialog.TLabel").grid(row=1, column=0, sticky="w", pady=(12, 0))
+        reset_var = tk.StringVar(value=str(config.get("reset", "never")))
+        ttk.Radiobutton(reset_page, text="다시 설정하지 않음", value="never", variable=reset_var).grid(row=0, column=0, sticky="w", pady=6)
+        ttk.Radiobutton(reset_page, text="인쇄할 때마다 처음 값부터", value="each_print", variable=reset_var).grid(row=1, column=0, sticky="w", pady=6)
+
+        def current_config() -> dict[str, object]:
+            try:
+                step = max(1, int(step_var.get()))
+            except ValueError:
+                step = 1
+            return _normalize_serialization({
+                "mode": mode_var.get(), "method": method_var.get(), "charset": charset_var.get(),
+                "preserve_length": preserve_var.get(), "step": step, "reset": reset_var.get(),
+            })
+
+        def refresh_example(*_args: object) -> None:
+            example_var.set(" → ".join(_serialization_examples(base_text or "예시", current_config())))
+
+        for var in (mode_var, method_var, charset_var, preserve_var, step_var):
+            var.trace_add("write", refresh_example)
+        refresh_example()
+
+        def apply() -> None:
+            on_apply(current_config())
+            dialog.destroy()
+
+        self._dialog_buttons(body, 2, dialog, apply)
+        dialog.bind("<Escape>", lambda _event: dialog.destroy())
+        dialog.grab_set()
+
+    def _open_prefix_suffix_dialog(self, parent: tk.Misc, prefix: str, suffix: str,
+                                   on_apply: Callable[[str, str], None]) -> None:
+        dialog = tk.Toplevel(parent)
+        dialog.title("접두사 및 접미사")
+        classic_dialog_window(dialog)
+        set_initial_window_size(dialog, preferred_width=640, preferred_height=340,
+                                minimum_width=520, minimum_height=300)
+        dialog.transient(parent)  # type: ignore[arg-type]
+        dialog.resizable(False, False)
+        body = ttk.Frame(dialog, style="Dialog.TFrame", padding=16)
+        body.pack(fill="both", expand=True)
+        body.columnconfigure(0, weight=1)
+        group = ttk.Labelframe(body, text="입력 텍스트", style="Dialog.TLabelframe", padding=16)
+        group.grid(row=0, column=0, sticky="ew")
+        group.columnconfigure(1, weight=1)
+        ttk.Label(group, text="접두어(P):", style="Dialog.TLabel").grid(row=0, column=0, sticky="w", pady=10, padx=(0, 20))
+        prefix_var = tk.StringVar(value=prefix)
+        ttk.Entry(group, textvariable=prefix_var).grid(row=0, column=1, sticky="ew", pady=10)
+        ttk.Label(group, text="접미어(U):", style="Dialog.TLabel").grid(row=1, column=0, sticky="w", pady=10, padx=(0, 20))
+        suffix_var = tk.StringVar(value=suffix)
+        ttk.Entry(group, textvariable=suffix_var).grid(row=1, column=1, sticky="ew", pady=10)
+
+        def apply() -> None:
+            on_apply(prefix_var.get(), suffix_var.get())
+            dialog.destroy()
+
+        self._dialog_buttons(body, 1, dialog, apply)
+        dialog.bind("<Escape>", lambda _event: dialog.destroy())
+        dialog.grab_set()
+
     def open_element_editor(self, element: dict[str, object] | None = None) -> None:
         element = element or self.selected_element()
         if element is None:
@@ -6235,6 +6854,19 @@ class LabelDesignerApp(tk.Tk):
             return
         if element.get("locked"):
             messagebox.showwarning("요소 편집", "잠긴 개체입니다. 잠금/해제 버튼으로 해제한 뒤 편집하세요.")
+            return
+        element_type = str(element.get("type", ""))
+        if element_type in TEXT_ELEMENT_TYPES:
+            self._open_text_properties(element)
+            return
+        if _is_code_element(element):
+            self._open_barcode_properties(element)
+            return
+        if element_type in {"box", "line"}:
+            self._open_shape_properties(element)
+            return
+        if element_type == "table":
+            self._open_table_dialog(element)
             return
 
         target_element = element
@@ -10412,6 +11044,13 @@ def _stroke_width_px(element: dict[str, object], scale: float) -> int:
     return max(1, round(_stroke_width_mm(element) * scale))
 
 
+LINE_STYLE_DASHES = {"dash": (6, 4), "dot": (2, 3), "dashdot": (8, 3, 2, 3)}
+
+
+def _canvas_dash(element: dict[str, object]) -> tuple[int, ...]:
+    return LINE_STYLE_DASHES.get(str(element.get("line_style", "solid")), ())
+
+
 def _stroke_width_dots(element: dict[str, object], dpi: int) -> int:
     return max(1, mm_to_dots(_stroke_width_mm(element), dpi))
 
@@ -10493,6 +11132,13 @@ def _render_text_box_image(text: str, width: int, height: int, element: dict[str
         background = (17, 24, 32, 255) if reverse else (255, 255, 255, 0)
         image = Image.new("RGBA", (max(1, width), max(1, height)), background)
         fill = (255, 255, 255, 255) if reverse else (17, 24, 32, 255)
+        text_color = str(element.get("text_color") or "")
+        if text_color and not reverse:
+            try:
+                rgb = tuple(int(text_color.lstrip("#")[i:i + 2], 16) for i in (0, 2, 4))
+                fill = (*rgb, 255)  # type: ignore[assignment]
+            except (ValueError, IndexError):
+                pass
     else:
         image = Image.new("1", (max(1, width), max(1, height)), 0 if reverse else 1)
         fill = 1 if reverse else 0
@@ -10511,8 +11157,22 @@ def _render_text_box_image(text: str, width: int, height: int, element: dict[str
         else:
             text_x = 2
         if line:
-            draw.text((text_x - bbox[0], cursor_y - bbox[1]), line, fill=fill, font=font)
+            stroke = 1 if element.get("bold") else 0
+            draw.text((text_x - bbox[0], cursor_y - bbox[1]), line, fill=fill, font=font,
+                      stroke_width=stroke, stroke_fill=fill)
+            line_y = cursor_y + text_h
+            if element.get("underline"):
+                draw.line((text_x, line_y, text_x + text_w, line_y), fill=fill, width=max(1, stroke))
+            if element.get("strikethrough"):
+                mid_y = cursor_y + text_h // 2
+                draw.line((text_x, mid_y, text_x + text_w, mid_y), fill=fill, width=max(1, stroke))
         cursor_y += text_h + spacing
+    if element.get("italic") and width > 8:
+        shear = 0.18
+        image = image.transform(
+            (width, height), Image.Transform.AFFINE,
+            (1, shear, -shear * height, 0, 1, 0), resample=Image.Resampling.BILINEAR,
+        )
     return image
 
 
