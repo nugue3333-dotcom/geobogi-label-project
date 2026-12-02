@@ -9,9 +9,9 @@ from .ui_tokens import COLORS, TYPOGRAPHY, UI_FONT_FAMILY
 
 # NamuView 0.11 dialog surface: plain light gray, white input fields,
 # group boxes, and 확인 (blue border) / 취소 buttons at the bottom right.
-DIALOG_BG = "#f0f0f0"
-DIALOG_BORDER = "#a6a6a6"
-DIALOG_GROUP_BORDER = "#b8b8b8"
+DIALOG_BG = "#e9eff6"
+DIALOG_BORDER = "#93a9c4"
+DIALOG_GROUP_BORDER = "#a9bcd2"
 DIALOG_ACCENT = "#2f7fd0"
 DIALOG_SELECTION = "#cce4f7"
 
@@ -41,12 +41,12 @@ def configure_suite_style(
     for name in ("Surface", "Header", "Toolbar", "Ribbon", "SidePanel", "RibbonGroup", "RibbonGroupBody", "PropertyGroup"):
         style.configure(f"{name}.TFrame", background=COLORS.surface)
     style.configure("StatusBar.TFrame", background=COLORS.primary)
-    style.configure("DesignerMenuBar.TFrame", background="#f0f0f0")
-    style.configure("DesignerToolbar.TFrame", background="#e1eaf4")
-    style.configure("DocumentTabBar.TFrame", background="#f0f0f0")
-    style.configure("DocumentTab.TFrame", background="#ffffff")
-    style.configure("AlignToolbar.TFrame", background="#eef3f9")
-    style.configure("DesignerStatusBar.TFrame", background="#f0f0f0")
+    style.configure("DesignerMenuBar.TFrame", background="#cfddee")
+    style.configure("DesignerToolbar.TFrame", background="#d7e5f4")
+    style.configure("DocumentTabBar.TFrame", background="#cfddee")
+    style.configure("DocumentTab.TFrame", background="#ffedbc")
+    style.configure("AlignToolbar.TFrame", background="#d7e5f4")
+    style.configure("DesignerStatusBar.TFrame", background="#cfddee")
     style.configure("TLabel", font=TYPOGRAPHY.body, foreground=COLORS.text_primary, background=COLORS.surface)
     style.configure("Title.TLabel", font=TYPOGRAPHY.section_title, foreground=COLORS.text_primary, background=COLORS.surface)
     style.configure("HeaderLogo.TLabel", background=COLORS.surface)
@@ -59,9 +59,9 @@ def configure_suite_style(
     style.configure("Hint.TLabel", font=TYPOGRAPHY.caption, foreground=COLORS.text_secondary, background=COLORS.surface)
     style.configure("FooterStatus.TLabel", font=TYPOGRAPHY.caption, foreground="#ffffff", background=COLORS.primary)
     style.configure("StatusPill.TLabel", font=TYPOGRAPHY.caption, foreground=COLORS.primary, background=COLORS.accent_soft, padding=(8, 4))
-    style.configure("DesignerStatus.TLabel", font=TYPOGRAPHY.caption, foreground=COLORS.text_primary, background="#f0f0f0")
-    style.configure("DocumentTab.TLabel", font=TYPOGRAPHY.caption, foreground=COLORS.text_primary, background="#ffffff")
-    style.configure("ToolbarCaption.TLabel", font=TYPOGRAPHY.caption, foreground=COLORS.text_secondary, background="#e1eaf4")
+    style.configure("DesignerStatus.TLabel", font=TYPOGRAPHY.caption, foreground=COLORS.text_primary, background="#cfddee")
+    style.configure("DocumentTab.TLabel", font=TYPOGRAPHY.caption, foreground=COLORS.text_primary, background="#ffedbc")
+    style.configure("ToolbarCaption.TLabel", font=TYPOGRAPHY.caption, foreground=COLORS.text_secondary, background="#d7e5f4")
     style.configure("TSeparator", background=COLORS.border_subtle)
     for name in ("TButton", "Ribbon.TButton", "Tool.TButton", "Secondary.TButton", "Primary.TButton", "Danger.TButton", "TMenubutton"):
         primary = name == "Primary.TButton"
@@ -90,10 +90,10 @@ def configure_suite_style(
                   relief=[("pressed", "sunken"), ("!pressed", "raised")])
     style.configure("Align.TButton", padding=(4, 6), anchor="center")
     style.configure("Icon.TButton", padding=(4, 3), anchor="center")
-    style.configure("DocumentTab.TButton", padding=(5, 2), relief="flat", borderwidth=0, background="#ffffff")
+    style.configure("DocumentTab.TButton", padding=(5, 2), relief="flat", borderwidth=0, background="#ffedbc")
     style.configure("DesignerMenu.TMenubutton", font=TYPOGRAPHY.body, foreground=COLORS.text_primary,
-                    background="#f0f0f0", bordercolor="#f0f0f0", lightcolor="#f0f0f0",
-                    darkcolor="#f0f0f0", padding=(8, 4), relief="flat", borderwidth=0)
+                    background="#cfddee", bordercolor="#cfddee", lightcolor="#cfddee",
+                    darkcolor="#cfddee", padding=(10, 4), relief="flat", borderwidth=0)
     style.map("DesignerMenu.TMenubutton", background=[("active", "#cce4f7"), ("pressed", "#b8d6f0")])
     for name in ("TEntry", "TCombobox", "TSpinbox"):
         style.configure(name, padding=(8, 5), fieldbackground=COLORS.surface, foreground=COLORS.text_primary,
@@ -239,7 +239,6 @@ def build_suite_menu_bar(
             text=title,
             takefocus=True,
             style="DesignerMenu.TMenubutton",
-            width=max(4, len(title) + 2),
         )
         menu = tk.Menu(button, tearoff=False)
         add_entries(menu, entries, (title,))

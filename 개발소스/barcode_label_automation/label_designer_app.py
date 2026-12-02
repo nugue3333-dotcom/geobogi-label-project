@@ -147,18 +147,18 @@ HANDLE_SIZE = 7
 MIN_ELEMENT_MM = 1.0
 DESIGNER_MAX_SCALE = 24.0
 DESIGNER_LAYOUT_PADDING = 8.0
-DESIGNER_BG = "#696158"
-WORKBENCH_BORDER = "#5d554d"
-RULER_BG = "#f2f1f0"
-RULER_OUTLINE = "#c8c8c8"
+DESIGNER_BG = "#abc2dc"
+WORKBENCH_BORDER = "#87a3c1"
+RULER_BG = "#cfddee"
+RULER_OUTLINE = "#93a9c4"
 RULER_TICK_COLOR = "#666666"
 RULER_LABEL_COLOR = "#333333"
 RULER_SIZE = 32
 GRID_COLOR = "#e8eef5"
-LABEL_SHADOW_COLOR = "#7f95ab"
+LABEL_SHADOW_COLOR = "#6f8cae"
 LABEL_SHADOW_OFFSET = 7.0
 LABEL_SURFACE_COLOR = "#ffffff"
-LABEL_OUTLINE_COLOR = "#26394a"
+LABEL_OUTLINE_COLOR = "#93a9c4"
 LABEL_CORNER_RADIUS = 3.0
 ELEMENT_GUIDE_COLOR = "#9aa9b7"
 SELECT_COLOR = "#3da35d"
@@ -2998,76 +2998,155 @@ class LabelDesignerApp(tk.Tk):
                 menu.entryconfigure(index, state="normal" if enabled else "disabled")
 
     def open_paper_settings(self) -> None:
-        """Document paper settings (options / advanced / layout), separate from printer setup."""
+        """Label basic settings: 옵션 / 고급 설정 / 레이아웃 (report R05)."""
         label = self.template["label"]  # type: ignore[index]
+        try:
+            config = load_config(self.config_path)
+            printer, media = config.printer, config.label
+            speed, density = printer.print_speed, printer.print_density
+            method, media_type, gap_mm = printer.print_method, media.media_type, media.gap_mm
+            gap_offset = media.gap_offset_mm or 0.0
+            feed_offset = media.feed_offset_mm or 0.0
+        except Exception:
+            speed, density = 4, 10
+            method, media_type, gap_mm, gap_offset, feed_offset = "direct_thermal", "gap", 3.0, 0.0, 0.0
         dialog = tk.Toplevel(self)
-        dialog.title("용지 설정")
+        dialog.title("라벨 기본 설정")
         classic_dialog_window(dialog)
-        set_initial_window_size(dialog, preferred_width=520, preferred_height=430, minimum_width=440, minimum_height=380)
+        set_initial_window_size(dialog, preferred_width=660, preferred_height=720, minimum_width=560, minimum_height=640)
         dialog.transient(self)
         dialog.resizable(False, False)
-        body = ttk.Frame(dialog, style="Dialog.TFrame", padding=14)
+        body = ttk.Frame(dialog, style="Dialog.TFrame", padding=12)
         body.pack(fill="both", expand=True)
         notebook = ttk.Notebook(body)
         notebook.pack(fill="both", expand=True)
-        width_var = tk.StringVar(value=f"{float(label.get('width_mm', DEFAULT_LABEL_WIDTH_MM)):g}")
-        height_var = tk.StringVar(value=f"{float(label.get('height_mm', DEFAULT_LABEL_HEIGHT_MM)):g}")
+        width_var = tk.StringVar(value=f"{float(label.get('width_mm', DEFAULT_LABEL_WIDTH_MM)):.2f}")
+        height_var = tk.StringVar(value=f"{float(label.get('height_mm', DEFAULT_LABEL_HEIGHT_MM)):.2f}")
+        orientation_var = tk.StringVar(value=str(label.get("print_orientation", "normal")))
 
-        options = ttk.Frame(notebook, style="Dialog.TFrame", padding=16)
-        options.columnconfigure(1, weight=1)
+        def group(parent, title, row):
+            frame = ttk.Labelframe(parent, text=title, style="Dialog.TLabelframe", padding=10)
+            frame.grid(row=row, column=0, sticky="ew", pady=(0, 10))
+            frame.columnconfigure(1, weight=1)
+            frame.columnconfigure(3, weight=1)
+            return frame
+
+        def field(parent, text, row, column, value, *, state="disabled", width=12):
+            ttk.Label(parent, text=text, style="Dialog.TLabel").grid(row=row, column=column, sticky="w", padx=(0, 8), pady=3)
+            entry = ttk.Entry(parent, width=width)
+            entry.insert(0, value)
+            entry.configure(state=state)
+            entry.grid(row=row, column=column + 1, sticky="w", pady=3)
+            return entry
+
+        # --- 옵션 ---
+        options = ttk.Frame(notebook, style="Dialog.TFrame", padding=12)
+        options.columnconfigure(0, weight=1)
         notebook.add(options, text="옵션")
-        ttk.Label(options, text="폭 (mm)", style="Dialog.TLabel").grid(row=0, column=0, sticky="w", pady=5)
-        ttk.Entry(options, textvariable=width_var, width=14).grid(row=0, column=1, sticky="w", pady=5)
-        ttk.Label(options, text="높이 (mm)", style="Dialog.TLabel").grid(row=1, column=0, sticky="w", pady=5)
-        ttk.Entry(options, textvariable=height_var, width=14).grid(row=1, column=1, sticky="w", pady=5)
-        ttk.Label(options, text="열 수", style="Dialog.TLabel").grid(row=2, column=0, sticky="w", pady=5)
-        ttk.Spinbox(options, from_=1, to=1, width=8, state="disabled").grid(row=2, column=1, sticky="w", pady=5)
-        ttk.Label(options, text="가로 간격 (mm)", style="Dialog.TLabel").grid(row=3, column=0, sticky="w", pady=5)
-        ttk.Entry(options, width=14, state="disabled").grid(row=3, column=1, sticky="w", pady=5)
-        ttk.Label(
-            options,
-            text="다열·형태·배경 인쇄는 출력 렌더러 지원 확인 전까지 사용할 수 없습니다.",
-            style="DialogHint.TLabel", wraplength=420,
-        ).grid(row=4, column=0, columnspan=2, sticky="w", pady=(14, 0))
+        basic = group(options, "기본 설정", 0)
+        ttk.Label(basic, text="인쇄 속도", style="Dialog.TLabel").grid(row=0, column=0, sticky="w", pady=3)
+        speed_box = ttk.Combobox(basic, values=(f"{speed} ({speed * 25.4:.2f}mm)",), state="disabled", width=16)
+        speed_box.current(0); speed_box.grid(row=0, column=1, sticky="w", pady=3)
+        ttk.Label(basic, text="(inch / 초)", style="Dialog.TLabel").grid(row=0, column=2, sticky="w", padx=8)
+        ttk.Label(basic, text="인쇄 농도", style="Dialog.TLabel").grid(row=1, column=0, sticky="w", pady=3)
+        density_box = ttk.Combobox(basic, values=(str(density),), state="disabled", width=16)
+        density_box.current(0); density_box.grid(row=1, column=1, sticky="w", pady=3)
 
-        advanced = ttk.Frame(notebook, style="Dialog.TFrame", padding=16)
-        advanced.columnconfigure(1, weight=1)
+        size_group = group(options, "용지 크기 (단위 : mm)", 1)
+        ttk.Label(size_group, text="너비", style="Dialog.TLabel").grid(row=0, column=0, sticky="w", pady=3)
+        ttk.Entry(size_group, textvariable=width_var, width=12).grid(row=0, column=1, sticky="w", pady=3)
+        ttk.Label(size_group, text="여백 (단위 : mm)", style="Dialog.TLabel").grid(row=0, column=2, columnspan=2, sticky="w")
+        field(size_group, "왼쪽", 1, 2, "0.00")
+        field(size_group, "오른쪽", 1, 4, "0.00")
+        ttk.Label(size_group, text="높이", style="Dialog.TLabel").grid(row=1, column=0, sticky="w", pady=3)
+        ttk.Entry(size_group, textvariable=height_var, width=12).grid(row=1, column=1, sticky="w", pady=3)
+        field(size_group, "위", 2, 2, "0.00")
+        field(size_group, "아래", 2, 4, "0.00")
+
+        direction = group(options, "인쇄 방향", 2)
+        for column, (text, value) in enumerate((("회전 안함", "normal"), ("90도 회전", "landscape"), ("180도 회전", "rotate_180"))):
+            ttk.Radiobutton(direction, text=text, value=value, variable=orientation_var).grid(
+                row=0, column=column, sticky="w", padx=(0, 24))
+
+        columns_group = group(options, "여러 열(캐)을 가지는 라벨 용지", 3)
+        ttk.Label(columns_group, text="열(캐)", style="Dialog.TLabel").grid(row=0, column=0, sticky="w", pady=3)
+        ttk.Spinbox(columns_group, from_=1, to=1, width=8, state="disabled").grid(row=0, column=1, sticky="w", pady=3)
+        field(columns_group, "가로 간격", 0, 2, "0.00")
+        ttk.Label(columns_group, text="mm", style="Dialog.TLabel").grid(row=0, column=4, sticky="w", padx=6)
+
+        cutter = group(options, "용지 절단", 4)
+        cutter_box = ttk.Combobox(cutter, values=("안함",), state="disabled", width=22)
+        cutter_box.current(0); cutter_box.grid(row=0, column=0, columnspan=2, sticky="w", pady=3)
+        ttk.Label(cutter, text="간격 :", style="Dialog.TLabel").grid(row=0, column=2, sticky="e", padx=8)
+        ttk.Spinbox(cutter, from_=1, to=1, width=8, state="disabled").grid(row=0, column=3, sticky="w", pady=3)
+
+        # --- 고급 설정 ---
+        advanced = ttk.Frame(notebook, style="Dialog.TFrame", padding=12)
+        advanced.columnconfigure(0, weight=1)
         notebook.add(advanced, text="고급 설정")
-        ttk.Label(advanced, text="프린터", style="Dialog.TLabel").grid(row=0, column=0, sticky="w", pady=5)
-        ttk.Label(advanced, textvariable=self.printer_status_var, style="Dialog.TLabel").grid(row=0, column=1, sticky="w", pady=5)
-        ttk.Label(advanced, text="문서 용지", style="Dialog.TLabel").grid(row=1, column=0, sticky="w", pady=5)
-        ttk.Label(advanced, textvariable=self.paper_status_var, style="Dialog.TLabel").grid(row=1, column=1, sticky="w", pady=5)
+        method_var = tk.StringVar(value=method)
+        method_group = group(advanced, "인쇄 방법", 0)
+        ttk.Radiobutton(method_group, text="직접 열전사", value="direct_thermal", variable=method_var, state="disabled").grid(row=0, column=0, sticky="w", padx=(0, 80))
+        ttk.Radiobutton(method_group, text="열전사 전송", value="thermal_transfer", variable=method_var, state="disabled").grid(row=0, column=1, sticky="w")
+        media_var = tk.StringVar(value=media_type)
+        media_group = group(advanced, "용지 유형", 1)
+        ttk.Radiobutton(media_group, text="간격", value="gap", variable=media_var, state="disabled").grid(row=0, column=0, sticky="w", padx=(0, 80))
+        ttk.Radiobutton(media_group, text="연속", value="continuous", variable=media_var, state="disabled").grid(row=0, column=1, sticky="w")
+        ttk.Radiobutton(media_group, text="검정 마크", value="black_mark", variable=media_var, state="disabled").grid(row=1, column=0, sticky="w", pady=(6, 0))
+        offset_group = group(advanced, "위치 조정", 2)
+        for row, (text, value) in enumerate((
+            ("갭/블랙마크 길이 :", f"{gap_mm:.2f}"),
+            ("갭/블랙마크 오프셋 :", f"{gap_offset:.2f}"),
+            ("절단/커터 오프셋 :", f"{feed_offset:.2f}"),
+        )):
+            field(offset_group, text, row, 0, value, width=14)
+            ttk.Label(offset_group, text="mm", style="Dialog.TLabel").grid(row=row, column=2, sticky="w", padx=6)
+        compress_var = tk.BooleanVar(value=True)
+        ttk.Checkbutton(advanced, text="압축하여 데이터 전송", variable=compress_var, state="disabled").grid(row=3, column=0, sticky="w", pady=(2, 4))
+        ttk.Checkbutton(advanced, text="되감기", state="disabled").grid(row=3, column=0, sticky="e", pady=(2, 4))
+        code_group = group(advanced, "코드 페이지", 4)
+        ttk.Checkbutton(code_group, text="코드 페이지 사용", state="disabled").grid(row=0, column=0, sticky="w")
+        code_box = ttk.Combobox(code_group, values=("CP437",), state="disabled", width=18)
+        code_box.current(0); code_box.grid(row=0, column=1, sticky="w", padx=12)
         ttk.Label(
             advanced,
-            text="여기서 바꾸는 값은 현재 문서의 용지입니다. 인쇄 방식·해상도·속도·농도·절단은 프린터 설정에서 바꿉니다.",
-            style="DialogHint.TLabel", wraplength=420,
-        ).grid(row=2, column=0, columnspan=2, sticky="w", pady=(12, 10))
+            text="장비 항목은 프린터 설정의 현재 값을 표시합니다. 변경은 프린터 설정에서 합니다.",
+            style="DialogHint.TLabel", wraplength=560,
+        ).grid(row=5, column=0, sticky="w", pady=(8, 0))
         ttk.Button(advanced, text="프린터 설정 열기", command=self.open_printer_settings, style="Dialog.TButton").grid(
-            row=3, column=0, columnspan=2, sticky="w")
+            row=6, column=0, sticky="w", pady=(8, 0))
 
-        layout = ttk.Frame(notebook, style="Dialog.TFrame", padding=16)
-        layout.columnconfigure(1, weight=1)
+        # --- 레이아웃 ---
+        layout = ttk.Frame(notebook, style="Dialog.TFrame", padding=12)
+        layout.columnconfigure(0, weight=1)
         notebook.add(layout, text="레이아웃")
-        ttk.Label(layout, text="모양", style="Dialog.TLabel").grid(row=0, column=0, sticky="w", pady=5)
-        shape = ttk.Combobox(layout, values=("직사각형",), state="disabled", width=16)
-        shape.current(0)
-        shape.grid(row=0, column=1, sticky="w", pady=5)
-        ttk.Label(layout, text="배경", style="Dialog.TLabel").grid(row=1, column=0, sticky="w", pady=5)
-        background = ttk.Combobox(layout, values=("흰색",), state="disabled", width=16)
-        background.current(0)
-        background.grid(row=1, column=1, sticky="w", pady=5)
-        ttk.Checkbutton(layout, text="배경 인쇄 안함", state="disabled").grid(
-            row=2, column=0, columnspan=2, sticky="w", pady=5)
+        shape_group = group(layout, "라벨 모양", 0)
+        shape_var = tk.StringVar(value="rounded")
+        for row, (glyph, text, value) in enumerate((
+            ("▭", "직사각형", "rect"), ("▢", "둥근 직사각형", "rounded"), ("⬭", "타원형", "ellipse"),
+        )):
+            ttk.Label(shape_group, text=glyph, style="Dialog.TLabel", font=(TYPOGRAPHY.body[0], 22)).grid(row=row, column=0, sticky="w", padx=(4, 14), pady=4)
+            ttk.Radiobutton(shape_group, text=text, value=value, variable=shape_var, state="disabled").grid(row=row, column=1, sticky="w")
+        ttk.Label(shape_group, text="모서리 반경", style="Dialog.TLabel").grid(row=1, column=2, sticky="w", padx=(30, 8))
+        radius = ttk.Entry(shape_group, width=12)
+        radius.insert(0, "3.18"); radius.configure(state="disabled")
+        radius.grid(row=2, column=2, sticky="w", padx=(30, 0))
+        ttk.Label(shape_group, text="mm", style="Dialog.TLabel").grid(row=2, column=3, sticky="w", padx=6)
+        color_group = group(layout, "색상", 1)
+        ttk.Label(color_group, text="배경 색 :", style="Dialog.TLabel").grid(row=0, column=0, sticky="w", pady=3)
+        bg_box = ttk.Combobox(color_group, values=("None",), state="disabled", width=20)
+        bg_box.current(0); bg_box.grid(row=0, column=1, sticky="w", pady=3)
+        ttk.Checkbutton(color_group, text="인쇄 안함", state="disabled").grid(row=1, column=0, sticky="w", pady=(6, 0))
 
         def apply() -> None:
             try:
                 width = float(width_var.get())
                 height = float(height_var.get())
             except ValueError:
-                messagebox.showerror("용지 설정", "폭과 높이를 숫자로 입력하세요.", parent=dialog)
+                messagebox.showerror("라벨 기본 설정", "너비와 높이를 숫자로 입력하세요.", parent=dialog)
                 return
             if not (math.isfinite(width) and math.isfinite(height)) or width <= 0 or height <= 0:
-                messagebox.showerror("용지 설정", "폭과 높이는 0보다 큰 값이어야 합니다.", parent=dialog)
+                messagebox.showerror("라벨 기본 설정", "너비와 높이는 0보다 큰 값이어야 합니다.", parent=dialog)
                 return
             outside = [
                 element for element in self.elements
@@ -3076,12 +3155,17 @@ class LabelDesignerApp(tk.Tk):
                 or float(element.get("y", 0)) + float(element.get("height", 1)) > height
             ]
             if outside and not messagebox.askyesno(
-                "용지 설정",
+                "라벨 기본 설정",
                 f"개체 {len(outside)}개가 새 용지 밖으로 벗어납니다. 그래도 적용할까요?",
                 parent=dialog,
             ):
                 return
-            self.template["label"] = dict(label, width_mm=_normalize_label_mm(width, width), height_mm=_normalize_label_mm(height, height))
+            updated = dict(label, width_mm=_normalize_label_mm(width, width), height_mm=_normalize_label_mm(height, height))
+            if orientation_var.get() == "normal":
+                updated.pop("print_orientation", None)
+            else:
+                updated["print_orientation"] = orientation_var.get()
+            self.template["label"] = updated
             self.width_var.set(f"{width:g}")
             self.height_var.set(f"{height:g}")
             dialog.destroy()
@@ -3091,8 +3175,8 @@ class LabelDesignerApp(tk.Tk):
 
         buttons = ttk.Frame(body, style="Dialog.TFrame")
         buttons.pack(fill="x", pady=(12, 0))
-        ttk.Button(buttons, text="확인", command=apply, style="DialogPrimary.TButton").pack(side="right", padx=(6, 0))
         ttk.Button(buttons, text="취소", command=dialog.destroy, style="Dialog.TButton").pack(side="right")
+        ttk.Button(buttons, text="확인", command=apply, style="DialogPrimary.TButton").pack(side="right", padx=(0, 8))
         dialog.bind("<Escape>", lambda _event: dialog.destroy())
         dialog.grab_set()
 
@@ -3279,7 +3363,7 @@ class LabelDesignerApp(tk.Tk):
         groups = (
             (("new", "새로 만들기", self.new_label), ("open", "열기", self.open_template),
              ("save", "저장", self.save_template), ("paper", "용지 설정", self.open_paper_settings),
-             ("db", "데이터베이스", self.open_data_source_window),
+             ("db", "데이터베이스 연결", self.connect_data_source_async),
              ("print", "인쇄", self.open_print_dialog), ("preview", "미리보기", self.show_label_preview)),
             (("cut", "자르기", self.cut_selected), ("copy", "복사", self.copy_selected),
              ("paste", "붙이기", self.paste_objects), ("delete", "삭제", self.delete_selected),
@@ -4694,6 +4778,20 @@ class LabelDesignerApp(tk.Tk):
         self._update_document_state()
         self.canvas.delete("all")
         self.canvas_images.clear()
+        # BarTender-style blue gradient work area.
+        canvas_w = max(1, self.canvas.winfo_width())
+        canvas_h = max(1, self.canvas.winfo_height())
+        top_rgb, bottom_rgb = (0xC4, 0xD7, 0xEE), (0x87, 0xA3, 0xC1)
+        bands = 48
+        for band in range(bands):
+            ratio = band / max(1, bands - 1)
+            color = "#%02x%02x%02x" % tuple(
+                round(top_rgb[i] + (bottom_rgb[i] - top_rgb[i]) * ratio) for i in range(3)
+            )
+            self.canvas.create_rectangle(
+                0, canvas_h * band / bands, canvas_w, canvas_h * (band + 1) / bands + 1,
+                fill=color, outline="",
+            )
         label = self.template["label"]  # type: ignore[index]
         width_mm = float(label["width_mm"])  # type: ignore[index]
         height_mm = float(label["height_mm"])  # type: ignore[index]
@@ -4730,7 +4828,7 @@ class LabelDesignerApp(tk.Tk):
             origin_y,
             origin_x + width,
             origin_y + height,
-            radius=LABEL_CORNER_RADIUS,
+            radius=max(LABEL_CORNER_RADIUS, min(24.0, height * 0.06)),
             fill=LABEL_SURFACE_COLOR,
             outline=LABEL_OUTLINE_COLOR,
             width=1,
