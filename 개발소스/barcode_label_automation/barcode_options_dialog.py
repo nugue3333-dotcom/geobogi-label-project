@@ -7,7 +7,8 @@ from collections.abc import Callable, Mapping
 from PIL import Image, ImageTk
 from .barcode_catalog import BARCODE_TYPES, SAMPLE_VALUES, option_definitions
 from .barcode_engine import render_barcode
-from .brand_assets import apply_window_icon, load_header_logo
+from .brand_assets import apply_window_icon
+from .ui_style import DIALOG_BG
 from .ui_tokens import COLORS
 from .ui_window import set_initial_window_size
 
@@ -19,17 +20,13 @@ def edit_barcode_options(parent: tk.Misc, code_type: str, options: Mapping[str, 
                          dpi: int = 203) -> tk.Toplevel:
     window = tk.Toplevel(parent)
     window.title(f'{BARCODE_TYPES.get(code_type, code_type)} · 바코드 세부 옵션')
-    window.configure(bg=COLORS.surface); window.transient(parent)
+    window.configure(bg=DIALOG_BG); window.transient(parent)
     set_initial_window_size(window, preferred_width=720, preferred_height=720, minimum_width=500, minimum_height=500)
     apply_window_icon(window)
     window.columnconfigure(0, weight=1); window.rowconfigure(1, weight=1)
     header = ttk.Frame(window, style='Surface.TFrame', padding=(18, 12))
     header.grid(row=0, column=0, sticky='ew'); header.columnconfigure(0, weight=1)
     title_bar = ttk.Frame(header,style='Surface.TFrame');title_bar.grid(row=0,column=0,sticky='ew')
-    logo = load_header_logo(window,max_width=150,max_height=40)
-    if logo is not None:
-        window._barcode_logo = logo
-        ttk.Label(title_bar,image=logo,style='Surface.TLabel').pack(side='left',padx=(0,16))
     ttk.Label(title_bar, text=BARCODE_TYPES.get(code_type, code_type), style='PanelTitle.TLabel').pack(side='left')
     sample = preview_value is None
     value = SAMPLE_VALUES.get(code_type, '123456') if sample else preview_value
@@ -46,7 +43,7 @@ def edit_barcode_options(parent: tk.Misc, code_type: str, options: Mapping[str, 
     for title in ('일반', '고급'):
         panel = ttk.Frame(notebook); panel.columnconfigure(0, weight=1); panel.rowconfigure(0, weight=1)
         notebook.add(panel, text=title)
-        canvas = tk.Canvas(panel, bg=COLORS.surface, highlightthickness=0)
+        canvas = tk.Canvas(panel, bg=DIALOG_BG, highlightthickness=0)
         canvas.grid(row=0, column=0, sticky='nsew')
         scroll = ttk.Scrollbar(panel, orient='vertical', command=canvas.yview)
         scroll.grid(row=0, column=1, sticky='ns'); canvas.configure(yscrollcommand=scroll.set)
@@ -58,7 +55,7 @@ def edit_barcode_options(parent: tk.Misc, code_type: str, options: Mapping[str, 
         groups[title] = [body, 0]
     status = tk.StringVar(value='미리보기 및 생성 검증을 누르세요. 입력을 변경하면 이전 검증은 무효화됩니다.')
     size_help = tk.StringVar()
-    image_label = ttk.Label(window, style='Surface.TLabel', anchor='center')
+    image_label = ttk.Label(window, style='Dialog.TLabel', anchor='center')
 
     def update_help(*_args: object) -> None:
         size_key = 'cell_size' if 'cell_size' in variables else 'module_width'
@@ -103,7 +100,7 @@ def edit_barcode_options(parent: tk.Misc, code_type: str, options: Mapping[str, 
     status_frame = ttk.Frame(footer, style='Surface.TFrame')
     status_frame.pack(fill='x',pady=(0,8)); status_frame.columnconfigure(0,weight=1)
     status_text = tk.Text(status_frame,height=2,wrap='word',state='disabled',relief='flat',
-                          background=COLORS.surface,foreground=COLORS.text_primary)
+                          background=DIALOG_BG,foreground=COLORS.text_primary)
     status_text.grid(row=0,column=0,sticky='ew')
     status_scroll = ttk.Scrollbar(status_frame,orient='vertical',command=status_text.yview)
     status_scroll.grid(row=0,column=1,sticky='ns'); status_text.configure(yscrollcommand=status_scroll.set)

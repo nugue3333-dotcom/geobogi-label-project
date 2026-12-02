@@ -6,10 +6,10 @@ import tkinter as tk
 from tkinter import ttk
 from collections.abc import Callable, Mapping, Sequence
 
-from .brand_assets import apply_window_icon, load_header_logo
+from .brand_assets import apply_window_icon
 from .gs1 import (AI_EXAMPLES, COMMON_AIS, GS1ValidationError, build_gs1, parse_gs1,
                   requirement_candidates, search_ai, example_elements)
-from .ui_tokens import COLORS
+from .ui_style import DIALOG_BG
 from .ui_window import set_initial_window_size
 
 
@@ -19,7 +19,7 @@ def edit_gs1_data(parent: tk.Misc, elements: Sequence[Mapping[str, object]],
                   code_type: str = 'gs1_datamatrix', on_symbol_change=None) -> tk.Toplevel:
     window = tk.Toplevel(parent)
     window.title('GS1 데이터 구성 · 응용식별자(AI)')
-    window.configure(bg=COLORS.surface); window.transient(parent)
+    window.configure(bg=DIALOG_BG); window.transient(parent)
     set_initial_window_size(window, preferred_width=940, preferred_height=760,
                             minimum_width=700, minimum_height=560)
     apply_window_icon(window)
@@ -51,7 +51,7 @@ def build_gs1_editor(parent: tk.Misc, elements: Sequence[Mapping[str, object]],
     scroll_area = ttk.Frame(window, style='Surface.TFrame')
     scroll_area.grid(row=1,column=0,sticky='nsew')
     scroll_area.columnconfigure(0,weight=1); scroll_area.rowconfigure(0,weight=1)
-    canvas=tk.Canvas(scroll_area,bg=COLORS.surface,highlightthickness=0)
+    canvas=tk.Canvas(scroll_area,bg=DIALOG_BG,highlightthickness=0)
     window.scroll_canvas = canvas
     canvas.grid(row=0,column=0,sticky='nsew')
     body_scroll=ttk.Scrollbar(scroll_area,orient='vertical',command=canvas.yview)

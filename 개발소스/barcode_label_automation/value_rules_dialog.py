@@ -6,8 +6,8 @@ import tkinter as tk
 from collections.abc import Callable, Mapping, Sequence
 from tkinter import ttk
 
-from .brand_assets import apply_window_icon, load_header_logo
-from .ui_tokens import COLORS
+from .brand_assets import apply_window_icon
+from .ui_style import DIALOG_BG
 from .ui_window import set_initial_window_size
 from .value_rules import compile_generated_labels, validate_value_rules
 
@@ -23,7 +23,7 @@ def edit_value_rules(
     initial_records = validate_value_rules(copy.deepcopy(rules), headers)
     window = tk.Toplevel(parent)
     window.title("값 생성 규칙 · 번호 / 날짜 / 문자")
-    window.configure(bg=COLORS.surface)
+    window.configure(bg=DIALOG_BG)
     window.transient(parent)
     set_initial_window_size(window, preferred_width=900, preferred_height=780, minimum_width=700, minimum_height=500)
     apply_window_icon(window)
@@ -31,16 +31,12 @@ def edit_value_rules(
     window.rowconfigure(1, weight=1)
     header = ttk.Frame(window, style="Surface.TFrame", padding=(18, 12))
     header.grid(row=0, column=0, sticky="ew")
-    logo = load_header_logo(window, max_width=150, max_height=40)
-    if logo is not None:
-        window._value_rules_logo = logo
-        ttk.Label(header, image=logo, style="Surface.TLabel").pack(side="left", padx=(0, 16))
     ttk.Label(header, text="값 생성 규칙", style="PanelTitle.TLabel").pack(side="left")
     scroll_area = ttk.Frame(window, style="Surface.TFrame")
     scroll_area.grid(row=1, column=0, sticky="nsew")
     scroll_area.columnconfigure(0, weight=1)
     scroll_area.rowconfigure(0, weight=1)
-    canvas = tk.Canvas(scroll_area, bg=COLORS.surface, highlightthickness=0)
+    canvas = tk.Canvas(scroll_area, bg=DIALOG_BG, highlightthickness=0)
     canvas.grid(row=0, column=0, sticky="nsew")
     scrollbar = ttk.Scrollbar(scroll_area, orient="vertical", command=canvas.yview)
     scrollbar.grid(row=0, column=1, sticky="ns")
@@ -296,8 +292,8 @@ def edit_value_rules(
     ttk.Button(order, text="아래로", command=lambda: move(1)).pack(side="left", padx=6)
     for text, command in (("추가", add), ("선택 수정", change), ("삭제", delete), ("4장 미리보기", show_preview)):
         ttk.Button(actions, text=text, command=command).pack(side="left", padx=(0, 8))
-    ttk.Button(footer, text="취소", command=window.destroy).pack(side="right")
-    ttk.Button(footer, text="적용", command=apply, style="Primary.TButton").pack(side="right", padx=8)
+    ttk.Button(footer, text="취소", command=window.destroy, style="Dialog.TButton").pack(side="right")
+    ttk.Button(footer, text="적용", command=apply, style="DialogPrimary.TButton").pack(side="right", padx=(0, 8))
     table.bind("<<TreeviewSelect>>", selection_changed)
     variables["kind"].trace_add("write", draw_form)
     variables["base"].trace_add("write", draw_form)

@@ -59,7 +59,7 @@ from .templates import mm_to_dots, print_orientation_command
 from .ui_tokens import COLORS, SPACING, TYPOGRAPHY
 from .font_assets import APP_FONT_FAMILY, bundled_font_path
 from .ui_window import set_initial_window_size
-from .ui_style import build_command_bar, build_suite_menu_bar, configure_suite_style
+from .ui_style import DIALOG_BG, build_command_bar, build_suite_menu_bar, classic_dialog_window, configure_suite_style
 from .label_file_types import (
     LABEL_FILE_EXTENSION, LABEL_OPEN_FILE_TYPES, LABEL_SAVE_FILE_TYPES,
     PROJECT_OPEN_FILE_TYPES, PROJECT_SAVE_FILE_TYPES, is_label_file, is_project_file,
@@ -146,12 +146,12 @@ HANDLE_SIZE = 7
 MIN_ELEMENT_MM = 1.0
 DESIGNER_MAX_SCALE = 24.0
 DESIGNER_LAYOUT_PADDING = 8.0
-DESIGNER_BG = "#6f675d"
-WORKBENCH_BORDER = "#5f574e"
-RULER_BG = "#e8e4dc"
-RULER_OUTLINE = "#a79f92"
-RULER_TICK_COLOR = "#4c463e"
-RULER_LABEL_COLOR = "#2f2b26"
+DESIGNER_BG = "#696158"
+WORKBENCH_BORDER = "#5d554d"
+RULER_BG = "#f2f1f0"
+RULER_OUTLINE = "#c8c8c8"
+RULER_TICK_COLOR = "#666666"
+RULER_LABEL_COLOR = "#333333"
 RULER_SIZE = 32
 GRID_COLOR = "#e8eef5"
 LABEL_SHADOW_COLOR = "#7f95ab"
@@ -160,7 +160,7 @@ LABEL_SURFACE_COLOR = "#ffffff"
 LABEL_OUTLINE_COLOR = "#26394a"
 LABEL_CORNER_RADIUS = 3.0
 ELEMENT_GUIDE_COLOR = "#9aa9b7"
-SELECT_COLOR = COLORS.primary
+SELECT_COLOR = "#3da35d"
 DEFAULT_FONT_NAME = APP_FONT_FAMILY
 LABEL_FILE_TYPES = list(LABEL_OPEN_FILE_TYPES)
 IMAGE_FILE_TYPES = [
@@ -249,6 +249,7 @@ def _designer_print_job_context(config: object) -> dict[str, object]:
 def _ask_unknown_resolution(parent: tk.Misc, item_index: int) -> str | None:
     dialog = tk.Toplevel(parent)
     dialog.title("출력 상태 확인")
+    classic_dialog_window(dialog)
     dialog.transient(parent)
     dialog.grab_set()
     dialog.resizable(False, False)
@@ -2504,7 +2505,7 @@ class LabelDesignerApp(tk.Tk):
             minimum_width=960,
             minimum_height=680,
         )
-        self.configure(bg="#e8e4dc")
+        self.configure(bg="#f0f0f0")
         self._configure_style()
         self._build_menu()
         self.brand_logo = load_header_logo(
@@ -2600,7 +2601,7 @@ class LabelDesignerApp(tk.Tk):
         super().destroy()
 
     def _configure_style(self) -> None:
-        configure_suite_style(self)
+        configure_suite_style(self, classic=True)
 
     def _build_menu(self) -> None:
         self.config(menu="")
@@ -2915,11 +2916,23 @@ class LabelDesignerApp(tk.Tk):
         self._refresh_designer_status(load_printer=True)
 
     def show_app_info(self) -> None:
-        messagebox.showinfo(
-            "채움랩 라벨디자이너 정보",
-            f"채움랩 Windows 라벨디자이너\n버전 {APP_VERSION}",
-            parent=self,
-        )
+        dialog = tk.Toplevel(self)
+        dialog.title("채움랩 라벨디자이너 정보")
+        classic_dialog_window(dialog)
+        set_initial_window_size(dialog, preferred_width=420, preferred_height=300, minimum_width=360, minimum_height=260)
+        dialog.transient(self)
+        dialog.resizable(False, False)
+        frame = ttk.Frame(dialog, style="Dialog.TFrame", padding=(48, 28, 48, 20))
+        frame.grid(row=0, column=0, sticky="nsew")
+        ttk.Label(frame, text="채움랩 라벨디자이너", style="DialogTitle.TLabel").grid(row=0, column=0)
+        ttk.Label(frame, text="라벨 편집 및 발행 프로그램", style="Dialog.TLabel").grid(row=1, column=0, pady=(14, 0))
+        ttk.Label(frame, text=f"버전 {APP_VERSION}", style="Dialog.TLabel").grid(row=2, column=0, pady=(10, 22))
+        confirm = ttk.Button(frame, text="확인", command=dialog.destroy, style="DialogPrimary.TButton")
+        confirm.grid(row=3, column=0)
+        dialog.bind("<Escape>", lambda _event: dialog.destroy())
+        dialog.bind("<Return>", lambda _event: dialog.destroy())
+        dialog.grab_set()
+        confirm.focus_set()
 
     def _refresh_designer_status(self, *, load_printer: bool = False) -> None:
         if load_printer:
@@ -3115,12 +3128,12 @@ class LabelDesignerApp(tk.Tk):
             minimum_width=760,
             minimum_height=520,
         )
-        dialog.configure(bg=COLORS.background)
+        classic_dialog_window(dialog)
         dialog.transient(self)
         apply_window_icon(dialog, base_dir=self.base_dir, install_dir=self.install_dir)
         dialog.columnconfigure(0, weight=1)
         dialog.rowconfigure(0, weight=1)
-        frame = ttk.Frame(dialog, style="SidePanel.TFrame", padding=(20, 18, 20, 18))
+        frame = ttk.Frame(dialog, style="Dialog.TFrame", padding=(16, 12, 16, 12))
         frame.grid(row=0, column=0, sticky="nsew")
         self._build_data_panel(frame)
 
@@ -3471,6 +3484,7 @@ class LabelDesignerApp(tk.Tk):
                                        f"{summary}\n개체 {len(details)}개가 용지 밖으로 나갑니다.", parent=self)
         dialog = tk.Toplevel(self)
         dialog.title("라벨 크기 변경 확인")
+        classic_dialog_window(dialog)
         dialog.transient(self)
         body = ttk.Frame(dialog, padding=16)
         body.pack(fill="both", expand=True)
@@ -3500,8 +3514,8 @@ class LabelDesignerApp(tk.Tk):
 
         actions = ttk.Frame(body)
         actions.pack(fill="x", pady=(12, 0))
-        ttk.Button(actions, text="취소", command=dialog.destroy).pack(side="right")
-        ttk.Button(actions, text="규격 적용 후 배치 수정", command=apply).pack(side="right", padx=8)
+        ttk.Button(actions, text="취소", command=dialog.destroy, style="Dialog.TButton").pack(side="right")
+        ttk.Button(actions, text="규격 적용 후 배치 수정", command=apply, style="DialogPrimary.TButton").pack(side="right", padx=(0, 8))
         listing.bind("<<ListboxSelect>>", highlight)
         listing.selection_set(0)
         highlight()
@@ -3884,6 +3898,7 @@ class LabelDesignerApp(tk.Tk):
             return
         dialog = tk.Toplevel(self)
         dialog.title(title)
+        classic_dialog_window(dialog)
         dialog.transient(self)
         dialog.resizable(False, False)
         ttk.Label(dialog, text=f"{title} 중입니다. 창을 계속 사용할 수 있습니다.", padding=(18, 16, 18, 8)).pack()
@@ -4063,6 +4078,7 @@ class LabelDesignerApp(tk.Tk):
             return
         dialog = tk.Toplevel(self)
         dialog.title("번호 발급 초기화")
+        classic_dialog_window(dialog)
         dialog.transient(self)
         frame = ttk.Frame(dialog, padding=22)
         frame.pack(fill="both", expand=True)
@@ -4080,8 +4096,8 @@ class LabelDesignerApp(tk.Tk):
                 return
             self.status_var.set("번호 발급을 초기화했습니다. 미리보기와 실제 시작 번호를 확인하세요.")
             dialog.destroy()
-        ttk.Button(frame, text="취소", command=dialog.destroy).pack(side="right", pady=18)
-        ttk.Button(frame, text="선택 번호 초기화", command=reset).pack(side="right", padx=8, pady=18)
+        ttk.Button(frame, text="취소", command=dialog.destroy, style="Dialog.TButton").pack(side="right", pady=18)
+        ttk.Button(frame, text="선택 번호 초기화", command=reset, style="DialogPrimary.TButton").pack(side="right", padx=(0, 8), pady=18)
 
     def validate_all_data(self) -> None:
         from .profile_dialogs import show_data_issues
@@ -5355,6 +5371,7 @@ class LabelDesignerApp(tk.Tk):
 
         dialog = tk.Toplevel(self)
         dialog.title("인식 값 전체 확인")
+        classic_dialog_window(dialog)
         dialog.transient(self)
         dialog.grab_set()
         set_initial_window_size(dialog, preferred_width=1020, preferred_height=650, minimum_width=760, minimum_height=500)
@@ -5773,7 +5790,7 @@ class LabelDesignerApp(tk.Tk):
             minimum_width=840 if is_barcode_editor else 760,
             minimum_height=620 if is_barcode_editor else 560,
         )
-        editor.configure(bg=COLORS.surface)
+        classic_dialog_window(editor)
         editor.transient(self)
         editor.columnconfigure(0, weight=0 if is_barcode_editor else 1)
         editor.rowconfigure(0, weight=0 if is_barcode_editor else 1)
@@ -5785,9 +5802,6 @@ class LabelDesignerApp(tk.Tk):
             header.grid(row=0, column=0, columnspan=2, sticky="ew")
             heading = ttk.Frame(header, style="Surface.TFrame")
             heading.pack(fill="x")
-            editor._brand_logo = load_header_logo(editor, base_dir=self.base_dir, install_dir=self.install_dir, max_width=150, max_height=34)
-            if editor._brand_logo is not None:
-                ttk.Label(heading, image=editor._brand_logo).pack(side="left", padx=(0, 18))
             ttk.Label(heading, text="바코드 속성", style="PanelTitle.TLabel").pack(side="left")
             apply_window_icon(editor, base_dir=self.base_dir, install_dir=self.install_dir, app_role="designer")
             symbol_strip = ttk.Frame(header, style="Surface.TFrame")
@@ -5814,11 +5828,11 @@ class LabelDesignerApp(tk.Tk):
             navigation.insert("", "end", iid="size", text="바코드 종류·크기")
             navigation.insert("", "end", iid="hri", text="표시문자")
             style = ttk.Style(editor)
-            style.configure("EditorNav.Treeview", rowheight=34, background=COLORS.surface,
-                            foreground=COLORS.text_primary, fieldbackground=COLORS.surface,
+            style.configure("EditorNav.Treeview", rowheight=26, background=DIALOG_BG,
+                            foreground=COLORS.text_primary, fieldbackground=DIALOG_BG,
                             borderwidth=0, font=TYPOGRAPHY.body)
-            style.map("EditorNav.Treeview", background=[("selected", COLORS.primary)],
-                      foreground=[("selected", "#ffffff")])
+            style.map("EditorNav.Treeview", background=[("selected", "#cce4f7")],
+                      foreground=[("selected", COLORS.text_primary)])
             page_host = ttk.Frame(body_host, style="Surface.TFrame")
             page_host.grid(row=0, column=1, sticky="nsew", padx=(0, 8), pady=(8, 0))
             page_host.columnconfigure(0, weight=1)
@@ -5867,9 +5881,6 @@ class LabelDesignerApp(tk.Tk):
             editor.rowconfigure(1, weight=1)
             header = ttk.Frame(editor, style="Surface.TFrame", padding=(18, 10))
             header.grid(row=0, column=0, sticky="ew")
-            editor._brand_logo = load_header_logo(editor, base_dir=self.base_dir, install_dir=self.install_dir, max_width=150, max_height=34)
-            if editor._brand_logo is not None:
-                ttk.Label(header, image=editor._brand_logo).pack(side="left", padx=(0, 18))
             property_type = str(target_element.get("type", ""))
             property_title = {"image": "그림 속성", "line": "선 속성", "box": "도형 속성", "table": "표 속성"}.get(property_type, "텍스트 속성")
             ttk.Label(header, text=property_title, style="PanelTitle.TLabel").pack(side="left")
@@ -5890,10 +5901,10 @@ class LabelDesignerApp(tk.Tk):
             for key, label in entries:
                 navigation.insert("", "end", iid=key, text=label)
             style = ttk.Style(editor)
-            style.configure("EditorNav.Treeview", rowheight=34, background=COLORS.surface,
-                            foreground=COLORS.text_primary, fieldbackground=COLORS.surface,
+            style.configure("EditorNav.Treeview", rowheight=26, background=DIALOG_BG,
+                            foreground=COLORS.text_primary, fieldbackground=DIALOG_BG,
                             borderwidth=0, font=TYPOGRAPHY.body)
-            style.map("EditorNav.Treeview", background=[("selected", COLORS.primary)], foreground=[("selected", "#ffffff")])
+            style.map("EditorNav.Treeview", background=[("selected", "#cce4f7")], foreground=[("selected", COLORS.text_primary)])
             page_host = ttk.Frame(body_host, style="Surface.TFrame")
             page_host.grid(row=0, column=1, sticky="nsew", padx=(0, 8), pady=(8, 0))
             page_host.columnconfigure(0, weight=1)
@@ -5930,7 +5941,7 @@ class LabelDesignerApp(tk.Tk):
             editor_body,
             width=420,
             height=360,
-            bg=COLORS.surface,
+            bg=DIALOG_BG,
             highlightthickness=0,
             bd=0,
         )
@@ -5945,7 +5956,7 @@ class LabelDesignerApp(tk.Tk):
         hri_frame = frame
         if size_tab is not None:
             def make_scroll_page(tab):
-                canvas = tk.Canvas(tab, bg=COLORS.surface, highlightthickness=0)
+                canvas = tk.Canvas(tab, bg=DIALOG_BG, highlightthickness=0)
                 canvas.grid(row=0, column=0, sticky="nsew")
                 scroll = ttk.Scrollbar(tab, orient="vertical", command=canvas.yview)
                 scroll.grid(row=0, column=1, sticky="ns")
@@ -7236,12 +7247,8 @@ class LabelDesignerApp(tk.Tk):
             for child in widget.winfo_children():
                 bind_escape_tree(child)
 
-        if is_barcode_editor:
-            ttk.Button(buttons, text="취소", command=cancel_editor).grid(row=0, column=0, sticky="w")
-            ttk.Button(buttons, text="확인", command=confirm_editor, style="Primary.TButton").grid(row=0, column=2, sticky="e")
-        else:
-            ttk.Button(buttons, text="취소", command=cancel_editor).grid(row=0, column=0, sticky="w")
-            ttk.Button(buttons, text="확인", command=confirm_editor, style="Primary.TButton").grid(row=0, column=1, sticky="e")
+        ttk.Button(buttons, text="확인", command=confirm_editor, style="DialogPrimary.TButton").grid(row=0, column=1, sticky="e", padx=(0, 8))
+        ttk.Button(buttons, text="취소", command=cancel_editor, style="Dialog.TButton").grid(row=0, column=2, sticky="e")
         bind_escape_tree(editor)
         editor.protocol("WM_DELETE_WINDOW", cancel_editor)
         if is_barcode_editor:
@@ -7705,26 +7712,46 @@ class LabelDesignerApp(tk.Tk):
             return
         dialog = tk.Toplevel(self)
         dialog.title("라벨 작업 시작")
+        classic_dialog_window(dialog)
+        set_initial_window_size(dialog, preferred_width=520, preferred_height=430, minimum_width=440, minimum_height=380)
         dialog.transient(self)
         dialog.resizable(False, False)
-        frame = ttk.Frame(dialog, padding=(24, 22, 24, 22))
-        frame.grid(row=0, column=0, sticky="nsew")
+        dialog.columnconfigure(0, weight=1)
+        banner = tk.Frame(dialog, bg="#ffffff")
+        banner.grid(row=0, column=0, sticky="ew")
+        tk.Label(banner, text="환영합니다!", bg="#ffffff", fg=COLORS.text_primary,
+                 font=TYPOGRAPHY.body).pack(anchor="w", padx=16, pady=14)
+        ttk.Separator(dialog, orient="horizontal").grid(row=1, column=0, sticky="ew")
+        frame = ttk.Frame(dialog, style="Dialog.TFrame", padding=(28, 16, 28, 14))
+        frame.grid(row=2, column=0, sticky="nsew")
         frame.columnconfigure(0, weight=1)
-        ttk.Label(frame, text="어떤 작업을 시작할까요?", style="Title.TLabel").grid(row=0, column=0, sticky="w")
+        ttk.Label(frame, text="무엇을 하시겠습니까?", style="Dialog.TLabel").grid(row=0, column=0, sticky="w")
         ttk.Label(
             frame,
             text="상품 엑셀 연결 → 라벨 배치 → 상품 선택 → 인쇄파일 확인 순서로 진행합니다.",
-            style="Hint.TLabel", wraplength=450,
-        ).grid(row=1, column=0, sticky="w", pady=(8, 18))
+            style="DialogHint.TLabel", wraplength=420,
+        ).grid(row=1, column=0, sticky="w", pady=(6, 14))
 
         def choose(action: Callable[[], None]) -> None:
             dialog.destroy()
             action()
 
-        ttk.Button(frame, text="예제로 시작 · 상품 엑셀 포함", command=lambda: choose(self.start_with_example), style="Primary.TButton").grid(row=2, column=0, sticky="ew", pady=4)
-        ttk.Button(frame, text="최근 라벨 열기", command=lambda: choose(self.open_recent_template), style="Secondary.TButton").grid(row=3, column=0, sticky="ew", pady=4)
-        ttk.Button(frame, text="새 빈 라벨", command=lambda: choose(self.new_label), style="Secondary.TButton").grid(row=4, column=0, sticky="ew", pady=4)
-        ttk.Button(frame, text="반복 출력 화면", command=lambda: choose(self.open_output_workspace), style="Secondary.TButton").grid(row=5, column=0, sticky="ew", pady=(12, 4))
+        choices = (
+            ("예제로 시작 · 상품 엑셀 포함", self.start_with_example),
+            ("최근 라벨 열기", self.open_recent_template),
+            ("새 빈 라벨", self.new_label),
+            ("반복 출력 화면", self.open_output_workspace),
+        )
+        for index, (text, action) in enumerate(choices):
+            link = tk.Button(
+                frame, text=text, command=lambda action=action: choose(action),
+                bg=DIALOG_BG, fg="#1a5fb4", activebackground=DIALOG_BG,
+                activeforeground="#1a5fb4", font=TYPOGRAPHY.body,
+                relief="flat", bd=0, highlightthickness=0, anchor="w", cursor="hand2", padx=12, pady=5,
+            )
+            link.grid(row=2 + index, column=0, sticky="ew")
+        ttk.Separator(frame, orient="horizontal").grid(row=6, column=0, sticky="ew", pady=(14, 10))
+        ttk.Button(frame, text="취소(C)", command=dialog.destroy, style="Dialog.TButton").grid(row=7, column=0, sticky="e")
         dialog.bind("<Escape>", lambda _event: dialog.destroy())
         dialog.grab_set()
 
@@ -7736,6 +7763,7 @@ class LabelDesignerApp(tk.Tk):
             return
         dialog = tk.Toplevel(self)
         dialog.title("최근 라벨")
+        classic_dialog_window(dialog)
         dialog.transient(self)
         set_initial_window_size(dialog, preferred_width=600, preferred_height=360, minimum_width=440, minimum_height=280)
         dialog.columnconfigure(0, weight=1)
@@ -7761,8 +7789,8 @@ class LabelDesignerApp(tk.Tk):
         actions = ttk.Frame(dialog, padding=(18, 10, 18, 16))
         actions.grid(row=2, column=0, sticky="ew")
         actions.columnconfigure(0, weight=1)
-        ttk.Button(actions, text="다른 파일 열기", command=lambda: (dialog.destroy(), self.open_template()), style="Secondary.TButton").grid(row=0, column=0, sticky="w")
-        ttk.Button(actions, text="열기", command=open_selected, style="Primary.TButton").grid(row=0, column=1, sticky="e")
+        ttk.Button(actions, text="다른 파일 열기", command=lambda: (dialog.destroy(), self.open_template()), style="Dialog.TButton").grid(row=0, column=0, sticky="w")
+        ttk.Button(actions, text="열기", command=open_selected, style="DialogPrimary.TButton").grid(row=0, column=1, sticky="e")
         listbox.bind("<Double-Button-1>", open_selected)
         listbox.bind("<Return>", open_selected)
         dialog.bind("<Escape>", lambda _event: dialog.destroy())
@@ -7845,12 +7873,12 @@ class LabelDesignerApp(tk.Tk):
             minimum_width=460,
             minimum_height=420,
         )
-        dialog.configure(bg=COLORS.surface)
+        classic_dialog_window(dialog)
         dialog.transient(self)
         apply_window_icon(dialog, base_dir=self.base_dir, install_dir=self.install_dir)
         dialog.columnconfigure(0, weight=1)
         dialog.rowconfigure(0, weight=1)
-        frame = ttk.Frame(dialog, style="Surface.TFrame", padding=(24, 22, 24, 20))
+        frame = ttk.Frame(dialog, style="Dialog.TFrame", padding=(16, 12, 16, 12))
         frame.grid(row=0, column=0, sticky="nsew")
         frame.columnconfigure(0, weight=1)
         frame.columnconfigure(1, weight=1)
@@ -7858,7 +7886,7 @@ class LabelDesignerApp(tk.Tk):
         tk.Label(
             frame,
             textvariable=self.template_path_var,
-            bg=COLORS.surface,
+            bg=DIALOG_BG,
             fg=COLORS.text_secondary,
             font=TYPOGRAPHY.caption,
             justify="left",
@@ -8123,11 +8151,12 @@ class LabelDesignerApp(tk.Tk):
             return
         dialog = tk.Toplevel(self)
         dialog.title("라벨 미리보기")
+        classic_dialog_window(dialog)
         dialog.transient(self)
         set_initial_window_size(dialog, preferred_width=720, preferred_height=600, minimum_width=360, minimum_height=280)
         footer = ttk.Frame(dialog, padding=12)
         footer.pack(side="bottom", fill="x")
-        ttk.Button(footer, text="닫기", command=dialog.destroy).pack(side="right")
+        ttk.Button(footer, text="닫기", command=dialog.destroy, style="Dialog.TButton").pack(side="right")
         view = ttk.Label(dialog, anchor="center")
         view.pack(fill="both", expand=True, padx=12, pady=12)
         def refresh(event=None):
@@ -8551,13 +8580,13 @@ class LabelDesignerApp(tk.Tk):
             minimum_height=420,
         )
         dialog.resizable(True, True)
-        dialog.configure(bg=COLORS.surface)
+        classic_dialog_window(dialog)
         dialog.transient(self)
         dialog.grab_set()
         dialog.columnconfigure(0, weight=1)
         dialog.rowconfigure(0, weight=1)
 
-        frame = ttk.Frame(dialog, style="Surface.TFrame", padding=22)
+        frame = ttk.Frame(dialog, style="Dialog.TFrame", padding=(16, 12, 16, 12))
         frame.grid(row=0, column=0, sticky="nsew")
         frame.columnconfigure(0, weight=1)
         ttk.Label(frame, text="몇 장씩 인쇄할까요?", style="PanelTitle.TLabel").grid(row=0, column=0, sticky="w")
@@ -8569,23 +8598,11 @@ class LabelDesignerApp(tk.Tk):
             justify="left",
         ).grid(row=1, column=0, sticky="w", pady=(6, 16))
 
-        quantity_card = tk.Frame(
-            frame,
-            bg=COLORS.surface_subtle,
-            highlightbackground=COLORS.border_subtle,
-            highlightcolor=COLORS.border,
-            highlightthickness=1,
-            bd=0,
-        )
+        quantity_card = ttk.Labelframe(frame, text="사본 수", style="Dialog.TLabelframe", padding=(16, 10, 16, 6))
         quantity_card.grid(row=2, column=0, sticky="ew")
         quantity_card.columnconfigure(1, weight=1)
-        tk.Label(
-            quantity_card,
-            text="인쇄 매수",
-            bg=COLORS.surface_subtle,
-            fg=COLORS.text_secondary,
-            font=TYPOGRAPHY.caption,
-        ).grid(row=0, column=0, columnspan=3, sticky="w", padx=16, pady=(14, 4))
+        ttk.Label(quantity_card, text="인쇄 매수", style="Dialog.TLabel").grid(
+            row=0, column=0, columnspan=3, sticky="w", pady=(0, 4))
 
         qty_var = tk.StringVar(value=str(initial))
         qty_entry = ttk.Entry(
@@ -8619,7 +8636,7 @@ class LabelDesignerApp(tk.Tk):
             width=3,
         ).grid(row=1, column=2, sticky="w", padx=(10, 16), pady=(0, 14))
 
-        presets = ttk.Frame(frame, style="Surface.TFrame")
+        presets = ttk.Frame(frame, style="Dialog.TFrame")
         presets.grid(row=3, column=0, sticky="ew", pady=(12, 0))
         ttk.Label(presets, text="빠른 선택", style="Hint.TLabel").grid(row=0, column=0, sticky="w", padx=(0, 8))
         for column, value in enumerate((1, 3, 5, 10), start=1):
@@ -8646,7 +8663,7 @@ class LabelDesignerApp(tk.Tk):
         refresh_summary()
         ttk.Label(frame, textvariable=summary_var, style="Hint.TLabel").grid(row=4, column=0, sticky="w", pady=(12, 0))
 
-        buttons = ttk.Frame(frame, style="Surface.TFrame")
+        buttons = ttk.Frame(frame, style="Dialog.TFrame")
         buttons.grid(row=5, column=0, sticky="ew", pady=(18, 0))
         buttons.columnconfigure(0, weight=1)
 
@@ -8663,8 +8680,8 @@ class LabelDesignerApp(tk.Tk):
             result["value"] = None
             dialog.destroy()
 
-        ttk.Button(buttons, text="취소", command=cancel, style="Secondary.TButton").grid(row=0, column=1, padx=(0, 8))
-        ttk.Button(buttons, text="인쇄 시작", command=confirm, style="Primary.TButton").grid(row=0, column=2)
+        ttk.Button(buttons, text="인쇄 시작", command=confirm, style="DialogPrimary.TButton").grid(row=0, column=1, padx=(0, 8))
+        ttk.Button(buttons, text="취소", command=cancel, style="Dialog.TButton").grid(row=0, column=2)
         dialog.bind("<Return>", lambda _event: confirm())
         dialog.bind("<Escape>", lambda _event: cancel())
         qty_entry.focus_set()
@@ -9392,6 +9409,7 @@ class LabelDesignerApp(tk.Tk):
         responses: Queue[tuple[str, object]] = Queue()
         dialog = tk.Toplevel(self)
         dialog.title("프린터 전송")
+        classic_dialog_window(dialog)
         dialog.transient(self)
         dialog.grab_set()
         state = tk.StringVar(value=f"대상 {len(jobs)}건 · 총 {sum(counts):,}장 명령을 전송합니다.")

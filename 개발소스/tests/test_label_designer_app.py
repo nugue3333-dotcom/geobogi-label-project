@@ -1332,7 +1332,7 @@ def test_designer_style_uses_softened_desktop_surfaces():
         )
     )
 
-    assert "configure_suite_style(self)" in source
+    assert "configure_suite_style(self, classic=True)" in source
     assert "Treeview.Heading" in inspect.getsource(label_designer_app.configure_suite_style)
     assert "COLORS.border_subtle" in source
     assert "GRID_COLOR" in source
@@ -4044,7 +4044,8 @@ def test_designer_workbench_uses_a_print_layout_canvas_with_rulers():
     assert "radius=LABEL_CORNER_RADIUS" in source
     assert "textvariable=self.document_state_var" in source
     assert "textvariable=self.printer_status_var" in source
-    assert 'RULER_BG = "#e8e4dc"' in module_source
+    assert 'RULER_BG = "#f2f1f0"' in module_source
+    assert 'DESIGNER_BG = "#696158"' in module_source
 
 
 def test_output_issues_keep_element_number_and_id(tmp_path):

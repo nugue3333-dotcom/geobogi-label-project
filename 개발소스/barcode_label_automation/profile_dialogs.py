@@ -7,7 +7,7 @@ from pathlib import Path
 from tkinter import ttk, filedialog, messagebox
 
 from .job_profile import workbook_sheets, default_sheet
-from .ui_tokens import COLORS
+from .ui_style import DIALOG_BG, classic_dialog_window
 from .ui_window import set_initial_window_size
 
 
@@ -21,6 +21,7 @@ def choose_sheet(parent, path: Path) -> str | None:
         return sheets[0]
     dialog = tk.Toplevel(parent)
     dialog.title("엑셀 시트 선택")
+    classic_dialog_window(dialog)
     dialog.transient(parent)
     dialog.grab_set()
     frame = ttk.Frame(dialog, padding=22)
@@ -35,8 +36,8 @@ def choose_sheet(parent, path: Path) -> str | None:
         dialog.destroy()
     actions = ttk.Frame(frame)
     actions.pack(fill="x", pady=(18, 0))
-    ttk.Button(actions, text="취소", command=dialog.destroy).pack(side="right")
-    ttk.Button(actions, text="연결", style="Primary.TButton", command=apply).pack(side="right", padx=8)
+    ttk.Button(actions, text="취소", command=dialog.destroy, style="Dialog.TButton").pack(side="right")
+    ttk.Button(actions, text="연결", style="DialogPrimary.TButton", command=apply).pack(side="right", padx=(0, 8))
     dialog.bind("<Return>", lambda _event: apply())
     dialog.bind("<Escape>", lambda _event: dialog.destroy())
     parent.wait_window(dialog)
@@ -46,7 +47,7 @@ def choose_sheet(parent, path: Path) -> str | None:
 def show_data_issues(parent, issues, count: int, *, navigate=None):
     dialog = tk.Toplevel(parent)
     dialog.title("전체 데이터 검증")
-    dialog.configure(bg=COLORS.background)
+    dialog.configure(bg=DIALOG_BG)
     dialog.transient(parent)
     set_initial_window_size(dialog, preferred_width=1000, preferred_height=580, minimum_width=640, minimum_height=380)
     dialog.columnconfigure(0, weight=1)
@@ -95,11 +96,11 @@ def show_data_issues(parent, issues, count: int, *, navigate=None):
                 messagebox.showerror("저장 실패", str(exc), parent=dialog)
     actions = ttk.Frame(dialog, padding=16)
     actions.grid(row=3, column=0, sticky="ew")
-    ttk.Button(actions, text="닫기", command=dialog.destroy).pack(side="right")
+    ttk.Button(actions, text="닫기", command=dialog.destroy, style="Dialog.TButton").pack(side="right")
     if issues:
         ttk.Button(actions, text="검증 목록 저장", command=export).pack(side="left")
         if navigate:
-            ttk.Button(actions, text="선택 문제 수정", command=fix, style="Primary.TButton").pack(side="left", padx=8)
+            ttk.Button(actions, text="선택 문제 수정", command=fix, style="DialogPrimary.TButton").pack(side="left", padx=8)
         tree.selection_set("0")
         selection()
     dialog.bind("<Escape>", lambda _event: dialog.destroy())

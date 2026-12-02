@@ -66,7 +66,7 @@ def ask_serial_print_quantity(parent, *, target_count: int = 1,
     """Ask once for N distinct values and C copies per value. No allocation occurs."""
     import tkinter as tk
     from tkinter import ttk, messagebox
-    from .ui_tokens import COLORS
+    from .ui_style import DIALOG_BG
     from .ui_window import set_initial_window_size
 
     target_count = parse_print_quantity(target_count)
@@ -74,14 +74,14 @@ def ask_serial_print_quantity(parent, *, target_count: int = 1,
     default_copies = parse_print_quantity(default_copies)
     dialog = tk.Toplevel(parent)
     dialog.title("일련번호 인쇄 수량")
-    dialog.configure(bg=COLORS.surface)
+    dialog.configure(bg=DIALOG_BG)
     dialog.transient(parent)
     dialog.resizable(True, True)
     set_initial_window_size(dialog, preferred_width=520, preferred_height=350,
                             minimum_width=400, minimum_height=310)
-    footer = ttk.Frame(dialog, style="Surface.TFrame", padding=(18, 12))
+    footer = ttk.Frame(dialog, style="Dialog.TFrame", padding=(16, 12))
     footer.pack(side="bottom", fill="x")
-    frame = ttk.Frame(dialog, style="Surface.TFrame", padding=18)
+    frame = ttk.Frame(dialog, style="Dialog.TFrame", padding=(16, 12, 16, 12))
     frame.pack(side="top", fill="both", expand=True)
     frame.columnconfigure(1, weight=1)
     ttk.Label(frame, text="일련번호 인쇄 수량", style="Title.TLabel").grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 14))
@@ -115,8 +115,8 @@ def ask_serial_print_quantity(parent, *, target_count: int = 1,
     def cancel() -> None:
         dialog.destroy()
 
-    ttk.Button(footer, text="인쇄 시작", command=confirm, style="Primary.TButton").pack(side="right")
-    ttk.Button(footer, text="취소", command=cancel, style="Secondary.TButton").pack(side="right", padx=(0, 8))
+    ttk.Button(footer, text="취소", command=cancel, style="Dialog.TButton").pack(side="right")
+    ttk.Button(footer, text="인쇄 시작", command=confirm, style="DialogPrimary.TButton").pack(side="right", padx=(0, 8))
     dialog.protocol("WM_DELETE_WINDOW", cancel)
     dialog.bind("<Escape>", lambda _event: cancel())
     dialog.bind("<Return>", lambda _event: confirm())
