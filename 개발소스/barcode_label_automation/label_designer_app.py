@@ -3374,7 +3374,7 @@ class LabelDesignerApp(tk.Tk):
             except (OSError, ValueError) as exc:
                 messagebox.showwarning("미리보기", str(exc), parent=dialog)
                 return
-            self.show_label_preview(image=image, caption=f"첫 라벨 · 레코드 {len(rows)}건 · 총 {sum(quantities)}장")
+            self.show_label_preview(parent=dialog, image=image, caption=f"첫 라벨 · 레코드 {len(rows)}건 · 총 {sum(quantities)}장")
 
         buttons = ttk.Frame(body, style="Dialog.TFrame")
         buttons.grid(row=4, column=0, sticky="ew")
@@ -9424,17 +9424,17 @@ class LabelDesignerApp(tk.Tk):
                 parent=self,
             )
 
-    def show_label_preview(self, *, image: Image.Image | None = None, caption: str = "") -> None:
+    def show_label_preview(self, *, image: Image.Image | None = None, caption: str = "", parent: tk.Toplevel | None = None) -> None:
         try:
             if image is None:
                 image = self.render_preview_image()
         except (ValueError, OSError) as exc:
             messagebox.showwarning("미리보기", str(exc), parent=self)
             return
-        dialog = tk.Toplevel(self)
+        dialog = tk.Toplevel(parent or self)
         dialog.title("라벨 미리보기")
         classic_dialog_window(dialog)
-        dialog.transient(self)
+        dialog.transient(parent or self)
         set_initial_window_size(dialog, preferred_width=720, preferred_height=600, minimum_width=360, minimum_height=280)
         footer = ttk.Frame(dialog, padding=12)
         footer.pack(side="bottom", fill="x")
@@ -9451,6 +9451,11 @@ class LabelDesignerApp(tk.Tk):
             view.configure(image=view._photo)
         view.bind("<Configure>", refresh)
         dialog.bind("<Escape>", lambda _event: dialog.destroy())
+        if parent is not None:
+            dialog.grab_set()
+            self.wait_window(dialog)
+            if parent.winfo_exists():
+                parent.grab_set()
 
     def export_preview_png(self) -> None:
         out_dir = self.base_dir / "out"
