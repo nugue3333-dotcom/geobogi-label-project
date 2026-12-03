@@ -1,4 +1,4 @@
-name: Next installer upgrade and saved settings audit
+name: Same-version installation after all clients exit
 on:
   push:
     branches: [qa/windows-20261203-3-migration]
@@ -21,21 +21,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: ChaeumLAB-Next-Setup
-          run-id: '47045005948'
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          path: ${{ runner.temp }}/prior
-      - uses: actions/download-artifact@v4
-        with:
-          name: ChaeumLAB-Next-Setup
           run-id: '47063902270'
           github-token: ${{ secrets.GITHUB_TOKEN }}
           path: ${{ runner.temp }}/final
-      - run: python .github/qa/upgrade.py
-      - if: always()
-        working-directory: 개발소스
-        run: python ../.github/qa/paper_probe.py
-      - if: always()
-        working-directory: 개발소스
-        run: python ../.github/qa/advanced.py
-      - if: always()
-        run: python .github/qa/installed.py
+      - run: python .github/qa/reinstall_closed.py
