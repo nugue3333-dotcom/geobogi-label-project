@@ -25,3 +25,7 @@ jobs:
           github-token: ${{ secrets.GITHUB_TOKEN }}
           path: ${{ runner.temp }}/final
       - run: python .github/qa/reinstall_closed.py
+      - working-directory: 개발소스
+        run: python ../.github/qa/paper_probe.py
+      - working-directory: 개발소스
+        run: python ../.github/qa/advanced.py
