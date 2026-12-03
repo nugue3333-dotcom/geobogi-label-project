@@ -1,5 +1,6 @@
 param(
-    [string]$ProjectRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+    [string]$ProjectRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path,
+    [switch]$SkipWinget
 )
 
 $ErrorActionPreference = 'Stop'
@@ -122,6 +123,7 @@ function Install-WithDirectInstaller([string]$InstallDir) {
     $downloadDir = Join-Path $InstallDir '_download'
     New-Item -ItemType Directory -Force -Path $downloadDir | Out-Null
     $installerUrls = @(
+        'https://github.com/UB-Mannheim/tesseract/releases/download/v5.4.0.20240606/tesseract-ocr-w64-setup-5.4.0.20240606.exe',
         'https://digi.bib.uni-mannheim.de/tesseract/tesseract-ocr-w64-setup-5.5.0.20241111.exe',
         'https://digi.bib.uni-mannheim.de/tesseract/tesseract-ocr-w64-setup-5.4.0.20240606.exe',
         'https://digi.bib.uni-mannheim.de/tesseract/tesseract-ocr-w64-setup-5.3.3.20231005.exe'
@@ -150,7 +152,7 @@ $tessdataDir = Join-Path $installDir 'tessdata'
 New-Item -ItemType Directory -Force -Path $installDir, $tessdataDir | Out-Null
 
 $tesseractExe = Find-TesseractExe $installDir
-if (-not $tesseractExe) {
+if (-not $tesseractExe -and -not $SkipWinget) {
     $null = Install-WithWinget $installDir
     $tesseractExe = Find-TesseractExe $installDir
 }
