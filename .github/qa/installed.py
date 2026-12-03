@@ -62,7 +62,13 @@ for lang,content in [('kor+eng','한국어 제품명 ABC'),('eng','LABEL PRINT')
 cfg=app/'config.ini'
 cfg.write_bytes(cfg.read_bytes()+b'\n; QA-user-setting=true\n')
 old=cfg.read_bytes()
-command('reinstall', [tmp/'final'/'Setup.exe', *setup[1:]],timeout=120)
+log=out/'reinstall.log'
+command('reinstall', [tmp/'final'/'Setup.exe', *setup[1:],f'/LOG={log}'],timeout=120)
+if log.exists():
+    data=log.read_bytes()
+    message=data.decode('utf-16' if data.startswith((b'\xff\xfe',b'\xfe\xff')) else 'utf-8-sig',errors='replace')
+    print('REINSTALL DETAIL',message[-3000:],flush=True)
+
 check('preserve config on reinstall',cfg.read_bytes()==old)
 if (out/'preflight.txt').exists():
     for l in (out/'preflight.txt').read_text(encoding='utf-8-sig',errors='replace').splitlines():

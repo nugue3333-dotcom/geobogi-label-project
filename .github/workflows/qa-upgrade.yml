@@ -34,3 +34,8 @@ jobs:
       - if: always()
         working-directory: 개발소스
         run: python ../.github/qa/paper_probe.py
+      - if: always()
+        working-directory: 개발소스
+        run: python ../.github/qa/advanced.py
+      - if: always()
+        run: python .github/qa/installed.py

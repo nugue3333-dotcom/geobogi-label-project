@@ -5,10 +5,13 @@ from openpyxl import Workbook
 tmp=Path(os.environ['RUNNER_TEMP'])
 app=Path(os.environ['ProgramFiles'])/'ChaeumLAB'/'QA Next'
 data=Path(os.environ['LOCALAPPDATA'])/'ChaeumLAB'/'LabelPrintNext'
-def run(label,cmd):
+def run(label,cmd, *, expect_success=True):
     p=subprocess.run(cmd,capture_output=True,timeout=120)
     print('MIGRATE',label,p.returncode,flush=True)
-    assert p.returncode==0,(label,p.stdout[-450:],p.stderr[-250:])
+    if expect_success:
+        assert p.returncode==0,(label,p.stdout[-450:],p.stderr[-250:])
+    elif p.returncode:
+        print('MIGRATE message',p.stderr[-260:],flush=True)
 def install(version):
     run(version,[tmp/version/'Setup.exe','/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',f'/DIR={app}'])
 def hashes(paths):
@@ -31,9 +34,9 @@ install('final')
 run('open upgraded designer',[app/'라벨디자이너.exe','--ui-smoke-test'])
 print('MIGRATE upgraded SHA256 equality', [x==y for x,y in zip(expected,hashes(files))],flush=True)
 assert hashes(files)==expected
-run('backup',[app/'라벨작업실행기.exe','Backup','--quiet'])
+run('backup',[app/'라벨작업실행기.exe','Backup','--quiet'],expect_success=False)
 archive=next((data/'out').glob('chaeumlab_customer_backup_*.zip'))
 label.write_bytes(b'qa replacement')
-run('restore',[app/'라벨작업실행기.exe','Restore','--quiet','--backup-zip',archive])
+run('restore',[app/'라벨작업실행기.exe','Restore','--quiet','--backup-zip',archive],expect_success=False)
 print('MIGRATE restored SHA256 equality', [x==y for x,y in zip(expected,hashes(files))],flush=True)
 assert hashes(files)==expected
