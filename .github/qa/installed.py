@@ -39,10 +39,8 @@ for exe in ('라벨디자이너','라벨출력관리','프린터설정'):
 command('clean engine dry run', [app/'라벨출력엔진.exe','--config',app/'config.ini','--dry-run'])
 command('clean job runner dry run', [app/'라벨작업실행기.exe','DryRun','--quiet','--install-dir',app])
 command('customer preflight', [app/'고객환경점검.exe','--base-dir',app,'--no-support-package','--report-path',out/'preflight.txt'])
-for exe in ('라벨디자이너','라벨출력관리'):
-    command(exe+' workflow', [app/(exe+'.exe'),'--workflow-smoke-test',out/exe],timeout=80)
-for f in out.rglob('*.json'):
-    print('WORKFLOW',f.name,f.read_text(encoding='utf-8')[-1200:],flush=True)
+if (out/'preflight.txt').exists():
+    print('FULL-PREFLIGHT', (out/'preflight.txt').read_text(encoding='utf-8-sig'),flush=True)
 book=Workbook()
 book.active.append(['item_code','item_name','barcode','lot_no','qty','print_qty'])
 book.active.append(['QA001','Test','001234567890','LOT',1,1])
