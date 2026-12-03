@@ -1483,7 +1483,11 @@ def _run_tesseract_stdout(
         if tessdata_dir is not None:
             env["TESSDATA_PREFIX"] = "."
             command.extend(["--tessdata-dir", "."])
-        command.extend(args)
+        # Set TSV output directly so standalone language packs also work.
+        if args and args[-1] == "tsv":
+            command.extend([*args[:-1], "-c", "tessedit_create_tsv=1"])
+        else:
+            command.extend(args)
         creationflags = subprocess.CREATE_NO_WINDOW if sys.platform.startswith("win") else 0
         result = subprocess.run(
             command,
@@ -1518,7 +1522,9 @@ def _ocr_tsv_text_elements_from_image(
     exclude_pixel_boxes: tuple[tuple[int, int, int, int], ...] = (),
     max_elements: int = 40,
 ) -> list[dict[str, object]]:
-    result = _run_tesseract_stdout(image, base_dir=base_dir, args=["--psm", "6", "tsv"], timeout_seconds=15)
+    russian = "rus" in _OCR_LANGUAGE.get().split("+")
+    result = _run_tesseract_stdout(image, base_dir=base_dir, args=["--psm", "6", "tsv"],
+                                  timeout_seconds=35 if russian else 15)
     if result is None:
         return []
     output, ocr_size = result
@@ -1566,7 +1572,7 @@ def _ocr_tsv_text_elements_from_image(
         text = _join_ocr_words(words)
         if not text:
             continue
-        if ":" not in text and not _contains_hangul(text) and not _has_cyrillic(text):
+        if not russian and ":" not in text and not _contains_hangul(text) and not _has_cyrillic(text):
             source_box = _scale_pixel_box(box, ocr_size, image.size)
             text = _better_ocr_line_text(image, source_box, text, base_dir=base_dir)
         text = _clean_design_ocr_line_text(text)
@@ -1574,7 +1580,7 @@ def _ocr_tsv_text_elements_from_image(
             continue
         if not _is_meaningful_design_text(text):
             continue
-        x_mm, y_mm, w_mm, h_mm = _pixel_box_to_label_mm(box, ocr_size, label, pad_mm=0.4)
+        x_mm, y_mm, w_mm, h_mm = _pixel_box_to_label_mm(box, ocr_size, label, pad_mm=0.08 if russian else 0.4)
         font_size = max(6, min(48, round(h_mm * 1.75)))
         elements.append(_element("text", text, x_mm, y_mm, w_mm, h_mm, font_size=font_size, align="left"))
     return elements
@@ -2301,6 +2307,17 @@ def _design_template_elements_upright(
     base_dir: Path | None = None,
 ) -> list[dict[str, object]]:
     image = _design_image_on_white(image)
+    if "rus" in _OCR_LANGUAGE.get().split("+"):
+        # Dense Cyrillic print produced many false barcode candidates in the shape detector.
+        codes, boxes = _decoded_barcode_elements_from_image(image, label)
+        lines = _ocr_tsv_text_elements_from_image(
+            image, label, base_dir=base_dir, exclude_pixel_boxes=boxes,
+            max_elements=max(0, max_elements - len(codes)),
+        )
+        if lines:
+            _mark_review_candidates(codes, "code_read")
+            _mark_review_candidates(lines, "ocr_estimate")
+            return [*lines, *codes][:max_elements]
     analysis = _analysis_grayscale_image(image)
     table_grid = _table_grid_from_image(image)
     table_elements: list[dict[str, object]] = []

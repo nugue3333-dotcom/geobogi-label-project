@@ -339,3 +339,27 @@ def test_russian_ocr_selects_bundled_models_and_preserves_text(tmp_path):
     designer_app._mark_review_candidates([element], "ocr_estimate")
     assert element["font_name"] == "Arial"
     assert element["review_confirmed"] is False
+
+
+def test_russian_text_analysis_uses_decoded_barcodes_only(monkeypatch):
+    from PIL import Image
+
+    line = {"type": "text", "text": "Номинальная масса: 180 г"}
+    code = {"type": "barcode", "text": "001247"}
+    boxes = ((1, 2, 3, 4),)
+    monkeypatch.setattr(designer_app, "_decoded_barcode_elements_from_image", lambda *_: ([code], boxes))
+
+    def recognized_lines(*_args, **kwargs):
+        assert kwargs["exclude_pixel_boxes"] == boxes
+        return [line]
+
+    monkeypatch.setattr(designer_app, "_ocr_tsv_text_elements_from_image", recognized_lines)
+    token = designer_app._OCR_LANGUAGE.set("rus+eng")
+    try:
+        elements = designer_app._design_template_elements_upright(
+            Image.new("RGB", (80, 40), "white"), {"width_mm": 80, "height_mm": 40})
+    finally:
+        designer_app._OCR_LANGUAGE.reset(token)
+    assert elements == [line, code]
+    assert line["review_source"] == "ocr_estimate"
+    assert code["review_source"] == "code_read"
