@@ -136,7 +136,12 @@ function Install-WithDirectInstaller([string]$InstallDir) {
                 Invoke-WebRequest -Uri $url -OutFile $installer -UseBasicParsing -TimeoutSec 45
             }
             Write-Step "Running Tesseract installer: $installer"
-            $process = Start-Process -FilePath $installer -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/DIR=$InstallDir") -Wait -PassThru -WindowStyle Hidden
+            $directoryArgument = '/DIR="{0}"' -f $InstallDir
+            $process = Start-Process -FilePath $installer -ArgumentList @('/SP-', '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', $directoryArgument) -PassThru -WindowStyle Hidden
+            if (-not $process.WaitForExit(60000)) {
+                Stop-Process -Id $process.Id -Force
+                throw "Tesseract installer did not exit within 60 seconds."
+            }
             if ($process.ExitCode -eq 0 -and (Find-TesseractExe $InstallDir)) {
                 return $true
             }
