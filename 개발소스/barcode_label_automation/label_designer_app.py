@@ -6647,7 +6647,13 @@ class LabelDesignerApp(tk.Tk):
             self.redraw()
             self.status_var.set("바코드 속성을 적용했습니다.")
 
-        self._dialog_buttons(body, next_row, dialog, apply)
+        def open_advanced() -> None:
+            dialog.destroy()
+            self.open_element_editor(element, advanced=True)
+
+        ttk.Button(body, text="고급 바코드 편집 (GS1 / UDI)", command=open_advanced,
+                   style="Dialog.TButton").grid(row=next_row, column=0, sticky="w", pady=(10, 0))
+        self._dialog_buttons(body, next_row + 1, dialog, apply)
         dialog.grab_set()
 
     def _open_shape_properties(self, element: dict[str, object]) -> None:
@@ -6861,7 +6867,7 @@ class LabelDesignerApp(tk.Tk):
         dialog.bind("<Escape>", lambda _event: dialog.destroy())
         dialog.grab_set()
 
-    def open_element_editor(self, element: dict[str, object] | None = None) -> None:
+    def open_element_editor(self, element: dict[str, object] | None = None, *, advanced: bool = False) -> None:
         element = element or self.selected_element()
         if element is None:
             messagebox.showwarning("요소 편집", "선택된 요소가 없습니다.")
@@ -6873,7 +6879,7 @@ class LabelDesignerApp(tk.Tk):
         if element_type in TEXT_ELEMENT_TYPES:
             self._open_text_properties(element)
             return
-        if _is_code_element(element):
+        if _is_code_element(element) and not advanced:
             self._open_barcode_properties(element)
             return
         if element_type in {"box", "line"}:
