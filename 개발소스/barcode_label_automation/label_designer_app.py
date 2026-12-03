@@ -2769,7 +2769,7 @@ class LabelDesignerApp(tk.Tk):
                 ("바코드(B)", lambda: self.add_element("barcode"), "barcode"),
                 ("선(L)", lambda: self.add_element("line"), "line"),
                 ("사각형(R)", lambda: self.add_element("box"), "box"),
-                ("원형(E)", lambda: self.add_element("box"), "circle"),
+                ("원형(E)", None),
                 ("그림(P)", self.add_image_element, "image"),
                 ("RFID(F)", None),
                 (None, None),
@@ -3308,52 +3308,35 @@ class LabelDesignerApp(tk.Tk):
             ttk.Label(body, text="체크된 행이 없습니다. 레코드 보기에서 출력할 행을 먼저 체크하세요.",
                       style="DialogHint.TLabel").grid(row=3, column=0, sticky="w", pady=(0, 8))
 
-        def apply_record_range() -> bool:
-            text = record_range_var.get().strip()
-            if not db_connected or not text:
-                if db_connected and record_set_var.get() == "모두 인쇄":
-                    self.selected_data_indexes = set(range(len(self.db_rows)))
-                return True
-            indexes: set[int] = set()
-            try:
-                for part in text.split(","):
-                    part = part.strip()
-                    if "-" in part:
-                        lo, hi = (int(v) for v in part.split("-", 1))
-                        indexes.update(range(lo - 1, hi))
-                    elif part:
-                        indexes.add(int(part) - 1)
-            except ValueError:
-                messagebox.showerror("인쇄", "인쇄할 레코드는 1,3,5-10 형식으로 입력하세요.", parent=dialog)
-                return False
-            indexes = {i for i in indexes if 0 <= i < len(self.db_rows)}
-            if not indexes:
-                messagebox.showerror("인쇄", "인쇄할 레코드가 없습니다.", parent=dialog)
-                return False
-            self.selected_data_indexes = indexes
-            return True
-
         def print_request() -> None:
-            if not apply_record_range():
-                return
-            if file_var.get():
-                dialog.destroy()
-                self.run_output_test(send_to_printer=False, selected_only=db_connected)
-                return
-            if has_rules:
-                dialog.destroy()
-                self.run_primary_print()
-                return
+            indexes = set(self.selected_data_indexes)
             try:
-                copies = int(copies_var.get())
-            except ValueError:
-                messagebox.showerror("인쇄", "사본은 1 이상의 정수로 입력하세요.", parent=dialog)
+                if db_connected and record_range_var.get().strip():
+                    indexes = set()
+                    limit = len(self.db_rows)
+                    for part in record_range_var.get().split(","):
+                        start, separator, end = part.partition("-")
+                        first = int(start)
+                        last = int(end) if separator else first
+                        if not 1 <= first <= last <= limit:
+                            raise ValueError("레코드 범위를 확인하세요.")
+                        indexes.update(range(first - 1, last))
+                elif db_connected and record_set_var.get() == "모두 인쇄":
+                    indexes = set(range(len(self.db_rows)))
+                if db_connected and not indexes:
+                    raise ValueError("인쇄할 레코드를 선택하세요.")
+                copies = None if has_rules else parse_print_quantity(copies_var.get())
+            except ValueError as exc:
+                messagebox.showerror("인쇄", str(exc), parent=dialog)
                 return
-            if copies < 1:
-                messagebox.showerror("인쇄", "사본은 1 이상의 정수로 입력하세요.", parent=dialog)
-                return
+            previous_indexes = self.selected_data_indexes
+            self.selected_data_indexes = indexes
             dialog.destroy()
-            self.run_primary_print(print_quantity=copies)
+            try:
+                self.run_output_test(send_to_printer=not file_var.get(),
+                                     selected_only=db_connected, print_quantity=copies)
+            finally:
+                self.selected_data_indexes = previous_indexes
 
         buttons = ttk.Frame(body, style="Dialog.TFrame")
         buttons.grid(row=4, column=0, sticky="ew")
@@ -5836,9 +5819,40 @@ class LabelDesignerApp(tk.Tk):
             if current_reference is None:
                 self.status_var.set("참고 도안이 삭제되어 분석 결과를 적용하지 않았습니다.")
                 return
-            self._apply_generated_design_template(current_reference, result)  # type: ignore[arg-type]
+            if not result:
+                messagebox.showinfo("도안 적용", "적용할 개체를 찾지 못했습니다.", parent=self)
+                return
+            if self._confirm_artwork_candidates(label, current_reference, result):
+                if self._current_payload_signature() == signature:
+                    self._record_history()
+                    self._apply_generated_design_template(current_reference, result)
 
         self._start_background_job("도안 분석", analyze, apply_generated)
+
+    def _confirm_artwork_candidates(self, label, reference, candidates) -> bool:
+        dialog = tk.Toplevel(self)
+        dialog.title("도안 후보 확인")
+        dialog.transient(self)
+        images = []
+        for column, (title, elements) in enumerate((("원본", [reference]), ("분석 결과", candidates))):
+            image = _render_elements_preview(label, elements, self.base_dir)
+            image.thumbnail((360, 360))
+            photo = ImageTk.PhotoImage(image, master=dialog)
+            images.append(photo)
+            ttk.Label(dialog, text=title, image=photo, compound="top").grid(row=0, column=column, padx=12, pady=12)
+        accepted = False
+
+        def accept() -> None:
+            nonlocal accepted
+            accepted = True
+            dialog.destroy()
+
+        ttk.Button(dialog, text="취소", command=dialog.destroy).grid(row=1, column=0, pady=12)
+        ttk.Button(dialog, text="적용", command=accept).grid(row=1, column=1, pady=12)
+        dialog.bind("<Escape>", lambda _event: dialog.destroy())
+        dialog.grab_set()
+        self.wait_window(dialog)
+        return accepted
 
     def apply_design_template(self) -> None:
         reference = self._selected_or_latest_design_reference()
@@ -8991,7 +9005,7 @@ class LabelDesignerApp(tk.Tk):
                 status_var.set(f"중복 {len(matches)}건입니다: {value} · 전송하지 않았습니다.")
                 return "break"
             try:
-                copies = max(1, int(copies_var.get()))
+                copies = parse_print_quantity(copies_var.get())
             except ValueError:
                 status_var.set("인쇄 매수는 1 이상의 정수로 입력하세요.")
                 return "break"
