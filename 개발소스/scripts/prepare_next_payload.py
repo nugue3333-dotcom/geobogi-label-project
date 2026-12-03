@@ -9,7 +9,7 @@ from barcode_label_automation import __version__
 payload = ROOT / "installer" / "payload"
 payload.mkdir(parents=True, exist_ok=True)
 for entry in MANIFEST_FILES:
-    if entry.path == "labels.xlsm":
+    if entry.path in ("labels.xlsm", "config.ini"):
         continue
     target = payload / entry.path
     candidates = (ROOT / entry.path, ROOT.parent / entry.path, ROOT / "dist" / entry.path)
