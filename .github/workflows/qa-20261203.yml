@@ -21,7 +21,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: ChaeumLAB-Next-Setup
-          run-id: '47219023418'
+          run-id: '47222065754'
           github-token: ${{ secrets.GITHUB_TOKEN }}
           path: ${{ runner.temp }}/final
       - run: python .github/qa/installed.py
