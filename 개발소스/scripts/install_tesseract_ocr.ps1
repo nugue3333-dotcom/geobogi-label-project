@@ -54,7 +54,7 @@ function Copy-TesseractRuntime([string]$SourceExe, [string]$InstallDir) {
         return
     }
     Write-Step "Copying Tesseract runtime from $sourceDir"
-    Copy-Item -LiteralPath (Join-Path $sourceDir '*') -Destination $InstallDir -Recurse -Force
+    Copy-Item -Path (Join-Path $sourceDir '*') -Destination $InstallDir -Recurse -Force
 }
 
 function Optimize-TesseractRuntime([string]$InstallDir) {

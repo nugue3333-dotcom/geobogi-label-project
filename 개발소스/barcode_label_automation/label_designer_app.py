@@ -3274,6 +3274,9 @@ class LabelDesignerApp(tk.Tk):
         qty_box = ttk.Combobox(top, values=field_labels or ["품목"], state="disabled", width=24)
         qty_box.current(0); qty_box.grid(row=2, column=2, sticky="w", pady=(14, 4))
 
+        qty_field_var.trace_add("write", lambda *_: qty_box.configure(
+            state="readonly" if qty_field_var.get() and headers else "disabled"))
+
         printer_group = ttk.Labelframe(body, text="프린터 정보", style="Dialog.TLabelframe", padding=14)
         printer_group.grid(row=1, column=0, sticky="ew", pady=(0, 12))
         printer_group.columnconfigure(1, weight=1)
@@ -3308,7 +3311,7 @@ class LabelDesignerApp(tk.Tk):
             ttk.Label(body, text="체크된 행이 없습니다. 레코드 보기에서 출력할 행을 먼저 체크하세요.",
                       style="DialogHint.TLabel").grid(row=3, column=0, sticky="w", pady=(0, 8))
 
-        def print_request() -> None:
+        def collect_request():
             indexes = set(self.selected_data_indexes)
             try:
                 if db_connected and record_range_var.get().strip():
@@ -3326,24 +3329,59 @@ class LabelDesignerApp(tk.Tk):
                 if db_connected and not indexes:
                     raise ValueError("인쇄할 레코드를 선택하세요.")
                 copies = None if has_rules else parse_print_quantity(copies_var.get())
+                rows = [self.db_rows[index] for index in sorted(indexes)] if db_connected else self.selected_data_rows()
+                if qty_field_var.get():
+                    field_index = qty_box.current()
+                    if not 0 <= field_index < len(headers):
+                        raise ValueError("매수 필드를 선택하세요.")
+                    field = headers[field_index]
+                    rows = [dict(row, print_qty=str(parse_print_quantity(row.get(field, ""))))
+                            for row in rows if str(row.get(field, "")).strip() not in {"", "0"}]
+                    if not rows:
+                        raise ValueError("출력 매수가 있는 레코드가 없습니다.")
+                    copies = None
             except ValueError as exc:
                 messagebox.showerror("인쇄", str(exc), parent=dialog)
+                return None
+            return rows, copies
+
+        def print_request() -> None:
+            request = collect_request()
+            if request is None:
                 return
-            previous_indexes = self.selected_data_indexes
-            self.selected_data_indexes = indexes
+            rows, copies = request
+            use_field = qty_field_var.get()
+            file_output = file_var.get()
             dialog.destroy()
+            self.run_output_test(send_to_printer=not file_output, print_quantity=copies,
+                                 output_rows=rows, use_row_quantities=use_field)
+
+        def preview_request() -> None:
+            request = collect_request()
+            if request is None:
+                return
+            rows, copies = request
             try:
-                self.run_output_test(send_to_printer=not file_var.get(),
-                                     selected_only=db_connected, print_quantity=copies)
-            finally:
-                self.selected_data_indexes = previous_indexes
+                quantities = [parse_print_quantity(copies if copies is not None else row.get("print_qty") or "1")
+                              for row in rows]
+                generated, _ = self._generated_output_rows(rows, quantities, reserve=False)
+                previous = self.preview_row
+                try:
+                    self.preview_row = generated[0]
+                    image = self._render_preview_image_current_row()
+                finally:
+                    self.preview_row = previous
+            except (OSError, ValueError) as exc:
+                messagebox.showwarning("미리보기", str(exc), parent=dialog)
+                return
+            self.show_label_preview(image=image, caption=f"첫 라벨 · 레코드 {len(rows)}건 · 총 {sum(quantities)}장")
 
         buttons = ttk.Frame(body, style="Dialog.TFrame")
         buttons.grid(row=4, column=0, sticky="ew")
         ttk.Checkbutton(buttons, text="파일로 인쇄", variable=file_var).pack(side="left")
         ttk.Button(buttons, text="취소", command=dialog.destroy, style="Dialog.TButton").pack(side="right")
         ttk.Button(buttons, text="인쇄", command=print_request, style="DialogPrimary.TButton").pack(side="right", padx=(0, 8))
-        ttk.Button(buttons, text="미리보기", command=self.show_label_preview, style="Dialog.TButton").pack(side="right", padx=(0, 8))
+        ttk.Button(buttons, text="미리보기", command=preview_request, style="Dialog.TButton").pack(side="right", padx=(0, 8))
         dialog.bind("<Escape>", lambda _event: dialog.destroy())
         dialog.grab_set()
 
@@ -9386,9 +9424,10 @@ class LabelDesignerApp(tk.Tk):
                 parent=self,
             )
 
-    def show_label_preview(self) -> None:
+    def show_label_preview(self, *, image: Image.Image | None = None, caption: str = "") -> None:
         try:
-            image = self.render_preview_image()
+            if image is None:
+                image = self.render_preview_image()
         except (ValueError, OSError) as exc:
             messagebox.showwarning("미리보기", str(exc), parent=self)
             return
@@ -9400,6 +9439,8 @@ class LabelDesignerApp(tk.Tk):
         footer = ttk.Frame(dialog, padding=12)
         footer.pack(side="bottom", fill="x")
         ttk.Button(footer, text="닫기", command=dialog.destroy, style="Dialog.TButton").pack(side="right")
+        if caption:
+            ttk.Label(footer, text=caption).pack(side="left")
         view = ttk.Label(dialog, anchor="center")
         view.pack(fill="both", expand=True, padx=12, pady=12)
         def refresh(event=None):
@@ -9605,6 +9646,8 @@ class LabelDesignerApp(tk.Tk):
         *,
         selected_only: bool = False,
         print_quantity: int | None = None,
+        output_rows: list[dict[str, str]] | None = None,
+        use_row_quantities: bool = False,
     ) -> None:
         active_job = self.__dict__.get("_active_background_job")
         if active_job is not None:
@@ -9617,7 +9660,7 @@ class LabelDesignerApp(tk.Tk):
         if problem:
             messagebox.showwarning("상품 엑셀 확인", problem, parent=self)
             return
-        source_rows = self.selected_data_rows(only_selected=selected_only)
+        source_rows = output_rows if output_rows is not None else self.selected_data_rows(only_selected=selected_only)
         if selected_only and not source_rows:
             messagebox.showwarning("선택 인쇄", "데이터 소스에서 선택한 출력 대상이 없습니다.")
             return
@@ -9635,7 +9678,7 @@ class LabelDesignerApp(tk.Tk):
             messagebox.showwarning("인쇄할 내용 확인", str(exc))
             return
         copies_per_serial = None
-        if send_to_printer and print_quantity is None:
+        if send_to_printer and print_quantity is None and not use_row_quantities:
             self._quantity_target_count = len(source_rows)
             from .print_quantity import ask_serial_print_quantity, serial_rule_copies
             try:
