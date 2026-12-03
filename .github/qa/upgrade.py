@@ -32,7 +32,7 @@ run('open upgraded designer',[app/'라벨디자이너.exe','--ui-smoke-test'])
 print('MIGRATE upgraded SHA256 equality', [x==y for x,y in zip(expected,hashes(files))],flush=True)
 assert hashes(files)==expected
 run('backup',[app/'라벨작업실행기.exe','Backup','--quiet'])
-archive=next((data/'_backup').rglob('*.zip'))
+archive=next((data/'out').glob('chaeumlab_customer_backup_*.zip'))
 label.write_bytes(b'qa replacement')
 run('restore',[app/'라벨작업실행기.exe','Restore','--quiet','--backup-zip',archive])
 print('MIGRATE restored SHA256 equality', [x==y for x,y in zip(expected,hashes(files))],flush=True)
