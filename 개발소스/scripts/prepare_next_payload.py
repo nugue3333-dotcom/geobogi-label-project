@@ -20,7 +20,8 @@ for entry in MANIFEST_FILES:
     elif entry.required:
         raise FileNotFoundError(entry.path)
 for folder in ("assets", "templates", "tools/ocr"):
-    shutil.copytree(ROOT / folder, payload / folder, dirs_exist_ok=True)
+    shutil.copytree(ROOT / folder, payload / folder, dirs_exist_ok=True, ignore=shutil.ignore_patterns("_probe", "_download"))
+shutil.copy2(ROOT / "한눈에_사용안내.pdf", payload / "한눈에_사용안내.pdf")
 shutil.copy2(ROOT / "config.example.ini", payload / "config.ini")
 shutil.copy2(ROOT / "labels.xlsx", payload / "labels.xlsx")
 (payload / "버전정보.txt").write_text(__version__, encoding="utf-8")
