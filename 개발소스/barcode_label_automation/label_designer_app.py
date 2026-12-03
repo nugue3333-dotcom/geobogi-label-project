@@ -8483,8 +8483,7 @@ class LabelDesignerApp(tk.Tk):
         ttk.Button(buttons, text="취소", command=cancel_editor, style="Dialog.TButton").grid(row=0, column=2, sticky="e")
         bind_escape_tree(editor)
         editor.protocol("WM_DELETE_WINDOW", cancel_editor)
-        if is_barcode_editor:
-            editor.grab_set()
+        editor.grab_set()
         text_editor.focus_set()
         if initial_page == "serial" and has_serial_editor:
             show_editor_page("serial")
@@ -8890,10 +8889,12 @@ class LabelDesignerApp(tk.Tk):
         try:
             width = _normalize_label_mm(self.width_var.get(), DEFAULT_LABEL_WIDTH_MM)
             height = _normalize_label_mm(self.height_var.get(), DEFAULT_LABEL_HEIGHT_MM)
-        except ValueError:
-            messagebox.showerror("라벨 크기", "가로/세로를 숫자로 입력하세요.")
+            updated = dict(self.template["label"], width_mm=width, height_mm=height)
+            _label_columns(updated)
+        except ValueError as exc:
+            messagebox.showerror("라벨 크기", str(exc))
             return
-        self.template["label"] = dict(self.template["label"], width_mm=width, height_mm=height)
+        self.template["label"] = updated
         self.redraw()
         self.status_var.set(f"라벨 크기를 {width:g}x{height:g}mm로 적용했습니다.")
 
@@ -8929,7 +8930,8 @@ class LabelDesignerApp(tk.Tk):
         ttk.Button(bar, text="+", width=3, command=self.new_label).pack(side="left")
 
     def _tab_switch_allowed(self) -> bool:
-        if self.__dict__.get("_active_background_job") is not None or self.drag_state:
+        if ("tk" in self.__dict__ and self.grab_current() not in (None, self)
+                or self.__dict__.get("_active_background_job") is not None or self.drag_state):
             self.status_var.set("현재 작업을 마친 뒤 문서 탭을 전환하세요.")
             return False
         return True
@@ -9257,6 +9259,7 @@ class LabelDesignerApp(tk.Tk):
         scan_entry.bind("<KP_Enter>", submit)
         scan_entry.bind("<Tab>", submit)
         dialog.bind("<Escape>", lambda _event: dialog.destroy())
+        dialog.grab_set()
         scan_entry.focus_set()
 
     def open_output_workspace(self) -> None:
