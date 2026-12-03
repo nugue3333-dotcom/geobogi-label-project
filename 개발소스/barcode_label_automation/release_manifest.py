@@ -93,6 +93,8 @@ RUNTIME_FILE_PATTERNS = (
     "*.tmp",
     "*.bak",
     "desktop.ini",
+    "unins000.exe",
+    "unins000.dat",
     "thumbs.db",
     "print_log.xlsx",
     "selected_print_queue.xlsx",
