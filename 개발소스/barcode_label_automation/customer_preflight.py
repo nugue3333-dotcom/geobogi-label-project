@@ -58,7 +58,7 @@ REQUIRED_DATA_FILES = (
     "config.ini",
     "barcode_db.xlsx",
     "print_queue.xlsx",
-    "labels.xlsm",
+    "labels.xlsx",
     "templates/default_label.json",
 )
 REQUIRED_BRAND_ASSET_FILES = (
@@ -556,7 +556,7 @@ def _check_workbooks(data_dir: Path) -> list[CheckResult]:
     return [
         _check_workbook(data_dir / "barcode_db.xlsx", "바코드 DB"),
         _check_workbook(data_dir / "print_queue.xlsx", "인쇄 데이터"),
-        _check_workbook(data_dir / "labels.xlsm", "엑셀 입력 파일"),
+        _check_workbook(next((data_dir / name for name in ("labels.xlsm", "labels.xlsx") if (data_dir / name).is_file()), data_dir / "labels.xlsx"), "엑셀 입력 파일"),
     ]
 
 

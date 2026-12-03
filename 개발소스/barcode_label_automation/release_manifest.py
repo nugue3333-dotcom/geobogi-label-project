@@ -52,7 +52,7 @@ MANIFEST_FILES = (
     ManifestFile("config.example.ini"),
     ManifestFile("barcode_db.xlsx"),
     ManifestFile("print_queue.xlsx"),
-    ManifestFile("labels.xlsm"),
+    ManifestFile("labels.xlsm", required=False),
     ManifestFile("templates/default_label.json"),
     ManifestFile("assets/brand/chaeumlab_logo_header.png"),
     ManifestFile("assets/brand/chaeumlab_logo_compact.png"),

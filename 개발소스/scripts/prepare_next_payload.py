@@ -1,0 +1,27 @@
+"""Assemble the verified Next installer payload from repository-owned assets."""
+from pathlib import Path
+import shutil
+import sys
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from barcode_label_automation.release_manifest import MANIFEST_FILES, write_release_manifest
+from barcode_label_automation import __version__
+payload = ROOT / "installer" / "payload"
+payload.mkdir(parents=True, exist_ok=True)
+for entry in MANIFEST_FILES:
+    if entry.path in ("labels.xlsm", "config.ini"):
+        continue
+    target = payload / entry.path
+    candidates = (ROOT / entry.path, ROOT.parent / entry.path, ROOT / "dist" / entry.path)
+    source = next((path for path in candidates if path.is_file()), None)
+    if source:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(source, target)
+    elif entry.required:
+        raise FileNotFoundError(entry.path)
+for folder in ("assets", "templates", "tools/ocr"):
+    shutil.copytree(ROOT / folder, payload / folder, dirs_exist_ok=True)
+shutil.copy2(ROOT / "config.example.ini", payload / "config.ini")
+shutil.copy2(ROOT / "labels.xlsx", payload / "labels.xlsx")
+(payload / "버전정보.txt").write_text(__version__, encoding="utf-8")
+write_release_manifest(payload, package_version=__version__, source_root=ROOT)

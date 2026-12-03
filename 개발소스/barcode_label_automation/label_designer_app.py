@@ -3419,7 +3419,7 @@ class LabelDesignerApp(tk.Tk):
                 parser["printer"].update(media_handling=handling_labels[cutter_box.get()],
                                          print_method=method_var.get(), print_orientation=orientation_var.get())
                 physical_width, physical_height = logical_size(updated["width_mm"], updated["height_mm"], orientation_var.get())
-                parser["label"].update(width_mm=str(physical_width), height_mm=str(physical_height),
+                parser["label"].update(media_type=media_var.get(), width_mm=str(physical_width), height_mm=str(physical_height),
                                        **{key: entry.get() for key, entry in offset_fields.items()})
                 with tempfile.TemporaryDirectory() as temporary:
                     candidate = Path(temporary) / "config.ini"
@@ -6976,7 +6976,8 @@ class LabelDesignerApp(tk.Tk):
             self._apply_db_transform(element, state, data_var.get())
             element["barcode_type"] = code_type
             element["type"] = "qr" if code_type in BARCODE_2D_TYPES else "barcode"
-            new_options = dict(_barcode_options(element))
+            new_options = {key: value for key, value in _barcode_options(element).items()
+                           if key in option_definitions(code_type)}
             new_options["human_readable"] = bool(show_var.get())
             element["barcode_options"] = new_options
             if layout is not None:
@@ -6995,8 +6996,17 @@ class LabelDesignerApp(tk.Tk):
             self.status_var.set("바코드 속성을 적용했습니다.")
 
         def open_advanced() -> None:
+            draft = copy.deepcopy(element)
+            self._apply_db_transform(draft, state, data_var.get())
+            code_type = type_labels.get(type_var.get(), "code128")
+            draft["barcode_type"] = code_type
+            draft["type"] = "qr" if code_type in BARCODE_2D_TYPES else "barcode"
+            draft["barcode_options"] = {
+                key: value for key, value in _barcode_options(draft).items()
+                if key in option_definitions(code_type)
+            }
             dialog.destroy()
-            self.open_element_editor(element, advanced=True)
+            self.open_element_editor(element, advanced=True, initial_draft=draft)
 
         ttk.Button(body, text="고급 바코드 편집 (GS1 / UDI)", command=open_advanced,
                    style="Dialog.TButton").grid(row=next_row, column=0, sticky="w", pady=(10, 0))
@@ -7214,7 +7224,7 @@ class LabelDesignerApp(tk.Tk):
         dialog.bind("<Escape>", lambda _event: dialog.destroy())
         dialog.grab_set()
 
-    def open_element_editor(self, element: dict[str, object] | None = None, *, advanced: bool = False, initial_page: str = "data") -> None:
+    def open_element_editor(self, element: dict[str, object] | None = None, *, advanced: bool = False, initial_page: str = "data", initial_draft: dict | None = None) -> None:
         element = element or self.selected_element()
         if element is None:
             messagebox.showwarning("요소 편집", "선택된 요소가 없습니다.")
@@ -7245,7 +7255,7 @@ class LabelDesignerApp(tk.Tk):
         editor_row = dict(editor_original_row)
         self.preview_row = editor_row
         if is_barcode_editor:
-            element = copy.deepcopy(target_element)
+            element = copy.deepcopy(initial_draft if initial_draft is not None else target_element)
             self._editor_preview_element = element
             self._editor_preview_target_id = str(target_element.get("id", ""))
 
