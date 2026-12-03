@@ -26,6 +26,7 @@ Source: "..\tools\ocr\tessdata\rus.traineddata"; DestDir: "{app}\tools\ocr\tessd
 Source: "..\tools\ocr\tessdata\jpn.traineddata"; DestDir: "{app}\tools\ocr\tessdata"
 Source: "..\tools\ocr\tessdata\chi_sim.traineddata"; DestDir: "{app}\tools\ocr\tessdata"
 Source: "..\tools\ocr\tessdata\chi_tra.traineddata"; DestDir: "{app}\tools\ocr\tessdata"
+Source: "payload\*"; DestDir: "{app}"; Excludes: "config.ini,barcode_db.xlsx,print_queue.xlsx,labels.xlsx"; Flags: recursesubdirs
 [Icons]
 Name: "{group}\라벨디자이너"; Filename: "{app}\라벨디자이너.exe"
 Name: "{group}\출력 관리"; Filename: "{app}\라벨출력관리.exe"

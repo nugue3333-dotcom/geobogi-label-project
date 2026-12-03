@@ -45,6 +45,7 @@ jobs:
           python scripts/create_barcode_db.py
           python scripts/create_sample_excel.py
           Copy-Item labels.xlsx print_queue.xlsx
+          python scripts/prepare_next_payload.py
       - name: Compile installer
         run: |
           & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" installer/next.iss
