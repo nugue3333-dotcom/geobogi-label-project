@@ -26,12 +26,12 @@ jobs:
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
           }
           if (@(Get-ChildItem dist/*.exe).Count -ne 6) { throw 'Expected six executables' }
-      - name: Prepare English and Korean OCR runtime
+      - name: Prepare English, Korean and Russian OCR runtime
         timeout-minutes: 6
         run: |
           ./scripts/install_tesseract_ocr.ps1 -SkipWinget
           $languages = & ./tools/ocr/tesseract.exe --list-langs --tessdata-dir ./tools/ocr/tessdata
-          if ($LASTEXITCODE -ne 0 -or "eng" -notin $languages -or "kor" -notin $languages) { throw "OCR runtime verification failed" }
+          if ($LASTEXITCODE -ne 0 -or "eng" -notin $languages -or "kor" -notin $languages -or "rus" -notin $languages) { throw "OCR runtime verification failed" }
       - name: Compile installer
         run: |
           & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" installer/next.iss

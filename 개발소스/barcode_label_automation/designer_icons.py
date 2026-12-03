@@ -172,6 +172,11 @@ def _draw(name: str) -> Image.Image:
         d.ellipse([6 * S, 7 * S, 10 * S, 11 * S], fill=YELLOW, outline=YELLOW_DARK, width=S)
         d.polygon([(3 * S, 19 * S), (10 * S, 11 * S), (14 * S, 15 * S), (17 * S, 12 * S), (21 * S, 19 * S)],
                   fill=GREEN)
+    elif name == "ocr":
+        _doc(d, x=3, y=3, w=14, h=16)
+        _lines(d, 6, 7, (7, 7, 5), gap=3)
+        d.ellipse([10 * S, 10 * S, 19 * S, 19 * S], fill=WHITE, outline=BLUE, width=2 * S)
+        d.line([(17 * S, 17 * S), (22 * S, 22 * S)], fill=BLUE, width=2 * S)
     elif name == "box":
         d.rectangle([4 * S, 5 * S, 20 * S, 19 * S], outline=DARK, width=2 * S)
     elif name == "line":

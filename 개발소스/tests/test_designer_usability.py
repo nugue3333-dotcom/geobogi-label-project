@@ -315,3 +315,27 @@ def test_paper_layout_settings_survive_reload_and_validate_margins():
         designer_app._column_print_elements(label, [{"x": 7, "y": 1, "width": 3, "height": 3}])
     with pytest.raises(ValueError, match="여백"):
         designer_app._label_margins(dict(label, margin_left_mm=100))
+
+
+def test_russian_ocr_selects_bundled_models_and_preserves_text(tmp_path):
+    for language in ("rus", "eng"):
+        (tmp_path / f"{language}.traineddata").touch()
+    token = designer_app._OCR_LANGUAGE.set("rus+eng")
+    try:
+        assert designer_app._tesseract_language(tmp_path) == "rus+eng"
+    finally:
+        designer_app._OCR_LANGUAGE.reset(token)
+
+    words = [
+        {"text": "Номинальная", "left": 0, "right": 40, "top": 0, "bottom": 10},
+        {"text": "масса:", "left": 43, "right": 65, "top": 0, "bottom": 10},
+        {"text": "180", "left": 68, "right": 83, "top": 0, "bottom": 10},
+        {"text": "г", "left": 86, "right": 90, "top": 0, "bottom": 10},
+    ]
+    text = designer_app._join_ocr_words(words)
+    assert text == "Номинальная масса: 180 г"
+    assert designer_app._clean_design_ocr_line_text(text) == text
+    element = {"type": "text", "text": text}
+    designer_app._mark_review_candidates([element], "ocr_estimate")
+    assert element["font_name"] == "Arial"
+    assert element["review_confirmed"] is False

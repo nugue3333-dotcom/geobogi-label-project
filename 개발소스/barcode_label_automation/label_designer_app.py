@@ -4,6 +4,7 @@ import argparse
 import copy
 import hashlib
 import io
+from contextvars import ContextVar
 import math
 import os
 import re
@@ -1404,7 +1405,23 @@ def _tesseract_data_dir(tesseract_exe: Path, base_dir: Path | None = None) -> Pa
     return None
 
 
+_OCR_LANGUAGE = ContextVar("designer_ocr_language", default="")
+OCR_LANGUAGE_OPTIONS = {"한국어 + 영어": "", "러시아어 + 영어": "rus+eng", "러시아어": "rus", "영어": "eng"}
+
+
+def _has_cyrillic(text: str) -> bool:
+    return bool(re.search(r"[Ѐ-ԯ]", text))
+
+
 def _tesseract_language(tessdata_dir: Path | None) -> str:
+    selected = _OCR_LANGUAGE.get()
+    if selected:
+        if tessdata_dir is not None:
+            missing = [lang for lang in selected.split("+")
+                       if not (tessdata_dir / f"{lang}.traineddata").is_file()]
+            if missing:
+                raise ValueError("OCR 언어 파일이 없습니다: " + ", ".join(missing))
+        return selected
     if tessdata_dir is None:
         return "kor+eng"
     has_kor = (tessdata_dir / "kor.traineddata").exists()
@@ -1549,7 +1566,7 @@ def _ocr_tsv_text_elements_from_image(
         text = _join_ocr_words(words)
         if not text:
             continue
-        if ":" not in text and not _contains_hangul(text):
+        if ":" not in text and not _contains_hangul(text) and not _has_cyrillic(text):
             source_box = _scale_pixel_box(box, ocr_size, image.size)
             text = _better_ocr_line_text(image, source_box, text, base_dir=base_dir)
         text = _clean_design_ocr_line_text(text)
@@ -1566,6 +1583,7 @@ def _ocr_tsv_text_elements_from_image(
 def _join_ocr_words(words: list[dict[str, object]]) -> str:
     parts: list[str] = []
     previous: dict[str, object] | None = None
+    preserve_spaces = any(_has_cyrillic(str(word.get("text", ""))) for word in words)
     for word in words:
         text = str(word.get("text", "")).strip()
         if not text:
@@ -1574,7 +1592,7 @@ def _join_ocr_words(words: list[dict[str, object]]) -> str:
             gap = int(word["left"]) - int(previous["right"])
             height = max(int(previous["bottom"]) - int(previous["top"]), int(word["bottom"]) - int(word["top"]), 1)
             previous_text = str(previous.get("text", ""))
-            if gap > height * 0.65 or (_contains_hangul(previous_text) and _contains_ascii_alnum(text)):
+            if preserve_spaces or gap > height * 0.65 or (_contains_hangul(previous_text) and _contains_ascii_alnum(text)):
                 parts.append(" ")
         parts.append(text)
         previous = word
@@ -1606,6 +1624,8 @@ def _clean_design_ocr_line_text(text: str) -> str:
     cleaned = _clean_ocr_text(text.replace("：", ":")) or ""
     if not cleaned:
         return ""
+    if _has_cyrillic(cleaned):
+        return cleaned
     cleaned = re.sub(r"^[\|\]\[!Iil1]+(?=\s*[\uac00-\ud7a3A-Za-z])", "", cleaned).strip()
     cleaned = re.sub(r"\bP\s*O\s*N\s*O\b", "PO NO", cleaned, flags=re.IGNORECASE)
     cleaned = re.sub(r"\bI\s*P\s*O\s*N\s*O\b", "PO NO", cleaned, flags=re.IGNORECASE)
@@ -2232,7 +2252,7 @@ def _is_meaningful_design_text(text: str) -> bool:
     meaningful = sum(1 for char in stripped if char.isalnum() or _contains_hangul(char))
     letters = [char for char in stripped if char.isascii() and char.isalpha()]
     has_digit = any(char.isdigit() for char in stripped)
-    if letters and not has_digit and not _contains_hangul(stripped) and all(char.islower() for char in letters) and len(letters) <= 5:
+    if letters and not has_digit and not _has_cyrillic(stripped) and not _contains_hangul(stripped) and all(char.islower() for char in letters) and len(letters) <= 5:
         return False
     return meaningful >= 2
 
@@ -2356,6 +2376,8 @@ def _mark_review_candidates(elements: list[dict[str, object]], source: str) -> N
     for element in elements:
         element["review_source"] = source
         element["review_confirmed"] = False
+        if element.get("type") in TEXT_ELEMENT_TYPES and _has_cyrillic(str(element.get("text", ""))):
+            element["font_name"] = "Arial"
 
 
 def _editable_shape_elements_from_image(
@@ -3631,6 +3653,7 @@ class LabelDesignerApp(tk.Tk):
              ("line", "선", lambda: self.add_element("line")),
              ("shape", "사각형", lambda: self.add_element("box")),
              ("image", "그림", self.add_image_element),
+             ("ocr", "OCR 도안 인식", self.open_ocr_tools),
              ("table", "표", lambda: self.add_element("table")),
              ("grid", "점선", self._toggle_grid),
              ("rfid", "RFID", None)),
@@ -5954,7 +5977,7 @@ class LabelDesignerApp(tk.Tk):
             fit_to_label=fit_to_label,
         )
 
-    def _add_image_template_from_dialog(self) -> None:
+    def _add_image_template_from_dialog(self) -> bool:
         source = filedialog.askopenfilename(
             parent=self,
             initialdir=self.base_dir,
@@ -5962,18 +5985,19 @@ class LabelDesignerApp(tk.Tk):
             filetypes=IMAGE_FILE_TYPES,
         )
         if not source:
-            return
+            return False
         try:
             elements = self._editable_template_elements_from_source(Path(source))
         except Exception as exc:
             messagebox.showerror("도안 템플릿 생성", f"도안 파일을 불러올 수 없습니다.\n{exc}")
-            return
+            return False
         self.elements.extend(elements)
         self.selected_id = str(elements[0]["id"]) if elements else None
         self.load_selected_properties()
         self.redraw()
         self._animate_selected_element()
         self.status_var.set("도안을 불러왔습니다. 도안 적용을 누르면 선, 텍스트, 바코드 후보를 생성합니다.")
+        return True
 
     def _editable_template_elements_from_source(self, source_path: Path) -> list[dict[str, object]]:
         source_path = Path(source_path)
@@ -5997,6 +6021,35 @@ class LabelDesignerApp(tk.Tk):
         guide["analysis_applied"] = False
         return [guide]
 
+    def open_ocr_tools(self) -> None:
+        dialog = tk.Toplevel(self)
+        dialog.title("OCR 도안 인식")
+        dialog.transient(self)
+        classic_dialog_window(dialog)
+        body = ttk.Frame(dialog, padding=16, style="Dialog.TFrame")
+        body.pack(fill="both", expand=True)
+        selection = tk.StringVar(value=self.__dict__.get("_ocr_language_label", "한국어 + 영어"))
+        ttk.Label(body, text="인식 언어", style="Dialog.TLabel").pack(anchor="w")
+        ttk.Combobox(body, textvariable=selection, values=tuple(OCR_LANGUAGE_OPTIONS),
+                     state="readonly").pack(fill="x", pady=(4, 12))
+
+        def recognize(load_image: bool) -> None:
+            self._ocr_language_label = selection.get()
+            dialog.destroy()
+            if load_image and not self._add_image_template_from_dialog():
+                return
+            self.start_apply_design_template()
+
+        def review() -> None:
+            dialog.destroy()
+            self.open_ocr_review_dialog()
+
+        ttk.Button(body, text="이미지 선택 후 인식", command=lambda: recognize(True)).pack(fill="x", pady=3)
+        ttk.Button(body, text="현재 도안 인식", command=lambda: recognize(False)).pack(fill="x", pady=3)
+        ttk.Button(body, text="인식 값 전체 확인", command=review).pack(fill="x", pady=3)
+        dialog.bind("<Escape>", lambda _event: dialog.destroy())
+        dialog.grab_set()
+
     def start_apply_design_template(self) -> None:
         reference = self._selected_or_latest_design_reference()
         if reference is None:
@@ -6009,10 +6062,15 @@ class LabelDesignerApp(tk.Tk):
         label = copy.deepcopy(self.template["label"])
         reference_id = str(reference["id"])
         signature = self._current_payload_signature()
+        language = OCR_LANGUAGE_OPTIONS[self.__dict__.get("_ocr_language_label", "한국어 + 영어")]
 
         def analyze() -> object:
-            image = _open_design_image(path)
-            return _design_template_elements_from_image(image, label, base_dir=self.base_dir)
+            token = _OCR_LANGUAGE.set(language)
+            try:
+                image = _open_design_image(path)
+                return _design_template_elements_from_image(image, label, base_dir=self.base_dir)
+            finally:
+                _OCR_LANGUAGE.reset(token)
 
         def apply_generated(result: object) -> None:
             if self._current_payload_signature() != signature:

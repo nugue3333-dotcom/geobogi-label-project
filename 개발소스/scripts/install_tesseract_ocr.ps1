@@ -183,6 +183,7 @@ if (-not (Test-TesseractExe $bundledExe)) {
 
 Download-TrainedData $tessdataDir 'eng'
 Download-TrainedData $tessdataDir 'kor'
+Download-TrainedData $tessdataDir 'rus'
 Optimize-TesseractRuntime $installDir
 
 Write-Step 'Validating Tesseract OCR'
@@ -198,6 +199,7 @@ Required files:
 - tesseract.exe
 - tessdata\eng.traineddata
 - tessdata\kor.traineddata
+- tessdata\rus.traineddata
 
 The application searches this folder before the system PATH.
 "@ | Set-Content -LiteralPath $marker -Encoding UTF8
