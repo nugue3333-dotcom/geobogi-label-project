@@ -58,7 +58,7 @@ REQUIRED_DATA_FILES = (
     "config.ini",
     "barcode_db.xlsx",
     "print_queue.xlsx",
-    "labels.xlsx",
+    "labels.xlsm",
     "templates/default_label.json",
 )
 REQUIRED_BRAND_ASSET_FILES = (
@@ -363,6 +363,8 @@ def _check_required_files(install_dir: Path, data_dir: Path) -> list[CheckResult
         results.append(_file_result(f"배포 파일 {file_name}", path))
     for file_name in REQUIRED_DATA_FILES:
         path = data_dir / file_name
+        if file_name == "labels.xlsm" and not path.is_file():
+            path = data_dir / "labels.xlsx"
         results.append(_file_result(f"데이터 파일 {file_name}", path))
     return results
 
@@ -676,6 +678,8 @@ def _check_dry_run(install_dir: Path, data_dir: Path, config_path: Path, timeout
                 command,
                 cwd=str(isolated_dir),
                 text=True,
+                encoding="utf-8",
+                errors="replace",
                 capture_output=True,
                 timeout=timeout_sec,
                 check=False,
