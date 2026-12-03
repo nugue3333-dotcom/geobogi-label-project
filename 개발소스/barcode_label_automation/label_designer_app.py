@@ -33,7 +33,7 @@ from .brand_assets import apply_window_icon, load_header_logo
 from .designer_clipboard import encode_objects, decode_objects, clone_objects
 from .barcode_layout import render_barcode_first, symbol_geometry, measure_barcode_first
 from .designer_print_dispatch import PrintSendResult, send_prepared_jobs
-from .label_media import element_boundary_problem, read_label_size, save_label_size, outside_elements, read_document_media, save_document_media
+from .label_media import element_boundary_problem, read_label_size, save_label_size, outside_elements, read_document_media, save_document_media, write_config_atomic
 from .media_geometry import logical_size, transform_image, needs_host_transform, ORIENTATIONS
 from .job_profile import data_profile, describe_profile, normalize_data_profile, profile_problem, workbook_sheets, default_sheet
 from .print_quantity import parse_print_quantity
@@ -42,7 +42,7 @@ from .file_association import ensure_label_file_association, restore_file_associ
 from .config import DEFAULTS
 from .config import SUPPORTED_BARCODE_TYPES as PRINT_SUPPORTED_BARCODE_TYPES
 from .config import SUPPORTED_MEDIA_HANDLING_BY_LANGUAGE
-from .config import load_config
+from .config import load_config, supported_media_handling_for_brand
 from .errors import ConfigError
 from .data_store import DB_HEADERS, LABEL_HEADERS, canonical_db_field, load_db_rows, load_db_source
 from .printers.network import send_raw as send_network_raw
@@ -489,9 +489,56 @@ def render_template_text(template_text: str, row: dict[str, str]) -> str:
     return TEMPLATE_FIELD_RE.sub(lambda match: str(row.get(match.group(1).strip(), "")), template_text)
 
 
+def _label_margins(label: dict) -> tuple[float, float, float, float]:
+    margins = tuple(float(label.get(f"margin_{side}_mm", 0))
+                    for side in ("left", "top", "right", "bottom"))
+    left, top, right, bottom = margins
+    if (any(not math.isfinite(value) or value < 0 for value in margins)
+            or left + right >= float(label["width_mm"])
+            or top + bottom >= float(label["height_mm"])):
+        raise ValueError("여백은 0 이상이고 용지 크기보다 작아야 합니다.")
+    return left, top, right, bottom
+
+
+def _normalize_paper_appearance(label: dict) -> dict:
+    result = {f"margin_{side}_mm": value for side, value in
+              zip(("left", "top", "right", "bottom"), _label_margins(label)) if value}
+    shape = label.get("paper_shape", "rounded")
+    radius = float(label.get("corner_radius_mm", 3.18))
+    color = str(label.get("paper_background", ""))
+    if shape not in {"rect", "rounded", "ellipse"} or not math.isfinite(radius) or radius < 0:
+        raise ValueError("라벨 모양과 모서리 반경을 확인하세요.")
+    if color and not re.fullmatch(r"#[0-9a-fA-F]{6}", color):
+        raise ValueError("배경색 형식이 올바르지 않습니다.")
+    for key in ("paper_shape", "corner_radius_mm", "paper_background", "print_background"):
+        if key in label:
+            result[key] = label[key]
+    if "corner_radius_mm" in label:
+        result["corner_radius_mm"] = radius
+    return result
+
+
+def _paper_background_image(label: dict, size: tuple[int, int], dots_per_mm: float) -> Image.Image:
+    page = Image.new("RGB", size, "white")
+    color = label.get("paper_background")
+    if not color or not label.get("print_background"):
+        return page
+    draw = ImageDraw.Draw(page)
+    bounds = (0, 0, size[0] - 1, size[1] - 1)
+    shape = label.get("paper_shape", "rounded")
+    if shape == "ellipse":
+        draw.ellipse(bounds, fill=color)
+    elif shape == "rounded":
+        draw.rounded_rectangle(bounds, radius=float(label.get("corner_radius_mm", 3.18)) * dots_per_mm, fill=color)
+    else:
+        draw.rectangle(bounds, fill=color)
+    return page
+
+
 def _label_columns(label: dict) -> tuple[int, float, float]:
     """Return count, gap and usable label width in millimetres."""
-    width = float(label["width_mm"])
+    left, _, right, _ = _label_margins(label) if "height_mm" in label else (0, 0, 0, 0)
+    width = float(label["width_mm"]) - left - right
     count = int(str(label.get("columns", 1)))
     gap = float(label.get("column_gap_mm", 0))
     usable = (width - (count - 1) * gap) / count if count else 0
@@ -502,13 +549,18 @@ def _label_columns(label: dict) -> tuple[int, float, float]:
 
 def _column_print_elements(label: dict, elements: list[dict]) -> list[dict]:
     count, gap, usable = _label_columns(label)
-    if count == 1:
+    left, top, right, bottom = _label_margins(label) if "height_mm" in label else (0, 0, 0, 0)
+    if count == 1 and not any((left, top, right, bottom)):
         return elements
     pitch = usable + gap
     first_column_only = True
     for element in elements:
-        x = float(element["x"])
+        x = float(element["x"]) - left
         end = x + float(element["width"])
+        if top or bottom:
+            y = float(element.get("y", 0))
+            if y < top - 1e-7 or y + float(element.get("height", 0)) > float(label["height_mm"]) - bottom + 1e-7:
+                raise ValueError("개체가 위·아래 여백을 침범합니다.")
         column = next((index for index in range(count)
                        if x >= index * pitch - 1e-7 and end <= index * pitch + usable + 1e-7), None)
         if column is None:
@@ -731,6 +783,7 @@ def normalize_template(template: dict[str, object]) -> dict[str, object]:
         count, gap, _ = _label_columns(dict(label, width_mm=width_mm))
         if count > 1:
             normalized["label"].update(columns=count, column_gap_mm=gap)
+    normalized["label"].update(_normalize_paper_appearance(dict(label, width_mm=width_mm, height_mm=height_mm)))
     normalized["elements"] = [_normalize_element(element) for element in elements if isinstance(element, dict)]
     if template.get("data_source"):
         normalized["data_source"] = normalize_data_profile(template["data_source"])
@@ -3090,17 +3143,23 @@ class LabelDesignerApp(tk.Tk):
             printer, media = config.printer, config.label
             speed, density = printer.print_speed, printer.print_density
             method, media_type, gap_mm = printer.print_method, media.media_type, media.gap_mm
-            gap_offset = media.gap_offset_mm or 0.0
-            feed_offset = media.feed_offset_mm or 0.0
-        except Exception:
+            gap_offset = media.gap_offset_mm if media.gap_offset_mm is not None else "auto"
+            feed_offset = media.feed_offset_mm if media.feed_offset_mm is not None else "auto"
+            handling = printer.media_handling
+            allowed_handling = supported_media_handling_for_brand(printer.brand)
+            offset_x, offset_y = media.offset_x_mm, media.offset_y_mm
+        except (ConfigError, OSError, ValueError):
+            handling = "tear_off"
+            allowed_handling = {"tear_off"}
+            offset_x, offset_y = 0, 0
             speed, density = 4, 10
-            method, media_type, gap_mm, gap_offset, feed_offset = "direct_thermal", "gap", 3.0, 0.0, 0.0
+            method, media_type, gap_mm, gap_offset, feed_offset = "direct_thermal", "gap", 3.0, "auto", "auto"
         dialog = tk.Toplevel(self)
         dialog.title("라벨 기본 설정")
         classic_dialog_window(dialog)
         set_initial_window_size(dialog, preferred_width=660, preferred_height=720, minimum_width=560, minimum_height=640)
         dialog.transient(self)
-        dialog.resizable(False, False)
+        dialog.resizable(True, True)
         body = ttk.Frame(dialog, style="Dialog.TFrame", padding=12)
         body.pack(fill="both", expand=True)
         notebook = ttk.Notebook(body)
@@ -3116,7 +3175,7 @@ class LabelDesignerApp(tk.Tk):
             frame.columnconfigure(3, weight=1)
             return frame
 
-        def field(parent, text, row, column, value, *, state="disabled", width=12):
+        def field(parent, text, row, column, value, *, state="normal", width=12):
             ttk.Label(parent, text=text, style="Dialog.TLabel").grid(row=row, column=column, sticky="w", padx=(0, 8), pady=3)
             entry = ttk.Entry(parent, width=width)
             entry.insert(0, value)
@@ -3130,23 +3189,23 @@ class LabelDesignerApp(tk.Tk):
         notebook.add(options, text="옵션")
         basic = group(options, "기본 설정", 0)
         ttk.Label(basic, text="인쇄 속도", style="Dialog.TLabel").grid(row=0, column=0, sticky="w", pady=3)
-        speed_box = ttk.Combobox(basic, values=(f"{speed} ({speed * 25.4:.2f}mm)",), state="disabled", width=16)
-        speed_box.current(0); speed_box.grid(row=0, column=1, sticky="w", pady=3)
+        speed_box = ttk.Combobox(basic, values=("auto", *range(1, 21)), state="readonly", width=16)
+        speed_box.set(str(speed)); speed_box.grid(row=0, column=1, sticky="w", pady=3)
         ttk.Label(basic, text="(inch / 초)", style="Dialog.TLabel").grid(row=0, column=2, sticky="w", padx=8)
         ttk.Label(basic, text="인쇄 농도", style="Dialog.TLabel").grid(row=1, column=0, sticky="w", pady=3)
-        density_box = ttk.Combobox(basic, values=(str(density),), state="disabled", width=16)
-        density_box.current(0); density_box.grid(row=1, column=1, sticky="w", pady=3)
+        density_box = ttk.Combobox(basic, values=("auto", *range(31)), state="readonly", width=16)
+        density_box.set(str(density)); density_box.grid(row=1, column=1, sticky="w", pady=3)
 
         size_group = group(options, "용지 크기 (단위 : mm)", 1)
         ttk.Label(size_group, text="너비", style="Dialog.TLabel").grid(row=0, column=0, sticky="w", pady=3)
         ttk.Entry(size_group, textvariable=width_var, width=12).grid(row=0, column=1, sticky="w", pady=3)
         ttk.Label(size_group, text="여백 (단위 : mm)", style="Dialog.TLabel").grid(row=0, column=2, columnspan=2, sticky="w")
-        field(size_group, "왼쪽", 1, 2, "0.00")
-        field(size_group, "오른쪽", 1, 4, "0.00")
+        margin_left = field(size_group, "왼쪽", 1, 2, label.get("margin_left_mm", 0))
+        margin_right = field(size_group, "오른쪽", 1, 4, label.get("margin_right_mm", 0))
         ttk.Label(size_group, text="높이", style="Dialog.TLabel").grid(row=1, column=0, sticky="w", pady=3)
         ttk.Entry(size_group, textvariable=height_var, width=12).grid(row=1, column=1, sticky="w", pady=3)
-        field(size_group, "위", 2, 2, "0.00")
-        field(size_group, "아래", 2, 4, "0.00")
+        margin_top = field(size_group, "위", 2, 2, label.get("margin_top_mm", 0))
+        margin_bottom = field(size_group, "아래", 2, 4, label.get("margin_bottom_mm", 0))
 
         direction = group(options, "인쇄 방향", 2)
         for column, (text, value) in enumerate((("회전 안함", "normal"), ("90도 회전", "landscape"), ("180도 회전", "rotate_180"))):
@@ -3162,10 +3221,11 @@ class LabelDesignerApp(tk.Tk):
         ttk.Entry(columns_group, textvariable=column_gap_var, width=10).grid(row=0, column=3, sticky="w")
 
         cutter = group(options, "용지 절단", 4)
-        cutter_box = ttk.Combobox(cutter, values=("안함",), state="disabled", width=22)
-        cutter_box.current(0); cutter_box.grid(row=0, column=0, columnspan=2, sticky="w", pady=3)
-        ttk.Label(cutter, text="간격 :", style="Dialog.TLabel").grid(row=0, column=2, sticky="e", padx=8)
-        ttk.Spinbox(cutter, from_=1, to=1, width=8, state="disabled").grid(row=0, column=3, sticky="w", pady=3)
+        handling_labels = {"안함 / 뜯기": "tear_off", "자동 절단": "cutter",
+                           "박리": "peeler", "프린터 본체 설정": "printer_default"}
+        cutter_box = ttk.Combobox(cutter, values=tuple(name for name, key in handling_labels.items() if key in allowed_handling), state="readonly", width=22)
+        cutter_box.set(next(name for name, key in handling_labels.items() if key == handling))
+        cutter_box.grid(row=0, column=0, columnspan=2, sticky="w", pady=3)
 
         # --- 고급 설정 ---
         advanced = ttk.Frame(notebook, style="Dialog.TFrame", padding=12)
@@ -3173,57 +3233,59 @@ class LabelDesignerApp(tk.Tk):
         notebook.add(advanced, text="고급 설정")
         method_var = tk.StringVar(value=method)
         method_group = group(advanced, "인쇄 방법", 0)
-        ttk.Radiobutton(method_group, text="직접 열전사", value="direct_thermal", variable=method_var, state="disabled").grid(row=0, column=0, sticky="w", padx=(0, 80))
-        ttk.Radiobutton(method_group, text="열전사 전송", value="thermal_transfer", variable=method_var, state="disabled").grid(row=0, column=1, sticky="w")
+        ttk.Radiobutton(method_group, text="직접 열전사", value="direct_thermal", variable=method_var).grid(row=0, column=0, sticky="w", padx=(0, 80))
+        ttk.Radiobutton(method_group, text="열전사 전송", value="thermal_transfer", variable=method_var).grid(row=0, column=1, sticky="w")
         media_var = tk.StringVar(value=media_type)
         media_group = group(advanced, "용지 유형", 1)
-        ttk.Radiobutton(media_group, text="간격", value="gap", variable=media_var, state="disabled").grid(row=0, column=0, sticky="w", padx=(0, 80))
-        ttk.Radiobutton(media_group, text="연속", value="continuous", variable=media_var, state="disabled").grid(row=0, column=1, sticky="w")
-        ttk.Radiobutton(media_group, text="검정 마크", value="black_mark", variable=media_var, state="disabled").grid(row=1, column=0, sticky="w", pady=(6, 0))
+        ttk.Radiobutton(media_group, text="간격", value="gap", variable=media_var).grid(row=0, column=0, sticky="w", padx=(0, 80))
+        ttk.Radiobutton(media_group, text="연속", value="continuous", variable=media_var).grid(row=0, column=1, sticky="w")
+        ttk.Radiobutton(media_group, text="검정 마크", value="black_mark", variable=media_var).grid(row=1, column=0, sticky="w", pady=(6, 0))
         offset_group = group(advanced, "위치 조정", 2)
-        for row, (text, value) in enumerate((
-            ("갭/블랙마크 길이 :", f"{gap_mm:.2f}"),
-            ("갭/블랙마크 오프셋 :", f"{gap_offset:.2f}"),
-            ("절단/커터 오프셋 :", f"{feed_offset:.2f}"),
+        offset_fields = {}
+        for row, (key, text, value) in enumerate((
+            ("gap_mm", "갭/블랙마크 길이", gap_mm),
+            ("gap_offset_mm", "센서 보정 (auto 가능)", gap_offset),
+            ("feed_offset_mm", "급지·커터 보정 (auto 가능)", feed_offset),
+            ("offset_x_mm", "인쇄 위치 좌우 보정", offset_x),
+            ("offset_y_mm", "인쇄 위치 상하 보정", offset_y),
         )):
-            field(offset_group, text, row, 0, value, width=14)
+            offset_fields[key] = field(offset_group, text, row, 0, str(value), width=14)
             ttk.Label(offset_group, text="mm", style="Dialog.TLabel").grid(row=row, column=2, sticky="w", padx=6)
-        compress_var = tk.BooleanVar(value=True)
-        ttk.Checkbutton(advanced, text="압축하여 데이터 전송", variable=compress_var, state="disabled").grid(row=3, column=0, sticky="w", pady=(2, 4))
-        ttk.Checkbutton(advanced, text="되감기", state="disabled").grid(row=3, column=0, sticky="e", pady=(2, 4))
-        code_group = group(advanced, "코드 페이지", 4)
-        ttk.Checkbutton(code_group, text="코드 페이지 사용", state="disabled").grid(row=0, column=0, sticky="w")
-        code_box = ttk.Combobox(code_group, values=("CP437",), state="disabled", width=18)
-        code_box.current(0); code_box.grid(row=0, column=1, sticky="w", padx=12)
-        ttk.Label(
-            advanced,
-            text="장비 항목은 프린터 설정의 현재 값을 표시합니다. 변경은 프린터 설정에서 합니다.",
-            style="DialogHint.TLabel", wraplength=560,
-        ).grid(row=5, column=0, sticky="w", pady=(8, 0))
-        ttk.Button(advanced, text="프린터 설정 열기", command=self.open_printer_settings, style="Dialog.TButton").grid(
-            row=6, column=0, sticky="w", pady=(8, 0))
+
+        ttk.Label(advanced, text="확인하면 속도·농도·센서·보정값은 현재 프린터 설정에 저장합니다.",
+                  style="DialogHint.TLabel", wraplength=540).grid(row=3, column=0, sticky="w")
 
         # --- 레이아웃 ---
         layout = ttk.Frame(notebook, style="Dialog.TFrame", padding=12)
         layout.columnconfigure(0, weight=1)
         notebook.add(layout, text="레이아웃")
         shape_group = group(layout, "라벨 모양", 0)
-        shape_var = tk.StringVar(value="rounded")
+        shape_var = tk.StringVar(value=str(label.get("paper_shape", "rounded")))
         for row, (glyph, text, value) in enumerate((
             ("▭", "직사각형", "rect"), ("▢", "둥근 직사각형", "rounded"), ("⬭", "타원형", "ellipse"),
         )):
             ttk.Label(shape_group, text=glyph, style="Dialog.TLabel", font=(TYPOGRAPHY.body[0], 22)).grid(row=row, column=0, sticky="w", padx=(4, 14), pady=4)
-            ttk.Radiobutton(shape_group, text=text, value=value, variable=shape_var, state="disabled").grid(row=row, column=1, sticky="w")
+            ttk.Radiobutton(shape_group, text=text, value=value, variable=shape_var).grid(row=row, column=1, sticky="w")
         ttk.Label(shape_group, text="모서리 반경", style="Dialog.TLabel").grid(row=1, column=2, sticky="w", padx=(30, 8))
         radius = ttk.Entry(shape_group, width=12)
-        radius.insert(0, "3.18"); radius.configure(state="disabled")
+        radius.insert(0, str(label.get("corner_radius_mm", 3.18)))
         radius.grid(row=2, column=2, sticky="w", padx=(30, 0))
         ttk.Label(shape_group, text="mm", style="Dialog.TLabel").grid(row=2, column=3, sticky="w", padx=6)
         color_group = group(layout, "색상", 1)
         ttk.Label(color_group, text="배경 색 :", style="Dialog.TLabel").grid(row=0, column=0, sticky="w", pady=3)
-        bg_box = ttk.Combobox(color_group, values=("None",), state="disabled", width=20)
-        bg_box.current(0); bg_box.grid(row=0, column=1, sticky="w", pady=3)
-        ttk.Checkbutton(color_group, text="인쇄 안함", state="disabled").grid(row=1, column=0, sticky="w", pady=(6, 0))
+        background = tk.StringVar(value=str(label.get("paper_background", "")))
+        ttk.Entry(color_group, textvariable=background, width=14).grid(row=0, column=1, sticky="w")
+        def choose_background() -> None:
+            current = background.get()
+            _, color = colorchooser.askcolor(color=current if re.fullmatch(r"#[0-9a-fA-F]{6}", current) else "#ffffff",
+                                             parent=dialog)
+            if color:
+                background.set(color)
+
+        ttk.Button(color_group, text="색 선택", command=choose_background).grid(row=0, column=2, padx=8)
+        ttk.Button(color_group, text="배경 없음", command=lambda: background.set("")).grid(row=0, column=3)
+        no_background_print = tk.BooleanVar(value=not bool(label.get("print_background")))
+        ttk.Checkbutton(color_group, text="배경 인쇄 안함", variable=no_background_print).grid(row=1, column=0, columnspan=3, sticky="w")
 
         def apply() -> None:
             try:
@@ -3261,6 +3323,34 @@ class LabelDesignerApp(tk.Tk):
                 updated.pop("print_orientation", None)
             else:
                 updated["print_orientation"] = orientation_var.get()
+            try:
+                updated.update(paper_shape=shape_var.get(), corner_radius_mm=radius.get(),
+                               paper_background=background.get().strip(), print_background=not no_background_print.get())
+                for side, entry in (("left", margin_left), ("right", margin_right), ("top", margin_top), ("bottom", margin_bottom)):
+                    updated[f"margin_{side}_mm"] = float(entry.get())
+                updated.update(_normalize_paper_appearance(updated))
+                _label_columns(updated)
+                parser = ConfigParser(interpolation=None)
+                parser.read_dict(DEFAULTS)
+                parser.read(self.config_path, encoding="utf-8-sig")
+                if speed_box.get() != str(speed):
+                    parser["printer"]["speed"] = speed_box.get()
+                if density_box.get() != str(density):
+                    parser["printer"]["density"] = density_box.get()
+                parser["printer"].update(media_handling=handling_labels[cutter_box.get()],
+                                         print_method=method_var.get(), print_orientation=orientation_var.get())
+                physical_width, physical_height = logical_size(updated["width_mm"], updated["height_mm"], orientation_var.get())
+                parser["label"].update(width_mm=str(physical_width), height_mm=str(physical_height),
+                                       **{key: entry.get() for key, entry in offset_fields.items()})
+                with tempfile.TemporaryDirectory() as temporary:
+                    candidate = Path(temporary) / "config.ini"
+                    write_config_atomic(candidate, parser)
+                    load_config(candidate)
+                write_config_atomic(self.config_path, parser)
+            except (ConfigError, ValueError, OSError) as exc:
+                messagebox.showerror("라벨 기본 설정", str(exc), parent=dialog)
+                return
+            self._last_media_signature = self._media_signature()
             self.template["label"] = updated
             self._record_history()
             self.width_var.set(f"{width:g}")
@@ -4004,6 +4094,7 @@ class LabelDesignerApp(tk.Tk):
         if (float(label["width_mm"]) == float(width) and float(label["height_mm"]) == float(height)
                 and label.get("print_orientation", "normal") == orientation):
             return True
+        _label_margins(dict(label, width_mm=width, height_mm=height))
         outside = outside_elements(self.elements, float(width), float(height))
         self._record_history()
         previous = copy.deepcopy(label)
@@ -4102,7 +4193,7 @@ class LabelDesignerApp(tk.Tk):
             self._last_media_signature = self._media_signature()
         else:
             result = copy.deepcopy(template)
-            result["label"] = dict(media)
+            result["label"] = dict(label, **media)
             outside = outside_elements(list(result["elements"]), width, height)
             if outside and not self._preview_outside_document(result, label, outside):
                 return None
@@ -5036,24 +5127,29 @@ class LabelDesignerApp(tk.Tk):
             fill=LABEL_SHADOW_COLOR,
             outline="",
         )
-        self._create_round_rect(
-            origin_x,
-            origin_y,
-            origin_x + width,
-            origin_y + height,
-            radius=max(LABEL_CORNER_RADIUS, min(24.0, height * 0.06)),
-            fill=LABEL_SURFACE_COLOR,
-            outline=LABEL_OUTLINE_COLOR,
-            width=1,
-        )
+        shape = label.get("paper_shape", "rounded")
+        fill = label.get("paper_background") or LABEL_SURFACE_COLOR
+        bounds = (origin_x, origin_y, origin_x + width, origin_y + height)
+        if shape == "ellipse":
+            self.canvas.create_oval(*bounds, fill=fill, outline=LABEL_OUTLINE_COLOR)
+        elif shape == "rect" or not float(label.get("corner_radius_mm", 3.18)):
+            self.canvas.create_rectangle(*bounds, fill=fill, outline=LABEL_OUTLINE_COLOR)
+        else:
+            radius = float(label["corner_radius_mm"]) * self.scale if "corner_radius_mm" in label else max(LABEL_CORNER_RADIUS, min(24.0, height * 0.06))
+            self._create_round_rect(*bounds, radius=radius, fill=fill, outline=LABEL_OUTLINE_COLOR, width=1)
+        left, top, right, bottom = _label_margins(label)
+        if any((left, top, right, bottom)):
+            self.canvas.create_rectangle(origin_x + left * self.scale, origin_y + top * self.scale,
+                                         origin_x + width - right * self.scale, origin_y + height - bottom * self.scale,
+                                         outline=RULER_TICK_COLOR, dash=(4, 3))
         if self.__dict__.get("show_grid_var") is None or self.show_grid_var.get():
             self._draw_grid(origin_x, origin_y, width, height)
 
         columns, gap, usable = _label_columns(label)
         if columns > 1:
             for index in range(columns - 1):
-                left = origin_x + (index * (usable + gap) + usable) * self.scale
-                self.canvas.create_rectangle(left, origin_y, left + gap * self.scale, origin_y + height,
+                gap_start = origin_x + (left + index * (usable + gap) + usable) * self.scale
+                self.canvas.create_rectangle(gap_start, origin_y, gap_start + gap * self.scale, origin_y + height,
                                              fill=DESIGNER_BG if gap else "", outline=RULER_TICK_COLOR, dash=(3, 3))
 
         original_row = self.preview_row
@@ -10251,7 +10347,7 @@ class LabelDesignerApp(tk.Tk):
             extended_stop=getattr(label_settings, "bixolon_extended_stop", False),
         )
         from .media_geometry import needs_host_transform, transform_image
-        if needs_host_transform(config) or int(template_label.get("columns", 1)) > 1:
+        if needs_host_transform(config) or int(template_label.get("columns", 1)) > 1 or template_label.get("print_background"):
             from .templates import render_media_bitmap
             page = self._render_logical_print_image(config, row)
             return render_media_bitmap(transform_image(page, config), config, print_qty)
@@ -10276,7 +10372,7 @@ class LabelDesignerApp(tk.Tk):
         outside = outside_elements(list(self._drawing_elements()), float(label["width_mm"]), float(label["height_mm"]))
         if outside:
             raise ValueError("개체가 라벨 영역을 벗어납니다. 위치와 크기를 조정하세요.")
-        page = Image.new("RGB", size, "white")
+        page = _paper_background_image(label, size, dpi / 25.4)
         page.info["protected_bounds"] = []
         for element in _column_print_elements(label, [item for item in self._drawing_elements() if item.get("printable", True)]):
             x = mm_to_dots(float(element.get("x", 0)), dpi)
@@ -11033,7 +11129,7 @@ class LabelDesignerApp(tk.Tk):
         label = self.template["label"]  # type: ignore[index]
         width = int(float(label["width_mm"]) * 8)  # type: ignore[index]
         height = int(float(label["height_mm"]) * 8)  # type: ignore[index]
-        image = Image.new("RGB", (width, height), "white")
+        image = _paper_background_image(label, (width, height), 8)
         draw = ImageDraw.Draw(image)
         for element in _column_print_elements(label, [item for item in self._drawing_elements() if item.get("printable", True)]):
             self._draw_element_to_image(image, draw, element, 8)

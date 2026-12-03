@@ -296,3 +296,22 @@ def test_document_tab_switch_stashes_current_state_before_restore(monkeypatch):
     app._switch_document_tab(1)
     assert app._document_tabs[0] == edited
     assert calls == [1]
+
+
+def test_paper_layout_settings_survive_reload_and_validate_margins():
+    template = default_template(100, 50)
+    template["label"].update(columns=3, column_gap_mm=4, margin_left_mm=6, margin_right_mm=6,
+                             margin_top_mm=2, paper_shape="ellipse",
+                             paper_background="#336699", print_background=True)
+    label = designer_app.normalize_template(template)["label"]
+    assert designer_app._label_margins(label) == (6, 2, 6, 0)
+    assert designer_app._label_columns(label) == (3, 4, pytest.approx(80 / 3))
+    page = designer_app._paper_background_image(label, (100, 50), 1)
+    assert page.getpixel((50, 25)) == (51, 102, 153)
+    assert page.getpixel((0, 0)) == (255, 255, 255)
+    label["print_background"] = False
+    assert designer_app._paper_background_image(label, (100, 50), 1).getpixel((50, 25)) == (255, 255, 255)
+    with pytest.raises(ValueError, match="여백"):
+        designer_app._column_print_elements(label, [{"x": 7, "y": 1, "width": 3, "height": 3}])
+    with pytest.raises(ValueError, match="여백"):
+        designer_app._label_margins(dict(label, margin_left_mm=100))
