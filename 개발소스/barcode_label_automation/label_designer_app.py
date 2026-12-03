@@ -489,6 +489,37 @@ def render_template_text(template_text: str, row: dict[str, str]) -> str:
     return TEMPLATE_FIELD_RE.sub(lambda match: str(row.get(match.group(1).strip(), "")), template_text)
 
 
+def _label_columns(label: dict) -> tuple[int, float, float]:
+    """Return count, gap and usable label width in millimetres."""
+    width = float(label["width_mm"])
+    count = int(str(label.get("columns", 1)))
+    gap = float(label.get("column_gap_mm", 0))
+    usable = (width - (count - 1) * gap) / count if count else 0
+    if not 1 <= count <= 20 or not math.isfinite(gap) or gap < 0 or not math.isfinite(usable) or usable <= 0:
+        raise ValueError("열 수는 1~20, 간격은 0 이상이어야 하며 각 열의 너비가 양수여야 합니다.")
+    return count, gap, usable
+
+
+def _column_print_elements(label: dict, elements: list[dict]) -> list[dict]:
+    count, gap, usable = _label_columns(label)
+    if count == 1:
+        return elements
+    pitch = usable + gap
+    first_column_only = True
+    for element in elements:
+        x = float(element["x"])
+        end = x + float(element["width"])
+        column = next((index for index in range(count)
+                       if x >= index * pitch - 1e-7 and end <= index * pitch + usable + 1e-7), None)
+        if column is None:
+            raise ValueError("개체가 열의 경계나 열 사이 간격에 걸쳐 있습니다.")
+        first_column_only &= column == 0
+    if not first_column_only:
+        return elements
+    return [dict(element, x=float(element["x"]) + index * pitch)
+            for index in range(count) for element in elements]
+
+
 def render_element_text(element: dict[str, object], row: dict[str, str]) -> str:
     template_text = str(element.get("text", ""))
     field = str(element.get("field", "")).strip()
@@ -696,6 +727,10 @@ def normalize_template(template: dict[str, object]) -> dict[str, object]:
         if orientation not in ORIENTATIONS:
             raise ValueError("도안의 인쇄 방향이 올바르지 않습니다.")
         normalized["label"]["print_orientation"] = orientation
+    if "columns" in label or "column_gap_mm" in label:
+        count, gap, _ = _label_columns(dict(label, width_mm=width_mm))
+        if count > 1:
+            normalized["label"].update(columns=count, column_gap_mm=gap)
     normalized["elements"] = [_normalize_element(element) for element in elements if isinstance(element, dict)]
     if template.get("data_source"):
         normalized["data_source"] = normalize_data_profile(template["data_source"])
@@ -2672,7 +2707,7 @@ class LabelDesignerApp(tk.Tk):
         self.config(menu="")
         self.bind_all("<Control-n>", lambda _event: self._run_menu_command(self.new_label))
         self.bind_all("<Control-o>", lambda _event: self._run_menu_command(self.open_template))
-        self.bind_all("<Control-w>", lambda _event: self._run_menu_command(self.new_label))
+        self.bind_all("<Control-w>", lambda _event: self._run_menu_command(self.close_document_tab))
         self.bind_all("<Control-s>", lambda _event: self._run_menu_command(self.save_template))
         self.bind_all("<Control-Shift-S>", lambda _event: self._run_menu_command(self.save_template_as))
         self.bind_all("<Control-p>", lambda _event: self._run_menu_command(self.open_print_dialog))
@@ -2808,10 +2843,10 @@ class LabelDesignerApp(tk.Tk):
 
         tab_bar = ttk.Frame(self, style="DocumentTabBar.TFrame", padding=(6, 4, 0, 0))
         tab_bar.pack(fill="x")
-        document_tab = ttk.Frame(tab_bar, style="DocumentTab.TFrame", padding=(10, 4, 4, 4))
-        document_tab.pack(side="left")
-        ttk.Label(document_tab, textvariable=self.document_state_var, style="DocumentTab.TLabel").pack(side="left")
-        ttk.Button(document_tab, text="×", command=self.new_label, style="DocumentTab.TButton", width=2).pack(side="left", padx=(8, 0))
+        self._document_tab_bar = tab_bar
+        self._document_tabs: list[dict] = [{}]
+        self._active_document_tab = 0
+        self._draw_document_tabs()
 
         body = tk.Frame(self, bg=DESIGNER_BG)
         body.pack(fill="both", expand=True)
@@ -3119,10 +3154,12 @@ class LabelDesignerApp(tk.Tk):
                 row=0, column=column, sticky="w", padx=(0, 24))
 
         columns_group = group(options, "여러 열(캐)을 가지는 라벨 용지", 3)
+        columns_var = tk.StringVar(value=str(label.get("columns", 1)))
+        column_gap_var = tk.StringVar(value=str(label.get("column_gap_mm", 0)))
         ttk.Label(columns_group, text="열(캐)", style="Dialog.TLabel").grid(row=0, column=0, sticky="w", pady=3)
-        ttk.Spinbox(columns_group, from_=1, to=1, width=8, state="disabled").grid(row=0, column=1, sticky="w", pady=3)
-        field(columns_group, "가로 간격", 0, 2, "0.00")
-        ttk.Label(columns_group, text="mm", style="Dialog.TLabel").grid(row=0, column=4, sticky="w", padx=6)
+        ttk.Spinbox(columns_group, from_=1, to=20, textvariable=columns_var, width=8).grid(row=0, column=1, sticky="w", pady=3)
+        ttk.Label(columns_group, text="가로 간격 (mm)", style="Dialog.TLabel").grid(row=0, column=2, sticky="w", padx=8)
+        ttk.Entry(columns_group, textvariable=column_gap_var, width=10).grid(row=0, column=3, sticky="w")
 
         cutter = group(options, "용지 절단", 4)
         cutter_box = ttk.Combobox(cutter, values=("안함",), state="disabled", width=22)
@@ -3211,11 +3248,21 @@ class LabelDesignerApp(tk.Tk):
             ):
                 return
             updated = dict(label, width_mm=_normalize_label_mm(width, width), height_mm=_normalize_label_mm(height, height))
+            try:
+                columns, gap, _ = _label_columns(dict(updated, columns=columns_var.get(), column_gap_mm=column_gap_var.get()))
+            except ValueError as exc:
+                messagebox.showerror("라벨 기본 설정", str(exc), parent=dialog)
+                return
+            updated.pop("columns", None)
+            updated.pop("column_gap_mm", None)
+            if columns > 1:
+                updated.update(columns=columns, column_gap_mm=gap)
             if orientation_var.get() == "normal":
                 updated.pop("print_orientation", None)
             else:
                 updated["print_orientation"] = orientation_var.get()
             self.template["label"] = updated
+            self._record_history()
             self.width_var.set(f"{width:g}")
             self.height_var.set(f"{height:g}")
             dialog.destroy()
@@ -3949,6 +3996,8 @@ class LabelDesignerApp(tk.Tk):
 
     def _apply_shared_media_size(self, width: int | float, height: int | float) -> bool:
         label = self.template["label"]
+        if int(label.get("columns", 1)) > 1:
+            return True
         orientation = (load_config(self.config_path).printer.print_orientation
                        if self.__dict__.get("config_path") is not None and self.config_path.is_file()
                        else str(label.get("print_orientation", "normal")))
@@ -4037,6 +4086,8 @@ class LabelDesignerApp(tk.Tk):
         media = read_document_media(self.config_path)
         width, height = media["width_mm"], media["height_mm"]
         label = template["label"]
+        if int(label.get("columns", 1)) > 1:
+            return template
         if (float(label["width_mm"]) == width and float(label["height_mm"]) == height
                 and label.get("print_orientation", "normal") == media["print_orientation"]):
             return template
@@ -4100,7 +4151,12 @@ class LabelDesignerApp(tk.Tk):
             return False
 
     def _recovery_path(self, template_path: Path | None = None) -> Path:
-        identity = hashlib.sha256(str((template_path or self.template_path).resolve()).encode("utf-8")).hexdigest()[:16]
+        path = (template_path or self.template_path).resolve()
+        identity_text = str(path)
+        untitled_id = self.__dict__.get("_untitled_recovery_id")
+        if untitled_id and path == (self.template_dir / "default_label.json").resolve():
+            identity_text += untitled_id
+        identity = hashlib.sha256(identity_text.encode("utf-8")).hexdigest()[:16]
         return self.base_dir / "out" / f".designer_recovery_{identity}.json"
 
     def _clear_recovery(self, template_path: Path | None = None) -> None:
@@ -4196,7 +4252,23 @@ class LabelDesignerApp(tk.Tk):
             active["print_cancel"].set()
             self.status_var.set("미전송 작업 중단 요청 · 전송 작업이 끝난 뒤 종료하세요.")
             return
-        if self._confirm_save_changes("프로그램을 종료하기 전에"):
+        if "_document_tabs" in self.__dict__:
+            if not self._tab_switch_allowed():
+                return
+            original = self._active_document_tab
+            for index in range(len(self._document_tabs)):
+                if index != self._active_document_tab:
+                    self._switch_document_tab(index)
+                if not self._confirm_save_changes("프로그램을 종료하기 전에"):
+                    if original != self._active_document_tab:
+                        self._switch_document_tab(original)
+                    return
+            self._document_tabs[self._active_document_tab] = self._stash_document_tab()
+            for index in range(len(self._document_tabs)):
+                self._restore_document_tab(index)
+                self._clear_recovery()
+            self.destroy()
+        elif self._confirm_save_changes("프로그램을 종료하기 전에"):
             self._clear_recovery()
             self.destroy()
 
@@ -4976,6 +5048,13 @@ class LabelDesignerApp(tk.Tk):
         )
         if self.__dict__.get("show_grid_var") is None or self.show_grid_var.get():
             self._draw_grid(origin_x, origin_y, width, height)
+
+        columns, gap, usable = _label_columns(label)
+        if columns > 1:
+            for index in range(columns - 1):
+                left = origin_x + (index * (usable + gap) + usable) * self.scale
+                self.canvas.create_rectangle(left, origin_y, left + gap * self.scale, origin_y + height,
+                                             fill=DESIGNER_BG if gap else "", outline=RULER_TICK_COLOR, dash=(3, 3))
 
         original_row = self.preview_row
         try:
@@ -8828,11 +8907,121 @@ class LabelDesignerApp(tk.Tk):
         self._load_values_to_controls()
         self.redraw()
 
-    def new_label(self) -> None:
-        if not self._confirm_save_changes("새 라벨을 만들기 전에"):
+    _DOCUMENT_TAB_FIELDS = (
+        "template_path", "template", "elements", "_saved_payload_signature",
+        "_history", "_history_index", "selected_id", "selected_ids",
+        "data_source_path", "db_rows", "data_source_headers", "visible_data_indexes",
+        "preview_row", "selected_data_indexes", "zoom_factor", "_untitled_recovery_id",
+    )
+
+    def _draw_document_tabs(self) -> None:
+        bar = self._document_tab_bar
+        for widget in bar.winfo_children():
+            widget.destroy()
+        for index, state in enumerate(self._document_tabs):
+            tab = ttk.Frame(bar, style="DocumentTab.TFrame")
+            tab.pack(side="left", padx=(0, 4))
+            if index == self._active_document_tab:
+                ttk.Label(tab, textvariable=self.document_state_var, style="DocumentTab.TLabel").pack(side="left", padx=5)
+                ttk.Button(tab, text="×", width=2, command=self.close_document_tab).pack(side="left")
+            else:
+                ttk.Button(tab, text=state["title"], command=lambda i=index: self._switch_document_tab(i)).pack(side="left")
+        ttk.Button(bar, text="+", width=3, command=self.new_label).pack(side="left")
+
+    def _tab_switch_allowed(self) -> bool:
+        if self.__dict__.get("_active_background_job") is not None or self.drag_state:
+            self.status_var.set("현재 작업을 마친 뒤 문서 탭을 전환하세요.")
+            return False
+        return True
+
+    def _stash_document_tab(self) -> dict:
+        if self.__dict__.get("data_source_window") is not None:
+            self.close_data_source_window(apply=False)
+        state = {key: self.__dict__.get(key) for key in self._DOCUMENT_TAB_FIELDS}
+        state["title"] = self.document_state_var.get()
+        state["search"] = self.data_search_var.get()
+        return state
+
+    def _restore_document_tab(self, index: int) -> None:
+        self._active_document_tab = index
+        state = self._document_tabs[index]
+        for key in self._DOCUMENT_TAB_FIELDS:
+            setattr(self, key, state[key])
+        self._data_context_version += 1
+        self.data_search_var.set(state["search"])
+        self.zoom_display_var.set(f"{round((self.zoom_factor or 1) * 100)}%")
+        self.template_path_var.set(str(self.template_path))
+        self._load_values_to_controls()
+        self.refresh_sample_options()
+        self.load_selected_properties()
+        self.redraw()
+        self._update_document_state()
+        self._draw_document_tabs()
+
+    def _switch_document_tab(self, index: int) -> None:
+        if self._tab_switch_allowed():
+            self._document_tabs[self._active_document_tab] = self._stash_document_tab()
+            self._restore_document_tab(index)
+
+    def _start_document_tab(self, source: Path | None = None) -> None:
+        if not self._tab_switch_allowed():
             return
-        previous_path = self.template_path
-        was_dirty = self._has_unsaved_changes()
+        if source is not None:
+            source = source.resolve()
+            if not self._is_default_template_path() and self.template_path.resolve() == source:
+                return
+            for index, state in enumerate(self._document_tabs):
+                if index != self._active_document_tab and state["template_path"].resolve() == source:
+                    self._switch_document_tab(index)
+                    return
+        previous = self._active_document_tab
+        self._document_tabs[previous] = self._stash_document_tab()
+        self._active_document_tab = len(self._document_tabs)
+        self._document_tabs.append({})
+        self._untitled_recovery_id = uuid4().hex
+        self._reset_document()
+        if source is not None:
+            try:
+                opened = self.open_template_path(source)
+            except Exception:
+                self._document_tabs.pop()
+                self._restore_document_tab(previous)
+                raise
+            if opened is False:
+                self._document_tabs.pop()
+                self._restore_document_tab(previous)
+                return
+        self._draw_document_tabs()
+        if source is None:
+            self.open_paper_settings()
+
+    def close_document_tab(self) -> None:
+        if not self._tab_switch_allowed() or not self._confirm_save_changes("문서를 닫기 전에"):
+            return
+        self._clear_recovery()
+        index = self._active_document_tab
+        if len(self._document_tabs) == 1:
+            self._reset_document()
+        else:
+            self._document_tabs.pop(index)
+            self._restore_document_tab(min(index, len(self._document_tabs) - 1))
+
+    def new_label(self) -> None:
+        if "_document_tabs" in self.__dict__:
+            self._start_document_tab()
+        elif self._confirm_save_changes("새 라벨을 만들기 전에"):
+            self._reset_document()
+
+    def _reset_document(self) -> None:
+        if "_document_tabs" in self.__dict__:
+            self.data_source_path = None
+            self.db_rows = []
+            self.data_source_headers = ()
+            self.visible_data_indexes = []
+            self.preview_row = _empty_row()
+            self.zoom_factor = 1.0
+            self.zoom_display_var.set("100%")
+            self.data_search_var.set("")
         self.template_path = self.template_dir / "default_label.json"
         self.template = default_template_from_config(self.config_path)
         self.elements = []
@@ -8844,11 +9033,11 @@ class LabelDesignerApp(tk.Tk):
         self._reset_history()
         self._load_values_to_controls()
         self.load_selected_properties()
-        if "db_rows" in self.__dict__ and "data_tree" in self.__dict__:
+        if "_document_tabs" in self.__dict__:
+            self.refresh_sample_options()
+        elif "db_rows" in self.__dict__ and "data_tree" in self.__dict__:
             self.refresh_data_panel()
         self.redraw()
-        if was_dirty:
-            self._clear_recovery(previous_path)
         self.title(self._window_title())
         self.template_path_var.set(str(self.template_path))
         self.status_var.set(
@@ -8857,8 +9046,6 @@ class LabelDesignerApp(tk.Tk):
             else "새 빈 라벨입니다. 상품 엑셀을 연결하거나 개체를 추가하세요."
         )
         self._update_document_state()
-        if self.__dict__.get("tk") is not None:
-            self.open_paper_settings()
 
     def start_with_example(self) -> None:
         template_path = self.base_dir / "templates" / "sample_excel_product.cllabel"
@@ -8957,10 +9144,10 @@ class LabelDesignerApp(tk.Tk):
 
         def open_selected(_event: tk.Event | None = None) -> None:
             selection = listbox.curselection()
-            if not selection or not self._confirm_save_changes("최근 라벨을 열기 전에"):
+            if not selection:
                 return
             try:
-                self.open_template_path(recent[selection[0]])
+                self._start_document_tab(recent[selection[0]])
             except Exception as exc:
                 messagebox.showerror("최근 라벨 열기 실패", str(exc), parent=dialog)
                 return
@@ -9255,11 +9442,11 @@ class LabelDesignerApp(tk.Tk):
             initialdir=self.template_dir,
             filetypes=list(PROJECT_OPEN_FILE_TYPES),
         )
-        if not source or not self._confirm_save_changes("프로젝트를 가져오기 전에"):
+        if not source or not self._tab_switch_allowed():
             return
         try:
             label_path, profile = import_portable_project(Path(source), self.base_dir)
-            self.open_template_path(label_path)
+            self._start_document_tab(label_path)
         except (OSError, ValueError) as exc:
             messagebox.showerror("프로젝트 가져오기 실패", str(exc), parent=self)
             return
@@ -9331,6 +9518,11 @@ class LabelDesignerApp(tk.Tk):
             )
             return False
 
+        if any(index != self._active_document_tab and tab["template_path"].resolve() == target_path.resolve()
+               for index, tab in enumerate(self.__dict__.get("_document_tabs", ()))):
+            messagebox.showerror("다른 이름으로 저장", "이미 다른 탭에서 연 파일입니다.", parent=self)
+            return False
+
         previous_path = self.template_path
         self.template_path = target_path
         self.title(self._window_title())
@@ -9351,15 +9543,13 @@ class LabelDesignerApp(tk.Tk):
         source = filedialog.askopenfilename(parent=self, initialdir=self.template_dir, filetypes=LABEL_FILE_TYPES)
         if not source:
             return
-        if not self._confirm_save_changes("다른 라벨 파일을 열기 전에"):
-            return
         try:
-            self.open_template_path(Path(source))
+            self._start_document_tab(Path(source))
         except Exception as exc:
             messagebox.showerror("템플릿 불러오기 실패", str(exc))
             return
 
-    def open_template_path(self, source: Path) -> None:
+    def open_template_path(self, source: Path) -> bool:
         source_path = source.resolve()
         if source_path.suffix.lower() == ".btw":
             raise ValueError(".btw 파일은 직접 열 수 없습니다. BarTender에서 PNG로 내보낸 뒤 도안 불러오기에서 다시 작성하세요.")
@@ -9373,7 +9563,7 @@ class LabelDesignerApp(tk.Tk):
         template = self._resolve_document_media(template)
         if template is None:
             self.status_var.set("도안 열기를 취소했습니다.")
-            return
+            return False
         elements = list(template["elements"])  # type: ignore[arg-type]
         previous_path = self.__dict__.get("template_path")
         was_dirty = self._has_unsaved_changes()
@@ -9419,6 +9609,7 @@ class LabelDesignerApp(tk.Tk):
                 f"기존 기본 템플릿 디자인을 복구 파일로 보존했습니다.\n\n{recovery_path}",
                 parent=self,
             )
+        return True
 
     def show_label_preview(self, *, image: Image.Image | None = None, caption: str = "", parent: tk.Toplevel | None = None) -> None:
         try:
@@ -9656,6 +9847,12 @@ class LabelDesignerApp(tk.Tk):
             messagebox.showwarning("작업 진행 중", f"{title} 완료 후 출력 대상을 다시 확인하세요.", parent=self)
             return
         if not self._ensure_media_before_output():
+            return
+        try:
+            _column_print_elements(self.template["label"],
+                                   [item for item in self.elements if item.get("printable", True)])
+        except ValueError as exc:
+            messagebox.showwarning("다열 용지 확인", str(exc), parent=self)
             return
         problem = profile_problem(self.template.get("data_source", {}))
         if problem:
@@ -10051,7 +10248,7 @@ class LabelDesignerApp(tk.Tk):
             extended_stop=getattr(label_settings, "bixolon_extended_stop", False),
         )
         from .media_geometry import needs_host_transform, transform_image
-        if needs_host_transform(config):
+        if needs_host_transform(config) or int(template_label.get("columns", 1)) > 1:
             from .templates import render_media_bitmap
             page = self._render_logical_print_image(config, row)
             return render_media_bitmap(transform_image(page, config), config, print_qty)
@@ -10078,9 +10275,7 @@ class LabelDesignerApp(tk.Tk):
             raise ValueError("개체가 라벨 영역을 벗어납니다. 위치와 크기를 조정하세요.")
         page = Image.new("RGB", size, "white")
         page.info["protected_bounds"] = []
-        for element in self._drawing_elements():
-            if not element.get("printable", True):
-                continue
+        for element in _column_print_elements(label, [item for item in self._drawing_elements() if item.get("printable", True)]):
             x = mm_to_dots(float(element.get("x", 0)), dpi)
             y = mm_to_dots(float(element.get("y", 0)), dpi)
             w = max(1, mm_to_dots(float(element.get("width", 1)), dpi))
@@ -10837,7 +11032,7 @@ class LabelDesignerApp(tk.Tk):
         height = int(float(label["height_mm"]) * 8)  # type: ignore[index]
         image = Image.new("RGB", (width, height), "white")
         draw = ImageDraw.Draw(image)
-        for element in self._drawing_elements():
+        for element in _column_print_elements(label, [item for item in self._drawing_elements() if item.get("printable", True)]):
             self._draw_element_to_image(image, draw, element, 8)
         return image
 

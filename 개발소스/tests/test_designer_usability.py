@@ -263,3 +263,36 @@ def test_reference_property_dialogs_route_by_type():
         assert opener in source
     add_source = inspect.getsource(LabelDesignerApp.add_element)
     assert '_open_table_dialog' in add_source
+
+
+def test_multi_column_layout_round_trips_and_repeats_first_column():
+    template = default_template(100, 50)
+    template["label"].update(columns=3, column_gap_mm=5)
+    normalized = designer_app.normalize_template(template)
+    label = normalized["label"]
+    element = {"x": 2, "width": 10}
+    placements = designer_app._column_print_elements(label, [element])
+    assert [item["x"] for item in placements] == [2, 37, 72]
+    assert element["x"] == 2
+
+
+def test_multi_column_layout_leaves_explicit_columns_and_rejects_crossing():
+    label = {"width_mm": 100, "columns": 3, "column_gap_mm": 5}
+    placements = [{"x": 2, "width": 10}, {"x": 72, "width": 10}]
+    assert designer_app._column_print_elements(label, placements) == placements
+    with pytest.raises(ValueError, match="경계"):
+        designer_app._column_print_elements(label, [{"x": 25, "width": 10}])
+
+
+def test_document_tab_switch_stashes_current_state_before_restore(monkeypatch):
+    app = LabelDesignerApp.__new__(LabelDesignerApp)
+    app._active_document_tab = 0
+    app._document_tabs = [{}, {"title": "두 번째"}]
+    edited = {"title": "첫 번째", "elements": [{"text": "미저장"}]}
+    monkeypatch.setattr(app, "_tab_switch_allowed", lambda: True)
+    monkeypatch.setattr(app, "_stash_document_tab", lambda: edited)
+    calls = []
+    monkeypatch.setattr(app, "_restore_document_tab", calls.append)
+    app._switch_document_tab(1)
+    assert app._document_tabs[0] == edited
+    assert calls == [1]
