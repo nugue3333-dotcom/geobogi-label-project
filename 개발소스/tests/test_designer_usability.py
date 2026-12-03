@@ -363,3 +363,21 @@ def test_russian_text_analysis_uses_decoded_barcodes_only(monkeypatch):
     assert elements == [line, code]
     assert line["review_source"] == "ocr_estimate"
     assert code["review_source"] == "code_read"
+
+
+@pytest.mark.parametrize(("language", "text", "font"), [
+    ("jpn", "原材料名：食塩 180 g", "Noto Sans CJK JP"),
+    ("chi_sim", "净含量：180 克", "Noto Sans CJK SC"),
+    ("chi_tra", "淨含量：180 克", "Noto Sans CJK TC"),
+])
+def test_cjk_ocr_keeps_label_text_and_uses_matching_font(language, text, font):
+    assert language in designer_app.OCR_LANGUAGE_OPTIONS.values()
+    token = designer_app._OCR_LANGUAGE.set(language)
+    try:
+        assert "180" in designer_app._clean_design_ocr_line_text(text)
+        assert designer_app._clean_design_ocr_line_text(text) == text.replace("：", ":")
+        element = {"type": "text", "text": text}
+        designer_app._mark_review_candidates([element], "ocr_estimate")
+        assert element["font_name"] == font
+    finally:
+        designer_app._OCR_LANGUAGE.reset(token)

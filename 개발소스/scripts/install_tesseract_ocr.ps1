@@ -181,9 +181,9 @@ if (-not (Test-TesseractExe $bundledExe)) {
     }
 }
 
-Download-TrainedData $tessdataDir 'eng'
-Download-TrainedData $tessdataDir 'kor'
-Download-TrainedData $tessdataDir 'rus'
+foreach ($language in @('eng', 'rus', 'jpn', 'chi_sim', 'chi_tra')) {
+    Download-TrainedData $tessdataDir $language
+}
 Optimize-TesseractRuntime $installDir
 
 Write-Step 'Validating Tesseract OCR'
@@ -198,8 +198,10 @@ This folder is used by 라벨디자이너.exe for image-to-editable-template OCR
 Required files:
 - tesseract.exe
 - tessdata\eng.traineddata
-- tessdata\kor.traineddata
 - tessdata\rus.traineddata
+- tessdata\jpn.traineddata
+- tessdata\chi_sim.traineddata
+- tessdata\chi_tra.traineddata
 
 The application searches this folder before the system PATH.
 "@ | Set-Content -LiteralPath $marker -Encoding UTF8

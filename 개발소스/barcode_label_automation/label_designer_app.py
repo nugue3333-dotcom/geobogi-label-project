@@ -1413,8 +1413,23 @@ def _tesseract_data_dir(tesseract_exe: Path, base_dir: Path | None = None) -> Pa
     return existing[0] if existing else None
 
 
-_OCR_LANGUAGE = ContextVar("designer_ocr_language", default="")
-OCR_LANGUAGE_OPTIONS = {"한국어 + 영어": "", "러시아어 + 영어": "rus+eng", "러시아어": "rus", "영어": "eng"}
+_OCR_LANGUAGE = ContextVar("designer_ocr_language", default="eng")
+OCR_LANGUAGE_OPTIONS = {
+    "영어": "eng", "러시아어": "rus", "러시아어 + 영어": "rus+eng",
+    "일본어": "jpn", "중국어 (간체)": "chi_sim", "중국어 (번체)": "chi_tra",
+}
+_OCR_CJK_FONTS = {
+    "jpn": "Noto Sans CJK JP", "chi_sim": "Noto Sans CJK SC", "chi_tra": "Noto Sans CJK TC",
+}
+
+
+def _has_cjk(text: str) -> bool:
+    return bool(re.search(r"[぀-ヿ㐀-鿿豈-﫿]", text))
+
+
+def _prefer_ocr_text() -> bool:
+    language = _OCR_LANGUAGE.get()
+    return language.startswith("rus") or language in _OCR_CJK_FONTS
 
 
 def _has_cyrillic(text: str) -> bool:
@@ -1423,36 +1438,24 @@ def _has_cyrillic(text: str) -> bool:
 
 def _tesseract_language(tessdata_dir: Path | None) -> str:
     selected = _OCR_LANGUAGE.get()
-    if selected:
-        if tessdata_dir is not None:
-            missing = [lang for lang in selected.split("+")
-                       if not (tessdata_dir / f"{lang}.traineddata").is_file()]
-            if missing:
-                raise ValueError("OCR 언어 파일이 없습니다: " + ", ".join(missing))
-        return selected
-    if tessdata_dir is None:
-        return "kor+eng"
-    has_kor = (tessdata_dir / "kor.traineddata").exists()
-    has_eng = (tessdata_dir / "eng.traineddata").exists()
-    if has_kor and has_eng:
-        return "kor+eng"
-    if has_kor:
-        return "kor"
-    if has_eng:
-        return "eng"
-    return "kor+eng"
+    if tessdata_dir is not None:
+        missing = [lang for lang in selected.split("+")
+                   if not (tessdata_dir / f"{lang}.traineddata").is_file()]
+        if missing:
+            raise ValueError("OCR 언어 파일이 없습니다: " + ", ".join(missing))
+    return selected
 
 
 def _prepare_ocr_image(image: Image.Image) -> Image.Image:
     from .ocr_orientation import clean_analysis_grid
     source = _design_image_on_white(image)
-    russian = "rus" in _OCR_LANGUAGE.get().split("+")
-    prepared = ImageOps.grayscale(source) if russian else clean_analysis_grid(source)
+    text_first = _prefer_ocr_text()
+    prepared = ImageOps.grayscale(source) if text_first else clean_analysis_grid(source)
     if prepared.width < 900:
         scale = max(2, min(5, round(900 / max(1, prepared.width))))
         prepared = prepared.resize((prepared.width * scale, prepared.height * scale), Image.Resampling.LANCZOS)
     prepared = ImageOps.autocontrast(prepared)
-    return prepared if russian else prepared.point(lambda value: 0 if value < 180 else 255)
+    return prepared if text_first else prepared.point(lambda value: 0 if value < 180 else 255)
 
 
 def _ocr_temp_dir(base_dir: Path | None = None) -> Path | None:
@@ -1531,9 +1534,9 @@ def _ocr_tsv_text_elements_from_image(
     exclude_pixel_boxes: tuple[tuple[int, int, int, int], ...] = (),
     max_elements: int = 40,
 ) -> list[dict[str, object]]:
-    russian = "rus" in _OCR_LANGUAGE.get().split("+")
+    text_first = _prefer_ocr_text()
     result = _run_tesseract_stdout(image, base_dir=base_dir, args=["--psm", "6", "tsv"],
-                                  timeout_seconds=35 if russian else 15)
+                                  timeout_seconds=35 if text_first else 15)
     if result is None:
         return []
     output, ocr_size = result
@@ -1581,7 +1584,7 @@ def _ocr_tsv_text_elements_from_image(
         text = _join_ocr_words(words)
         if not text:
             continue
-        if not russian and ":" not in text and not _contains_hangul(text) and not _has_cyrillic(text):
+        if not text_first and ":" not in text and not _contains_hangul(text) and not _has_cyrillic(text):
             source_box = _scale_pixel_box(box, ocr_size, image.size)
             text = _better_ocr_line_text(image, source_box, text, base_dir=base_dir)
         text = _clean_design_ocr_line_text(text)
@@ -1589,7 +1592,7 @@ def _ocr_tsv_text_elements_from_image(
             continue
         if not _is_meaningful_design_text(text):
             continue
-        x_mm, y_mm, w_mm, h_mm = _pixel_box_to_label_mm(box, ocr_size, label, pad_mm=0.08 if russian else 0.4)
+        x_mm, y_mm, w_mm, h_mm = _pixel_box_to_label_mm(box, ocr_size, label, pad_mm=0.08 if text_first else 0.4)
         font_size = max(6, min(48, round(h_mm * 1.75)))
         elements.append(_element("text", text, x_mm, y_mm, w_mm, h_mm, font_size=font_size, align="left"))
     return elements
@@ -1639,7 +1642,7 @@ def _clean_design_ocr_line_text(text: str) -> str:
     cleaned = _clean_ocr_text(text.replace("：", ":")) or ""
     if not cleaned:
         return ""
-    if _has_cyrillic(cleaned):
+    if _has_cyrillic(cleaned) or _has_cjk(cleaned):
         return cleaned
     cleaned = re.sub(r"^[\|\]\[!Iil1]+(?=\s*[\uac00-\ud7a3A-Za-z])", "", cleaned).strip()
     cleaned = re.sub(r"\bP\s*O\s*N\s*O\b", "PO NO", cleaned, flags=re.IGNORECASE)
@@ -2267,7 +2270,7 @@ def _is_meaningful_design_text(text: str) -> bool:
     meaningful = sum(1 for char in stripped if char.isalnum() or _contains_hangul(char))
     letters = [char for char in stripped if char.isascii() and char.isalpha()]
     has_digit = any(char.isdigit() for char in stripped)
-    if letters and not has_digit and not _has_cyrillic(stripped) and not _contains_hangul(stripped) and all(char.islower() for char in letters) and len(letters) <= 5:
+    if letters and not has_digit and not (_has_cyrillic(stripped) or _has_cjk(stripped) or _contains_hangul(stripped)) and all(char.islower() for char in letters) and len(letters) <= 5:
         return False
     return meaningful >= 2
 
@@ -2282,12 +2285,13 @@ def _design_template_elements_from_image(
     from .ocr_orientation import clean_analysis_grid, orientation_score, restore_elements
 
     source = _design_image_on_white(image)
-    if "rus" in _OCR_LANGUAGE.get().split("+"):
-        upright = _russian_label_elements(source, label, base_dir=base_dir, max_elements=max_elements)
-        if any(_has_cyrillic(str(element.get("text", ""))) for element in upright):
+    if _prefer_ocr_text():
+        upright = _text_first_label_elements(source, label, base_dir=base_dir, max_elements=max_elements)
+        has_script = _has_cyrillic if _OCR_LANGUAGE.get().startswith("rus") else _has_cjk
+        if any(element.get("type") in TEXT_ELEMENT_TYPES and has_script(str(element.get("text", "")))
+               for element in upright):
             return upright
-    # Score bounded analysis copies in all cardinal directions. This works with
-    # the bundled kor+eng models and does not require optional osd.traineddata.
+    # Score bounded analysis copies in all cardinal directions without osd.traineddata.
     probe = source.copy()
     probe.thumbnail((1200, 1200), Image.Resampling.LANCZOS)
     probe = clean_analysis_grid(probe)
@@ -2312,8 +2316,8 @@ def _design_template_elements_from_image(
     return restore_elements(elements, label, angle)
 
 
-def _russian_label_elements(image, label, *, base_dir, max_elements):
-    # Dense Cyrillic type can resemble undecodable barcode patterns.
+def _text_first_label_elements(image, label, *, base_dir, max_elements):
+    # Dense text can resemble undecodable barcode patterns.
     codes, boxes = _decoded_barcode_elements_from_image(image, label)
     lines = _ocr_tsv_text_elements_from_image(
         image, label, base_dir=base_dir, exclude_pixel_boxes=boxes,
@@ -2332,10 +2336,10 @@ def _design_template_elements_upright(
     base_dir: Path | None = None,
 ) -> list[dict[str, object]]:
     image = _design_image_on_white(image)
-    if "rus" in _OCR_LANGUAGE.get().split("+"):
-        russian_elements = _russian_label_elements(image, label, base_dir=base_dir, max_elements=max_elements)
-        if russian_elements:
-            return russian_elements
+    if _prefer_ocr_text():
+        recognized = _text_first_label_elements(image, label, base_dir=base_dir, max_elements=max_elements)
+        if recognized:
+            return recognized
     analysis = _analysis_grayscale_image(image)
     table_grid = _table_grid_from_image(image)
     table_elements: list[dict[str, object]] = []
@@ -2411,8 +2415,12 @@ def _mark_review_candidates(elements: list[dict[str, object]], source: str) -> N
     for element in elements:
         element["review_source"] = source
         element["review_confirmed"] = False
-        if element.get("type") in TEXT_ELEMENT_TYPES and _has_cyrillic(str(element.get("text", ""))):
-            element["font_name"] = "Arial"
+        if element.get("type") in TEXT_ELEMENT_TYPES:
+            text = str(element.get("text", ""))
+            if _has_cjk(text):
+                element["font_name"] = _OCR_CJK_FONTS.get(_OCR_LANGUAGE.get(), "Noto Sans CJK SC")
+            elif _has_cyrillic(text):
+                element["font_name"] = "Arial"
 
 
 def _editable_shape_elements_from_image(
@@ -6063,7 +6071,7 @@ class LabelDesignerApp(tk.Tk):
         classic_dialog_window(dialog)
         body = ttk.Frame(dialog, padding=16, style="Dialog.TFrame")
         body.pack(fill="both", expand=True)
-        selection = tk.StringVar(value=self.__dict__.get("_ocr_language_label", "한국어 + 영어"))
+        selection = tk.StringVar(value=self.__dict__.get("_ocr_language_label", "영어"))
         ttk.Label(body, text="인식 언어", style="Dialog.TLabel").pack(anchor="w")
         ttk.Combobox(body, textvariable=selection, values=tuple(OCR_LANGUAGE_OPTIONS),
                      state="readonly").pack(fill="x", pady=(4, 12))
@@ -6097,7 +6105,7 @@ class LabelDesignerApp(tk.Tk):
         label = copy.deepcopy(self.template["label"])
         reference_id = str(reference["id"])
         signature = self._current_payload_signature()
-        language = OCR_LANGUAGE_OPTIONS[self.__dict__.get("_ocr_language_label", "한국어 + 영어")]
+        language = OCR_LANGUAGE_OPTIONS[self.__dict__.get("_ocr_language_label", "영어")]
 
         def analyze() -> object:
             token = _OCR_LANGUAGE.set(language)

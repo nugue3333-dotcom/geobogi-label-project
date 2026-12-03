@@ -26,12 +26,18 @@ jobs:
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
           }
           if (@(Get-ChildItem dist/*.exe).Count -ne 6) { throw 'Expected six executables' }
-      - name: Prepare English, Korean and Russian OCR runtime
+      - name: Prepare default OCR languages
         timeout-minutes: 6
         run: |
           ./scripts/install_tesseract_ocr.ps1 -SkipWinget
           $languages = & ./tools/ocr/tesseract.exe --list-langs --tessdata-dir ./tools/ocr/tessdata
-          if ($LASTEXITCODE -ne 0 -or "eng" -notin $languages -or "kor" -notin $languages -or "rus" -notin $languages) { throw "OCR runtime verification failed" }
+          if ($LASTEXITCODE -ne 0 -or @("eng", "rus", "jpn", "chi_sim", "chi_tra" | Where-Object { $_ -notin $languages }).Count) { throw "OCR runtime verification failed" }
+      - name: Prepare CJK typeface
+        run: |
+          $upstream = "https://raw.githubusercontent.com/notofonts/noto-cjk/Sans2.004"
+          Invoke-WebRequest -Uri "$upstream/Sans/OTC/NotoSansCJK-Regular.ttc" -OutFile assets/fonts/NotoSansCJK-Regular.ttc -TimeoutSec 60
+          Invoke-WebRequest -Uri "$upstream/LICENSE" -OutFile assets/fonts/NotoSansCJK-LICENSE.txt -TimeoutSec 30
+          if ((Get-FileHash assets/fonts/NotoSansCJK-Regular.ttc).Hash -ne "B76B0433203017CA80401B2EE0DD69350349871C4B19D504C34DBDD80541690A") { throw "CJK font hash mismatch" }
       - name: Compile installer
         run: |
           & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" installer/next.iss
@@ -45,7 +51,13 @@ jobs:
           Push-Location (Join-Path $target 'tools/ocr/tessdata')
           try {
             $languages = & ../tesseract.exe --list-langs --tessdata-dir .
-            if ($LASTEXITCODE -ne 0 -or "eng" -notin $languages -or "rus" -notin $languages) { throw "Installed OCR models are missing" }
+            if ($LASTEXITCODE -ne 0) { throw "Installed OCR engine failed" }
+            $expected = @("chi_sim", "chi_tra", "eng", "jpn", "rus")
+            $actual = @(Get-ChildItem -Filter "*.traineddata" | ForEach-Object BaseName)
+            if (Compare-Object $expected $actual) { throw "Unexpected default OCR language files" }
+            if (@($expected | Where-Object { $_ -notin $languages }).Count) { throw "Installed OCR models are missing" }
+            $font = Join-Path $target "assets/fonts/NotoSansCJK-Regular.ttc"
+            if (-not (Test-Path -LiteralPath $font -PathType Leaf)) { throw "CJK font is missing" }
           } finally {
             Pop-Location
           }
