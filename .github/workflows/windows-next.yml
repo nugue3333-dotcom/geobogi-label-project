@@ -18,7 +18,7 @@ jobs:
           python-version: '3.12'
       - run: python -m pip install -r requirements.txt
       - run: python -m pytest -q tests/test_designer_usability.py tests/test_barcode_data_integrity.py tests/test_print_progress.py tests/test_portable_project.py tests/test_media_engine_payload.py
-      - run: python -m pytest -q tests/test_label_designer_app.py::test_ocr_uses_bundled_tesseract_stdout
+      - run: python -m pytest -q tests/test_label_designer_app.py::test_ocr_uses_bundled_tesseract_stdout tests/test_label_designer_app.py::test_ocr_upgrade_uses_installed_russian_model_over_old_customer_copy
       - name: Build six Windows applications
         run: |
           foreach ($spec in Get-ChildItem -Filter *.spec) {
@@ -35,6 +35,20 @@ jobs:
       - name: Compile installer
         run: |
           & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" installer/next.iss
+      - name: Verify installed OCR languages
+        timeout-minutes: 4
+        run: |
+          $target = Join-Path $env:RUNNER_TEMP "ChaeumLAB-OCR-check"
+          $arguments = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR="' + $target + '"'
+          $setup = Start-Process -FilePath ./installer/output/Setup.exe -ArgumentList $arguments -Wait -PassThru
+          if ($setup.ExitCode -ne 0) { throw "Setup smoke test failed: $($setup.ExitCode)" }
+          Push-Location (Join-Path $target 'tools/ocr/tessdata')
+          try {
+            $languages = & ../tesseract.exe --list-langs --tessdata-dir .
+            if ($LASTEXITCODE -ne 0 -or "eng" -notin $languages -or "rus" -notin $languages) { throw "Installed OCR models are missing" }
+          } finally {
+            Pop-Location
+          }
       - uses: actions/upload-artifact@v4
         with:
           name: ChaeumLAB-Next-Setup

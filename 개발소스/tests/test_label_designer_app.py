@@ -1000,6 +1000,33 @@ def test_resolve_tesseract_uses_exe_sidecar_with_separate_customer_data(monkeypa
     assert _resolve_tesseract_executable(data_dir) == tesseract
 
 
+def test_ocr_upgrade_uses_installed_russian_model_over_old_customer_copy(monkeypatch, tmp_path):
+    from barcode_label_automation import label_designer_app as designer
+
+    install = tmp_path / "Program Files" / "ChaeumLAB"
+    customer = tmp_path / "AppData" / "ChaeumLAB"
+    for root, languages in ((install, ("eng", "kor", "rus")), (customer, ("eng", "kor"))):
+        ocr = root / "tools" / "ocr"
+        (ocr / "tessdata").mkdir(parents=True)
+        (ocr / "tesseract.exe").touch()
+        for language in languages:
+            (ocr / "tessdata" / f"{language}.traineddata").touch()
+    for name in designer.OCR_TESSERACT_ENV_VARS:
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(designer, "executable_dir", lambda: install)
+    token = designer._OCR_LANGUAGE.set("rus+eng")
+    try:
+        engine = designer._resolve_tesseract_executable(customer)
+        assert engine == install / "tools" / "ocr" / "tesseract.exe"
+        expected_data = install / "tools" / "ocr" / "tessdata"
+        assert designer._tesseract_data_dir(engine, customer) == expected_data
+        old_engine = customer / "tools" / "ocr" / "tesseract.exe"
+        assert designer._tesseract_data_dir(old_engine, customer) == expected_data
+        assert designer._tesseract_language(expected_data) == "rus+eng"
+    finally:
+        designer._OCR_LANGUAGE.reset(token)
+
+
 def test_resolve_tesseract_falls_back_to_pyinstaller_bundle(monkeypatch, tmp_path):
     runtime_dir = tmp_path / "runtime"
     bundle_dir = tmp_path / "bundle"

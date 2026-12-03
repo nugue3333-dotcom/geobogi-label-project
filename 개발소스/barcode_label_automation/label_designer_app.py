@@ -1371,7 +1371,8 @@ def _resolve_tesseract_executable(base_dir: Path | None = None) -> Path | None:
         raw_value = os.environ.get(env_name, "").strip()
         if raw_value:
             candidates.append(Path(raw_value))
-    for root in [base_dir, executable_dir(), pyinstaller_bundle_dir()]:
+    # Existing installations may have an older OCR copy in writable customer data.
+    for root in (executable_dir(), pyinstaller_bundle_dir(), base_dir):
         if root is None:
             continue
         candidates.extend(
@@ -1396,13 +1397,20 @@ def _tesseract_data_dir(tesseract_exe: Path, base_dir: Path | None = None) -> Pa
     candidates = [
         tesseract_exe.parent / "tessdata",
         tesseract_exe.parent.parent / "tessdata",
+        executable_dir() / OCR_ENGINE_DIR / "tessdata",
     ]
+    bundle_dir = pyinstaller_bundle_dir()
+    if bundle_dir is not None:
+        candidates.append(bundle_dir / OCR_ENGINE_DIR / "tessdata")
     if base_dir is not None:
         candidates.append(base_dir / OCR_ENGINE_DIR / "tessdata")
-    for candidate in candidates:
-        if candidate.exists():
-            return candidate
-    return None
+    existing = [path for path in candidates if path.is_dir()]
+    selected = _OCR_LANGUAGE.get()
+    if selected:
+        for path in existing:
+            if all((path / f"{lang}.traineddata").is_file() for lang in selected.split("+")):
+                return path
+    return existing[0] if existing else None
 
 
 _OCR_LANGUAGE = ContextVar("designer_ocr_language", default="")
