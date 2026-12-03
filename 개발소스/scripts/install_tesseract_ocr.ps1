@@ -123,11 +123,10 @@ function Install-WithDirectInstaller([string]$InstallDir) {
     $downloadDir = Join-Path $InstallDir '_download'
     New-Item -ItemType Directory -Force -Path $downloadDir | Out-Null
     $installerUrls = @(
-        'https://github.com/UB-Mannheim/tesseract/releases/download/v5.4.0.20240606/tesseract-ocr-w64-setup-5.4.0.20240606.exe',
-        'https://digi.bib.uni-mannheim.de/tesseract/tesseract-ocr-w64-setup-5.5.0.20241111.exe',
-        'https://digi.bib.uni-mannheim.de/tesseract/tesseract-ocr-w64-setup-5.4.0.20240606.exe',
-        'https://digi.bib.uni-mannheim.de/tesseract/tesseract-ocr-w64-setup-5.3.3.20231005.exe'
+        'https://github.com/UB-Mannheim/tesseract/releases/download/v5.4.0.20240606/tesseract-ocr-w64-setup-5.4.0.20240606.exe'
     )
+    $expectedHash = 'C885FFF6998E0608BA4BB8AB51436E1C6775C2BAFC2559A19B423E18678B60C9'
+
     foreach ($url in $installerUrls) {
         $installer = Join-Path $downloadDir (Split-Path -Leaf $url)
         try {
@@ -135,9 +134,12 @@ function Install-WithDirectInstaller([string]$InstallDir) {
                 Write-Step "Downloading Tesseract installer: $url"
                 Invoke-WebRequest -Uri $url -OutFile $installer -UseBasicParsing -TimeoutSec 45
             }
+            if ((Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash -ne $expectedHash) {
+                throw "Tesseract installer SHA-256 mismatch."
+            }
             Write-Step "Running Tesseract installer: $installer"
-            $directoryArgument = '/DIR="{0}"' -f $InstallDir
-            $process = Start-Process -FilePath $installer -ArgumentList @('/SP-', '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', $directoryArgument) -PassThru -WindowStyle Hidden
+            # NSIS requires /D to be last and the destination must be unquoted.
+            $process = Start-Process -FilePath $installer -ArgumentList "/S /D=$InstallDir" -PassThru -WindowStyle Hidden
             if (-not $process.WaitForExit(60000)) {
                 Stop-Process -Id $process.Id -Force
                 throw "Tesseract installer did not exit within 60 seconds."
