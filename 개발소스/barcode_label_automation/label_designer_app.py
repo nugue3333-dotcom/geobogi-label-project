@@ -1369,36 +1369,29 @@ def _run_tesseract_stdout(
         return None
     tessdata_dir = _tesseract_data_dir(tesseract_exe, base_dir)
     language = _tesseract_language(tessdata_dir)
-    temp_path: Path | None = None
     prepared = _prepare_ocr_image(image)
     try:
-        with tempfile.NamedTemporaryFile(prefix="geobogi_ocr_", suffix=".png", delete=False, dir=_ocr_temp_dir(base_dir)) as temp_file:
-            temp_path = Path(temp_file.name)
-        prepared.save(temp_path, format="PNG")
+        image_stream = io.BytesIO()
+        prepared.save(image_stream, format="PNG")
         env = dict(os.environ)
+        command = [str(tesseract_exe.resolve()), "stdin", "stdout", "-l", language]
         if tessdata_dir is not None:
-            env["TESSDATA_PREFIX"] = str(tessdata_dir)
-        command = [str(tesseract_exe), str(temp_path), "stdout", "-l", language]
-        if tessdata_dir is not None:
-            command.extend(["--tessdata-dir", str(tessdata_dir)])
+            env["TESSDATA_PREFIX"] = "."
+            command.extend(["--tessdata-dir", "."])
         command.extend(args)
         creationflags = subprocess.CREATE_NO_WINDOW if sys.platform.startswith("win") else 0
         result = subprocess.run(
             command,
+            input=image_stream.getvalue(),
             capture_output=True,
             timeout=timeout_seconds,
+            cwd=tessdata_dir,
             env=env,
             creationflags=creationflags,
             check=False,
         )
-    except Exception:
+    except (OSError, subprocess.TimeoutExpired):
         return None
-    finally:
-        if temp_path is not None:
-            try:
-                temp_path.unlink()
-            except OSError:
-                pass
     if result.returncode != 0:
         return None
     return result.stdout.decode("utf-8", errors="replace"), prepared.size

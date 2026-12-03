@@ -957,10 +957,10 @@ def test_ocr_uses_bundled_tesseract_stdout(monkeypatch, tmp_path):
     tesseract.write_bytes(b"fake")
     (tessdata / "eng.traineddata").write_bytes(b"fake")
     (tessdata / "kor.traineddata").write_bytes(b"fake")
-    calls: list[tuple[list[str], dict[str, str]]] = []
+    calls = []
 
     def fake_run(args, **kwargs):
-        calls.append((list(args), dict(kwargs.get("env", {}))))
+        calls.append((list(args), kwargs))
         return subprocess.CompletedProcess(args=args, returncode=0, stdout="제품명 123\n".encode("utf-8"), stderr=b"")
 
     monkeypatch.setattr("barcode_label_automation.label_designer_app.subprocess.run", fake_run)
@@ -972,7 +972,10 @@ def test_ocr_uses_bundled_tesseract_stdout(monkeypatch, tmp_path):
     assert calls[0][0][0] == str(tesseract)
     assert calls[0][0][2] == "stdout"
     assert calls[0][0][4] == "kor+eng"
-    assert calls[0][1]["TESSDATA_PREFIX"] == str(tessdata)
+    assert calls[0][0][1] == "stdin"
+    assert calls[0][1]["cwd"] == tessdata
+    assert calls[0][1]["env"]["TESSDATA_PREFIX"] == "."
+    assert calls[0][1]["input"].startswith(b"\x89PNG")
 
 
 def test_resolve_tesseract_prefers_bundled_engine(tmp_path):
