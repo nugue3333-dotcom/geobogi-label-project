@@ -26,6 +26,7 @@ jobs:
           }
           if (@(Get-ChildItem dist/*.exe).Count -ne 6) { throw 'Expected six executables' }
       - name: Prepare English and Korean OCR runtime
+        timeout-minutes: 6
         run: |
           ./scripts/install_tesseract_ocr.ps1
           $languages = & ./tools/ocr/tesseract.exe --list-langs --tessdata-dir ./tools/ocr/tessdata

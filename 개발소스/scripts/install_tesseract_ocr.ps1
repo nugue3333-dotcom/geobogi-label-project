@@ -105,7 +105,7 @@ function Download-TrainedData([string]$TessdataDir, [string]$Language) {
     }
     $url = "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/main/$Language.traineddata"
     Write-Step "Downloading $Language.traineddata"
-    Invoke-WebRequest -Uri $url -OutFile $target -UseBasicParsing
+    Invoke-WebRequest -Uri $url -OutFile $target -UseBasicParsing -TimeoutSec 45
 }
 
 function Install-WithWinget([string]$InstallDir) {
@@ -131,7 +131,7 @@ function Install-WithDirectInstaller([string]$InstallDir) {
         try {
             if (-not (Test-Path -LiteralPath $installer)) {
                 Write-Step "Downloading Tesseract installer: $url"
-                Invoke-WebRequest -Uri $url -OutFile $installer -UseBasicParsing
+                Invoke-WebRequest -Uri $url -OutFile $installer -UseBasicParsing -TimeoutSec 45
             }
             Write-Step "Running Tesseract installer: $installer"
             $process = Start-Process -FilePath $installer -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/DIR=$InstallDir") -Wait -PassThru -WindowStyle Hidden

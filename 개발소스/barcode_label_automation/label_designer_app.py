@@ -2679,7 +2679,7 @@ class LabelDesignerApp(tk.Tk):
         self.config(menu="")
         self.bind_all("<Control-n>", lambda _event: self._run_menu_command(self.new_label))
         self.bind_all("<Control-o>", lambda _event: self._run_menu_command(self.open_template))
-        self.bind_all("<Control-w>", lambda _event: self._run_menu_command(self.request_close))
+        self.bind_all("<Control-w>", lambda _event: self._run_menu_command(self.new_label))
         self.bind_all("<Control-s>", lambda _event: self._run_menu_command(self.save_template))
         self.bind_all("<Control-Shift-S>", lambda _event: self._run_menu_command(self.save_template_as))
         self.bind_all("<Control-p>", lambda _event: self._run_menu_command(self.open_print_dialog))
@@ -2818,7 +2818,7 @@ class LabelDesignerApp(tk.Tk):
         document_tab = ttk.Frame(tab_bar, style="DocumentTab.TFrame", padding=(10, 4, 4, 4))
         document_tab.pack(side="left")
         ttk.Label(document_tab, textvariable=self.document_state_var, style="DocumentTab.TLabel").pack(side="left")
-        ttk.Button(document_tab, text="×", command=self.request_close, style="DocumentTab.TButton", width=2).pack(side="left", padx=(8, 0))
+        ttk.Button(document_tab, text="×", command=self.new_label, style="DocumentTab.TButton", width=2).pack(side="left", padx=(8, 0))
 
         body = tk.Frame(self, bg=DESIGNER_BG)
         body.pack(fill="both", expand=True)
@@ -6462,11 +6462,12 @@ class LabelDesignerApp(tk.Tk):
         state["refresh_transform"] = refresh_result
         ttk.Label(transform, text="일련화(E):", style="Dialog.TLabel").grid(row=0, column=0, sticky="w", pady=4, padx=(0, 12))
         ttk.Entry(transform, textvariable=serial_var, state="readonly").grid(row=0, column=1, sticky="ew", pady=4)
+        def open_serial_settings() -> None:
+            body.winfo_toplevel().destroy()
+            self.open_element_editor(element, advanced=True, initial_page="serial")
+
         ttk.Button(transform, text="설정", width=6, style="Dialog.TButton",
-                   command=lambda: self._open_serialization_dialog(
-                       body.winfo_toplevel(), state["serialization"], base_text(),
-                       lambda value: (state.__setitem__("serialization", value), refresh_result())),
-                   ).grid(row=0, column=2, padx=(8, 0), pady=4)
+                   command=open_serial_settings).grid(row=0, column=2, padx=(8, 0), pady=4)
         ttk.Label(transform, text="접두사 및 접미사(P):", style="Dialog.TLabel").grid(row=1, column=0, sticky="w", pady=4, padx=(0, 12))
         ttk.Entry(transform, textvariable=affix_var, state="readonly").grid(row=1, column=1, sticky="ew", pady=4)
         ttk.Button(transform, text="설정", width=6, style="Dialog.TButton",
@@ -6905,7 +6906,7 @@ class LabelDesignerApp(tk.Tk):
         dialog.bind("<Escape>", lambda _event: dialog.destroy())
         dialog.grab_set()
 
-    def open_element_editor(self, element: dict[str, object] | None = None, *, advanced: bool = False) -> None:
+    def open_element_editor(self, element: dict[str, object] | None = None, *, advanced: bool = False, initial_page: str = "data") -> None:
         element = element or self.selected_element()
         if element is None:
             messagebox.showwarning("요소 편집", "선택된 요소가 없습니다.")
@@ -6914,7 +6915,7 @@ class LabelDesignerApp(tk.Tk):
             messagebox.showwarning("요소 편집", "잠긴 개체입니다. 잠금/해제 버튼으로 해제한 뒤 편집하세요.")
             return
         element_type = str(element.get("type", ""))
-        if element_type in TEXT_ELEMENT_TYPES:
+        if element_type in TEXT_ELEMENT_TYPES and not advanced:
             self._open_text_properties(element)
             return
         if _is_code_element(element) and not advanced:
@@ -8413,6 +8414,8 @@ class LabelDesignerApp(tk.Tk):
         if is_barcode_editor:
             editor.grab_set()
         text_editor.focus_set()
+        if initial_page == "serial" and has_serial_editor:
+            show_editor_page("serial")
 
     def find_element_at(self, x: float, y: float) -> dict[str, object] | None:
         hits: list[dict[str, object]] = []
