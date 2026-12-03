@@ -5,6 +5,23 @@ import os
 from ..errors import PrinterConnectionError
 
 
+def get_port_name(printer_name: str) -> str:
+    """Read the Windows queue's port without opening a print job."""
+    try:
+        import win32print
+        from pywintypes import error
+    except ImportError:
+        return ""
+    try:
+        handle = win32print.OpenPrinter(printer_name)
+        try:
+            return win32print.GetPrinter(handle, 2)["pPortName"] or ""
+        finally:
+            win32print.ClosePrinter(handle)
+    except error:
+        return ""
+
+
 def send_raw(printer_name: str, command: str | bytes, encoding: str = "utf-8") -> None:
     if os.name != "nt":
         raise PrinterConnectionError("windows_raw mode is only supported on Windows.")

@@ -9,7 +9,7 @@ import math
 import os
 import re
 import shutil
-from configparser import ConfigParser
+from configparser import ConfigParser, Error as ConfigParserError
 import json
 import subprocess
 import sys
@@ -21,6 +21,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from queue import Empty, Queue
+from time import monotonic
 from tkinter import colorchooser, filedialog, messagebox, simpledialog, ttk
 from uuid import uuid4
 
@@ -47,6 +48,7 @@ from .config import load_config, supported_media_handling_for_brand
 from .errors import ConfigError
 from .data_store import DB_HEADERS, LABEL_HEADERS, canonical_db_field, load_db_rows, load_db_source
 from .printers.network import send_raw as send_network_raw
+from .printers.windows_raw import get_port_name as get_windows_printer_port
 from .printers.windows_raw import send_raw as send_windows_raw
 from .print_progress import (
     DESIGNER_PROGRESS_FILE_NAME,
@@ -2621,6 +2623,7 @@ class LabelDesignerApp(tk.Tk):
             self._startup_recovery_error = str(exc)
         self._media_watch_enabled = True
         self._last_media_signature = self._media_signature()
+        self._last_printer_signature = self._last_media_signature
         self._media_poll_after_id: str | None = None
         self._clipboard_paste_count = 0
         self._clipboard_last_value = ""
@@ -2705,6 +2708,9 @@ class LabelDesignerApp(tk.Tk):
         self.template_path_var = tk.StringVar(value=str(self.template_path))
         self.document_state_var = tk.StringVar(value="")
         self.printer_status_var = tk.StringVar(value="프린터 미지정")
+        self.printer_model_var = tk.StringVar(value="—")
+        self.printer_port_var = tk.StringVar(value="—")
+        self._printer_port_lookup: Queue[str] | None = None
         self.paper_status_var = tk.StringVar(value="")
         self.db_status_var = tk.StringVar(value="DB 미연결")
         self.tools_panel_text_var = tk.StringVar(value="도구 보이기")
@@ -2924,9 +2930,7 @@ class LabelDesignerApp(tk.Tk):
                 ("바코드(B)", lambda: self.add_element("barcode"), "barcode"),
                 ("선(L)", lambda: self.add_element("line"), "line"),
                 ("사각형(R)", lambda: self.add_element("box"), "box"),
-                ("원형(E)", None),
                 ("그림(P)", self.add_image_element, "image"),
-                ("RFID(F)", None),
                 (None, None),
                 ("왼쪽으로 90도 회전", lambda: self.rotate_selected(-90), "rotate_left"),
                 ("오른쪽으로 90도 회전", lambda: self.rotate_selected(90), "rotate_right"),
@@ -2939,6 +2943,7 @@ class LabelDesignerApp(tk.Tk):
             )),
             ("설정(S)", (
                 ("용지 설정(G)", self.open_paper_settings),
+                ("프린터 설정...", self.open_printer_settings),
             )),
             ("보기(V)", (
                 ("줄자(R)", self.redraw, self.show_rulers_var),
@@ -3445,6 +3450,7 @@ class LabelDesignerApp(tk.Tk):
         """Print dialog (report R09)."""
         dialog = tk.Toplevel(self)
         dialog.title("인쇄")
+        self._refresh_printer_status()
         classic_dialog_window(dialog)
         set_initial_window_size(dialog, preferred_width=620, preferred_height=700, minimum_width=520, minimum_height=600)
         dialog.transient(self)
@@ -3465,18 +3471,14 @@ class LabelDesignerApp(tk.Tk):
         ttk.Label(top, text="사본 :", style="Dialog.TLabel").grid(row=0, column=0, sticky="w", pady=4)
         ttk.Spinbox(top, textvariable=copies_var, from_=1, to=9999, width=10,
                     state="disabled" if has_rules else "normal").grid(row=0, column=1, sticky="w", padx=(12, 24), pady=4)
-        collate_var = tk.BooleanVar(value=True)
-        ttk.Checkbutton(top, text="한 부씩 인쇄", variable=collate_var, state="disabled").grid(row=0, column=2, sticky="w")
-        seq = ttk.Entry(top, width=28, state="disabled")
-        seq.insert(0, "1,2,3    1,2,3    1,2,3"); seq.configure(state="disabled")
-        seq.grid(row=1, column=2, sticky="w", pady=4)
         qty_field_var = tk.BooleanVar(value=False)
         ttk.Checkbutton(top, text="데이터베이스 필드를 사용하여\n인쇄 매수 지정", variable=qty_field_var,
-                        state="normal" if db_connected else "disabled").grid(row=2, column=0, columnspan=2, sticky="w", pady=(14, 4))
+                        state="normal" if db_connected else "disabled").grid(row=2, column=0, columnspan=2, sticky="w", pady=(10, 4))
         headers = _db_headers_from_rows(self.db_rows) if self.db_rows else ()
         field_labels = [FIELD_LABELS.get(h, h) for h in headers]
         qty_box = ttk.Combobox(top, values=field_labels or ["품목"], state="disabled", width=24)
-        qty_box.current(0); qty_box.grid(row=2, column=2, sticky="w", pady=(14, 4))
+        qty_box.current(0)
+        qty_box.grid(row=2, column=2, sticky="w", pady=(10, 4))
 
         qty_field_var.trace_add("write", lambda *_: qty_box.configure(
             state="readonly" if qty_field_var.get() and headers else "disabled"))
@@ -3486,15 +3488,12 @@ class LabelDesignerApp(tk.Tk):
         printer_group.columnconfigure(1, weight=1)
         ttk.Label(printer_group, text="프린터 이름 :", style="Dialog.TLabel").grid(row=0, column=0, sticky="w", pady=4)
         ttk.Label(printer_group, textvariable=self.printer_status_var, style="Dialog.TLabel").grid(row=0, column=1, sticky="w", padx=16, pady=4)
-        ttk.Label(printer_group, text="포트 이름 :", style="Dialog.TLabel").grid(row=1, column=0, sticky="w", pady=4)
-        try:
-            cfg = load_config(self.config_path).printer
-            port_text = f"{cfg.ip}:{cfg.port}" if cfg.mode == "network" else cfg.windows_printer_name
-        except Exception:
-            port_text = ""
-        ttk.Label(printer_group, text=port_text or "-", style="Dialog.TLabel").grid(row=1, column=1, sticky="w", padx=16, pady=4)
+        ttk.Label(printer_group, text="제조사 / 모델 :", style="Dialog.TLabel").grid(row=1, column=0, sticky="w", pady=4)
+        ttk.Label(printer_group, textvariable=self.printer_model_var, style="Dialog.TLabel").grid(row=1, column=1, sticky="w", padx=16, pady=4)
+        ttk.Label(printer_group, text="포트 이름 :", style="Dialog.TLabel").grid(row=2, column=0, sticky="w", pady=4)
+        ttk.Label(printer_group, textvariable=self.printer_port_var, style="Dialog.TLabel").grid(row=2, column=1, sticky="w", padx=16, pady=4)
         ttk.Button(printer_group, text="프린터 선택", command=self.open_printer_settings, style="Dialog.TButton").grid(
-            row=2, column=1, sticky="ew", pady=(10, 0))
+            row=3, column=1, sticky="ew", pady=(10, 0))
 
         record_group = ttk.Labelframe(body, text="데이터베이스 레코드 선택", style="Dialog.TLabelframe", padding=14)
         record_group.grid(row=2, column=0, sticky="ew", pady=(0, 16))
@@ -3589,14 +3588,52 @@ class LabelDesignerApp(tk.Tk):
         dialog.bind("<Escape>", lambda _event: dialog.destroy())
         dialog.grab_set()
 
+    def _refresh_printer_status(self) -> None:
+        self._printer_port_lookup = None
+        try:
+            printer = load_config(self.config_path).printer
+        except (OSError, ValueError, ConfigError, ConfigParserError):
+            self.printer_status_var.set("프린터 설정 확인 필요")
+            self.printer_model_var.set("—")
+            self.printer_port_var.set("—")
+            return
+
+        device = " / ".join(filter(None, (printer.brand.upper(), printer.model)))
+        self.printer_model_var.set(device)
+        if printer.mode == "network":
+            self.printer_status_var.set(printer.model or printer.brand.upper())
+            self.printer_port_var.set(f"{printer.ip}:{printer.port}" if printer.ip and printer.port else "미지정")
+            return
+
+        name = printer.windows_printer_name
+        self.printer_status_var.set(name or "프린터 미지정")
+        self.printer_port_var.set("확인 중…" if name else "미지정")
+        if not name:
+            return
+        # Windows spooler queries can block on a disconnected print server.
+        result: Queue[str] = Queue()
+        self._printer_port_lookup = result
+        deadline = monotonic() + 3
+        threading.Thread(target=lambda: result.put(get_windows_printer_port(name)), daemon=True).start()
+
+        def poll_port() -> None:
+            if self._printer_port_lookup is not result:
+                return
+            try:
+                port = result.get_nowait()
+            except Empty:
+                if monotonic() < deadline:
+                    self.after(100, poll_port)
+                    return
+                port = ""
+            self._printer_port_lookup = None
+            self.printer_port_var.set(port or "확인 불가")
+
+        self.after(100, poll_port)
+
     def _refresh_designer_status(self, *, load_printer: bool = False) -> None:
         if load_printer:
-            printer_name = ""
-            try:
-                printer_name = str(load_config(self.config_path).printer.windows_printer_name or "").strip()
-            except (OSError, ValueError, ConfigError):
-                printer_name = ""
-            self.printer_status_var.set(printer_name or "프린터 미지정")
+            self._refresh_printer_status()
         label = self.template.get("label", {}) if isinstance(self.template, dict) else {}
         try:
             width = float(label.get("width_mm", DEFAULT_LABEL_WIDTH_MM))
@@ -3697,23 +3734,20 @@ class LabelDesignerApp(tk.Tk):
             (("cut", "잘라내기", self.cut_selected), ("copy", "복사", self.copy_selected),
              ("paste", "붙여넣기", self.paste_objects),
              ("undo", "실행 취소", self.undo), ("redo", "다시 실행", self.redo)),
-            (("select", "선택", self._deselect_all),
+            (("select", "선택 해제", self._deselect_all),
              ("eraser", "삭제", self.delete_selected),
+             ("text", "텍스트", lambda: self.add_element("text")),
              ("multiline", "멀티라인 텍스트", lambda: self.add_element("multiline_text")),
              ("barcode", "바코드", lambda: self.add_element("barcode")),
-             ("text", "텍스트", lambda: self.add_element("text")),
              ("line", "선", lambda: self.add_element("line")),
-             ("shape", "사각형", lambda: self.add_element("box")),
+             ("box", "사각형", lambda: self.add_element("box")),
              ("image", "그림", self.add_image_element),
              ("ocr", "OCR 도안 인식", self.open_ocr_tools),
              ("table", "표", lambda: self.add_element("table")),
-             ("grid", "점선", self._toggle_grid),
-             ("rfid", "RFID", None)),
+             ("grid", "격자 표시/숨기기", self._toggle_grid)),
             (("zoom_in", "확대", lambda: self.change_zoom(1)),
              ("zoom_out", "축소", lambda: self.change_zoom(-1)),
              ("zoom_fit", "화면 맞춤", self.fit_zoom),
-             ("move", "이동", self.fit_zoom),
-             ("page", "용지 설정", self.open_paper_settings),
              ("align_left", "왼쪽 맞춤", self.align_selected_left),
              ("align_top", "위쪽 맞춤", self.align_selected_top)),
         )
@@ -3723,9 +3757,7 @@ class LabelDesignerApp(tk.Tk):
             if group_index:
                 ttk.Separator(bar, orient="vertical").pack(side="left", fill="y", padx=3, pady=2)
             for icon, tooltip, command in group:
-                button = self._icon_button(bar, icon, tooltip, command or (lambda: None))
-                if command is None:
-                    button.configure(state="disabled")
+                button = self._icon_button(bar, icon, tooltip, command)
                 button.pack(side="left", padx=0)
 
         format_row = ttk.Frame(parent, style="DesignerToolbar.TFrame", padding=(0, 4, 0, 0))
@@ -3744,16 +3776,11 @@ class LabelDesignerApp(tk.Tk):
         size_combo.bind("<<ComboboxSelected>>", lambda _event: self.apply_toolbar_text_format())
         size_combo.bind("<Return>", lambda _event: self.apply_toolbar_text_format())
         size_combo.bind("<FocusOut>", lambda _event: self.apply_toolbar_text_format())
-        for label in ("B", "I", "U", "S", "x₂", "x²"):
-            ttk.Button(format_row, text=label, style="Classic.TButton", width=3, state="disabled").pack(side="left", padx=(0, 2))
-        ttk.Separator(format_row, orient="vertical").pack(side="left", fill="y", padx=6, pady=2)
-        for label in ("A", "ab", "W"):
-            ttk.Button(format_row, text=label, style="Classic.TButton", width=3, state="disabled").pack(side="left", padx=(0, 2))
         ttk.Separator(format_row, orient="vertical").pack(side="left", fill="y", padx=6, pady=2)
         self._align_buttons = []
-        for label, align in (("왼쪽 맞춤", "left"), ("가운데 맞춤", "center"), ("오른쪽 맞춤", "right"), ("양쪽 맞춤", "justify")):
+        for align, label in ALIGNMENTS.items():
             button = self._icon_button(
-                format_row, f"textalign_{align if align != 'justify' else 'center'}", label,
+                format_row, f"textalign_{align}", f"텍스트 {label} 맞춤",
                 lambda align=align: self.apply_toolbar_text_format(align=align),
             )
             button.pack(side="left", padx=(2, 0))
@@ -4147,15 +4174,18 @@ class LabelDesignerApp(tk.Tk):
 
     def _poll_printer_media(self) -> None:
         self._media_poll_after_id = None
+        signature = self._media_signature()
+        if signature != self._last_printer_signature:
+            self._last_printer_signature = signature
+            self._refresh_printer_status()
         if self.__dict__.get("_active_background_job") is None:
-            signature = self._media_signature()
             if signature and signature != self.__dict__.get("_last_media_signature"):
                 self._last_media_signature = signature
                 try:
                     media = read_document_media(self.config_path)
                     width, height = media["width_mm"], media["height_mm"]
                     self._apply_shared_media_size(width, height)
-                except (OSError, ValueError) as exc:
+                except (OSError, ValueError, ConfigError, ConfigParserError) as exc:
                     self.status_var.set(f"용지 설정 확인 필요: {exc}")
         self._media_poll_after_id = self.after(800, self._poll_printer_media)
 
@@ -11413,7 +11443,7 @@ class LabelDesignerApp(tk.Tk):
             messagebox.showerror("프린터 설정", f"프린터 설정을 열지 못했습니다.\n{exc}")
             self.status_var.set("프린터 설정 실행 실패")
             return
-        self.status_var.set("프린터 설정을 열었습니다.")
+        self.status_var.set("프린터 설정을 열었습니다. 저장하면 인쇄창에 적용됩니다.")
 
 
 def _empty_row() -> dict[str, str]:

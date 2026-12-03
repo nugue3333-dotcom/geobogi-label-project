@@ -162,6 +162,30 @@ def test_font_registry_skips_missing_user_font_directory(tmp_path, monkeypatch):
     assert designer_app._font_registry()
 
 
+def test_windows_queue_port_uses_spooler_port_and_closes_handle(monkeypatch):
+    import sys
+    from types import SimpleNamespace
+    from barcode_label_automation.printers.windows_raw import get_port_name
+
+    handle = object()
+    closed = []
+    def get_printer(opened, level):
+        assert opened is handle and level == 2
+        return {"pPrinterName": "TSC TTP-345", "pPortName": "USB002"}
+
+    spooler = SimpleNamespace(OpenPrinter=lambda name: handle, GetPrinter=get_printer, ClosePrinter=closed.append)
+    monkeypatch.setitem(sys.modules, "win32print", spooler)
+    monkeypatch.setitem(sys.modules, "pywintypes", SimpleNamespace(error=OSError))
+    assert get_port_name("TSC TTP-345") == "USB002"
+    assert closed == [handle]
+
+    def unavailable(*args):
+        raise OSError("offline")
+    spooler.GetPrinter = unavailable
+    assert get_port_name("TSC TTP-345") == ""
+    assert closed == [handle, handle]
+
+
 def test_designer_main_menu_has_seven_groups_and_nested_file_actions():
     source = inspect.getsource(LabelDesignerApp._build_ui)
     for title in ('파일(F)', '편집(E)', '객체(O)', '데이터베이스(D)', '설정(S)', '보기(V)', '도움말(H)'):
@@ -169,7 +193,7 @@ def test_designer_main_menu_has_seven_groups_and_nested_file_actions():
     assert '("인쇄", (' not in source
     assert '("가져오기", (' in source
     assert '("내보내기...", (' in source
-    assert '("RFID(F)", None)' in source
+    assert '"RFID(F)"' not in source
     assert 'style="AlignToolbar.TFrame"' in source
     assert 'textvariable=self.paper_status_var' in source
 

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import tkinter as tk
 from pathlib import Path
+from time import monotonic, sleep
 from tkinter import font as tkfont
 from tkinter import ttk
 
@@ -171,6 +172,65 @@ def test_settings_and_manager_actions_stay_visible_at_150_percent(
         app.destroy()
 
 
+def test_designer_toolbar_and_open_print_dialog_track_printer_changes(tmp_path, monkeypatch):
+    from dataclasses import replace
+
+    config = tmp_path / "config.ini"
+    original = PrinterSettings(
+        brand="bixolon", model="SLP-D420", mode="windows_raw", ip="192.168.0.50", port=9100,
+        print_method="direct_thermal",
+        windows_printer_name="BIXOLON SLP-D420", width_mm=60, height_mm=40, dpi=203, gap_mm=2,
+    )
+    save_settings(config, original)
+    monkeypatch.setattr(label_designer_app, "get_windows_printer_port",
+                        {"BIXOLON SLP-D420": "USB001", "TSC TTP-345": "USB002"}.get)
+    monkeypatch.setattr(label_designer_app.LabelDesignerApp, "_offer_start_dialog", lambda self: None)
+    app = label_designer_app.LabelDesignerApp(tmp_path, register_file_association=False)
+
+    def wait_for_port(expected):
+        deadline = monotonic() + 3
+        while app.printer_port_var.get() != expected and monotonic() < deadline:
+            _settle(app)
+            sleep(0.02)
+        assert app.printer_port_var.get() == expected
+
+    try:
+        buttons = [widget for widget in _descendants(app._designer_toolbar) if isinstance(widget, ttk.Button)]
+        tools = {widget._tooltip_text: widget for widget in buttons}
+        assert len(tools) == len(buttons)
+        assert {"RFID", "이동", "텍스트 양쪽 맞춤"}.isdisjoint(tools)
+        assert all(not widget.instate(("disabled",)) for widget in buttons if widget not in app._align_buttons)
+        assert tools["텍스트"].cget("image") != tools["멀티라인 텍스트"].cget("image")
+        before = len(app.elements)
+        tools["텍스트"].invoke()
+        tools["멀티라인 텍스트"].invoke()
+        assert [item["type"] for item in app.elements[before:]] == ["text", "multiline_text"]
+        assert "\n" in app.elements[-1]["text"]
+        assert all(not widget.instate(("disabled",)) for widget in app._align_buttons)
+
+        tools["인쇄"].invoke()
+        dialog = _window_with_title(app, "인쇄")
+        assert {str(app.printer_status_var), str(app.printer_model_var), str(app.printer_port_var)} <= {
+            str(widget.cget("textvariable")) for widget in _descendants(dialog) if isinstance(widget, ttk.Label)
+        }
+        assert app.printer_status_var.get() == "BIXOLON SLP-D420"
+        wait_for_port("USB001")
+        changed = replace(original, brand="tsc", model="TTP-345", windows_printer_name="TSC TTP-345")
+        save_settings(config, changed)
+        wait_for_port("USB002")
+        assert app.printer_status_var.get() == "TSC TTP-345"
+        assert app.printer_model_var.get() == "TSC / TTP-345"
+        assert dialog.winfo_exists()
+
+        save_settings(config, replace(changed, mode="network", ip="192.168.0.88"))
+        wait_for_port("192.168.0.88:9100")
+        assert app.printer_status_var.get() == "TTP-345"
+        _only_widget(dialog, "취소").invoke()
+        assert not dialog.winfo_exists()
+    finally:
+        app.destroy()
+
+
 def test_designer_dialog_actions_stay_visible_at_150_percent(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -200,8 +260,8 @@ def test_designer_dialog_actions_stay_visible_at_150_percent(
         main_action_labels = (
             "새로 만들기", "열기", "저장", "용지 설정", "데이터베이스 연결", "인쇄", "미리보기",
             "잘라내기", "복사", "붙여넣기", "실행 취소", "다시 실행",
-            "선택", "삭제", "멀티라인 텍스트", "바코드", "텍스트", "선", "사각형", "그림", "표", "점선", "RFID",
-            "확대", "축소", "화면 맞춤", "이동", "왼쪽 맞춤", "위쪽 맞춤",
+            "선택 해제", "삭제", "멀티라인 텍스트", "바코드", "텍스트", "선", "사각형", "그림", "OCR 도안 인식",
+            "표", "격자 표시/숨기기", "확대", "축소", "화면 맞춤", "왼쪽 맞춤", "위쪽 맞춤",
         )
         icon_buttons = [
             widget for widget in _descendants(app._designer_toolbar)

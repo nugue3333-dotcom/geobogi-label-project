@@ -146,12 +146,14 @@ def _draw(name: str) -> Image.Image:
         d.arc([5 * S, 6 * S, 20 * S, 20 * S], 200 if flip else -20, 160 if flip else 340, fill=BLUE, width=3 * S)
         d.polygon([(fx(3), 8 * S), (fx(10), 5 * S), (fx(9), 12 * S)], fill=BLUE)
     elif name == "text":
-        d.text((5 * S, 2 * S), "A", font=_font(17), fill=DARK)
-        d.rectangle([4 * S, 20 * S, 20 * S, 22 * S], fill=BLUE)
+        # Draw the glyph directly so the icon does not depend on system fonts.
+        d.line([(6 * S, 8 * S), (17 * S, 8 * S)], fill=DARK, width=3 * S)
+        d.line([(12 * S, 8 * S), (12 * S, 18 * S)], fill=DARK, width=3 * S)
+        d.line([(5 * S, 21 * S), (19 * S, 21 * S)], fill=BLUE, width=2 * S)
     elif name == "multiline":
-        d.text((2 * S, 0), "A", font=_font(12), fill=DARK)
-        _lines(d, 12, 6, [9, 9, 9, 6], gap=4, color=BLUE)
-        _lines(d, 3, 17, [18, 13], gap=4, color=GREY)
+        d.rounded_rectangle([3 * S, 3 * S, 21 * S, 21 * S], radius=2 * S, fill=LIGHT, outline=BLUE, width=S)
+        for y, right in ((7, 17), (12, 17), (17, 13)):
+            d.line([(7 * S, y * S), (right * S, y * S)], fill=DARK, width=2 * S)
     elif name == "barcode":
         x = 3
         for w in (2, 1, 3, 1, 1, 2, 1, 3, 2, 1, 2):
