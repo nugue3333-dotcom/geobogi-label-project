@@ -32,7 +32,7 @@ def command(label, cmd, cwd=app, timeout=55):
 setup = ['Setup.exe','/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',f'/DIR={app}']
 command('clean install', [tmp/'final'/'Setup.exe', *setup[1:]],timeout=120)
 check('six application executables', len([p for p in app.glob('*.exe') if not p.name.startswith('unins')])==6)
-for item in ('config.ini','templates/default_label.json','barcode_db.xlsx','print_queue.xlsx','labels.xlsm','release_manifest.json','docs/고객용_매뉴얼/채움랩_라벨디자이너_고객용_매뉴얼.pdf','한눈에_사용안내.pdf'):
+for item in ('config.ini','templates/default_label.json','barcode_db.xlsx','print_queue.xlsx','labels.xlsx','release_manifest.json','docs/고객용_매뉴얼/채움랩_라벨디자이너_고객용_매뉴얼.pdf','한눈에_사용안내.pdf'):
     check('installed '+item,(app/item).is_file())
 for exe in ('라벨디자이너','라벨출력관리','프린터설정'):
     command(exe+' UI', [app/(exe+'.exe'),'--ui-smoke-test'])
@@ -63,6 +63,7 @@ cfg=app/'config.ini'
 cfg.write_bytes(cfg.read_bytes()+b'\n; QA-user-setting=true\n')
 old=cfg.read_bytes()
 log=out/'reinstall.log'
+del font
 command('reinstall', [tmp/'final'/'Setup.exe', *setup[1:],f'/LOG={log}'],timeout=120)
 if log.exists():
     data=log.read_bytes()

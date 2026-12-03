@@ -1,7 +1,7 @@
 name: Same-version installation after all clients exit
 on:
   push:
-    branches: [qa/windows-20261203-3-migration]
+    branches: [qa/windows-20261203-4]
 permissions:
   contents: read
   actions: read
@@ -21,7 +21,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: ChaeumLAB-Next-Setup
-          run-id: '47063902270'
+          run-id: '47217470948'
           github-token: ${{ secrets.GITHUB_TOKEN }}
           path: ${{ runner.temp }}/final
       - run: python .github/qa/reinstall_closed.py
