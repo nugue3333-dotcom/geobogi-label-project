@@ -21,6 +21,7 @@ jobs:
       - run: python -m pytest -q tests/test_barcode_dialogs.py::test_designer_type_change_discards_inapplicable_advanced_options
       - run: python -m pytest -q tests/test_label_designer_app.py::test_ocr_uses_bundled_tesseract_stdout tests/test_label_designer_app.py::test_ocr_upgrade_uses_installed_russian_model_over_old_customer_copy
       - run: python -m pytest -q tests/test_ui_visibility.py::test_designer_toolbar_and_open_print_dialog_track_printer_changes
+      - run: python -m pytest -q tests/test_customer_preflight.py
       - name: Build six Windows applications
         run: |
           foreach ($spec in Get-ChildItem -Filter *.spec) {
