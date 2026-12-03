@@ -1437,13 +1437,14 @@ def _tesseract_language(tessdata_dir: Path | None) -> str:
 
 def _prepare_ocr_image(image: Image.Image) -> Image.Image:
     from .ocr_orientation import clean_analysis_grid
-    prepared = clean_analysis_grid(_design_image_on_white(image))
+    source = _design_image_on_white(image)
+    russian = "rus" in _OCR_LANGUAGE.get().split("+")
+    prepared = ImageOps.grayscale(source) if russian else clean_analysis_grid(source)
     if prepared.width < 900:
         scale = max(2, min(5, round(900 / max(1, prepared.width))))
         prepared = prepared.resize((prepared.width * scale, prepared.height * scale), Image.Resampling.LANCZOS)
     prepared = ImageOps.autocontrast(prepared)
-    prepared = prepared.point(lambda value: 0 if value < 180 else 255)
-    return prepared
+    return prepared if russian else prepared.point(lambda value: 0 if value < 180 else 255)
 
 
 def _ocr_temp_dir(base_dir: Path | None = None) -> Path | None:
@@ -2273,6 +2274,10 @@ def _design_template_elements_from_image(
     from .ocr_orientation import clean_analysis_grid, orientation_score, restore_elements
 
     source = _design_image_on_white(image)
+    if "rus" in _OCR_LANGUAGE.get().split("+"):
+        upright = _russian_label_elements(source, label, base_dir=base_dir, max_elements=max_elements)
+        if any(_has_cyrillic(str(element.get("text", ""))) for element in upright):
+            return upright
     # Score bounded analysis copies in all cardinal directions. This works with
     # the bundled kor+eng models and does not require optional osd.traineddata.
     probe = source.copy()
@@ -2299,6 +2304,18 @@ def _design_template_elements_from_image(
     return restore_elements(elements, label, angle)
 
 
+def _russian_label_elements(image, label, *, base_dir, max_elements):
+    # Dense Cyrillic type can resemble undecodable barcode patterns.
+    codes, boxes = _decoded_barcode_elements_from_image(image, label)
+    lines = _ocr_tsv_text_elements_from_image(
+        image, label, base_dir=base_dir, exclude_pixel_boxes=boxes,
+        max_elements=max(0, max_elements - len(codes)),
+    )
+    _mark_review_candidates(codes, "code_read")
+    _mark_review_candidates(lines, "ocr_estimate")
+    return [*lines, *codes][:max_elements]
+
+
 def _design_template_elements_upright(
     image: Image.Image,
     label: dict[str, object],
@@ -2308,16 +2325,9 @@ def _design_template_elements_upright(
 ) -> list[dict[str, object]]:
     image = _design_image_on_white(image)
     if "rus" in _OCR_LANGUAGE.get().split("+"):
-        # Dense Cyrillic print produced many false barcode candidates in the shape detector.
-        codes, boxes = _decoded_barcode_elements_from_image(image, label)
-        lines = _ocr_tsv_text_elements_from_image(
-            image, label, base_dir=base_dir, exclude_pixel_boxes=boxes,
-            max_elements=max(0, max_elements - len(codes)),
-        )
-        if lines:
-            _mark_review_candidates(codes, "code_read")
-            _mark_review_candidates(lines, "ocr_estimate")
-            return [*lines, *codes][:max_elements]
+        russian_elements = _russian_label_elements(image, label, base_dir=base_dir, max_elements=max_elements)
+        if russian_elements:
+            return russian_elements
     analysis = _analysis_grayscale_image(image)
     table_grid = _table_grid_from_image(image)
     table_elements: list[dict[str, object]] = []
