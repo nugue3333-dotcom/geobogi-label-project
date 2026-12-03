@@ -1,7 +1,7 @@
 ﻿[Setup]
 AppId=ChaeumLAB.LabelDesigner.Next
 AppName=채움랩 라벨디자이너 Next
-AppVersion=2026.12.03.1
+AppVersion=2026.12.03.2
 DefaultDirName={autopf}\ChaeumLAB\LabelDesigner Next
 DefaultGroupName=채움랩 라벨디자이너 Next
 OutputDir=output
@@ -15,6 +15,7 @@ Source: "..\templates\*"; DestDir: "{app}\templates"; Flags: recursesubdirs
 Source: "..\config.example.ini"; DestDir: "{app}"; DestName: "config.ini"
 Source: "..\한눈에_사용안내.pdf"; DestDir: "{app}"
 Source: "..\tools\ocr\*"; DestDir: "{app}\tools\ocr"; Excludes: "_probe\*,_download\*,*.traineddata"; Flags: recursesubdirs
+Source: "..\tools\ocr\tessdata\kor.traineddata"; DestDir: "{app}\tools\ocr\tessdata"
 Source: "..\tools\ocr\tessdata\eng.traineddata"; DestDir: "{app}\tools\ocr\tessdata"
 Source: "..\tools\ocr\tessdata\rus.traineddata"; DestDir: "{app}\tools\ocr\tessdata"
 Source: "..\tools\ocr\tessdata\jpn.traineddata"; DestDir: "{app}\tools\ocr\tessdata"

@@ -1413,8 +1413,11 @@ def _tesseract_data_dir(tesseract_exe: Path, base_dir: Path | None = None) -> Pa
     return existing[0] if existing else None
 
 
-_OCR_LANGUAGE = ContextVar("designer_ocr_language", default="eng")
+DEFAULT_OCR_LABEL = "한국어"
+DEFAULT_OCR_LANGUAGE = "kor+eng"
+_OCR_LANGUAGE = ContextVar("designer_ocr_language", default=DEFAULT_OCR_LANGUAGE)
 OCR_LANGUAGE_OPTIONS = {
+    DEFAULT_OCR_LABEL: DEFAULT_OCR_LANGUAGE,
     "영어": "eng", "러시아어": "rus", "러시아어 + 영어": "rus+eng",
     "일본어": "jpn", "중국어 (간체)": "chi_sim", "중국어 (번체)": "chi_tra",
 }
@@ -6077,7 +6080,7 @@ class LabelDesignerApp(tk.Tk):
         classic_dialog_window(dialog)
         body = ttk.Frame(dialog, padding=16, style="Dialog.TFrame")
         body.pack(fill="both", expand=True)
-        selection = tk.StringVar(value=self.__dict__.get("_ocr_language_label", "영어"))
+        selection = tk.StringVar(value=self.__dict__.get("_ocr_language_label", DEFAULT_OCR_LABEL))
         ttk.Label(body, text="인식 언어", style="Dialog.TLabel").pack(anchor="w")
         ttk.Combobox(body, textvariable=selection, values=tuple(OCR_LANGUAGE_OPTIONS),
                      state="readonly").pack(fill="x", pady=(4, 12))
@@ -6111,7 +6114,7 @@ class LabelDesignerApp(tk.Tk):
         label = copy.deepcopy(self.template["label"])
         reference_id = str(reference["id"])
         signature = self._current_payload_signature()
-        language = OCR_LANGUAGE_OPTIONS[self.__dict__.get("_ocr_language_label", "영어")]
+        language = OCR_LANGUAGE_OPTIONS[self.__dict__.get("_ocr_language_label", DEFAULT_OCR_LABEL)]
 
         def analyze() -> object:
             token = _OCR_LANGUAGE.set(language)

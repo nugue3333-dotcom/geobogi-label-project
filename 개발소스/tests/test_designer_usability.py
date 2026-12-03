@@ -381,3 +381,11 @@ def test_cjk_ocr_keeps_label_text_and_uses_matching_font(language, text, font):
         assert element["font_name"] == font
     finally:
         designer_app._OCR_LANGUAGE.reset(token)
+
+
+def test_default_ocr_choice_includes_korean_and_english_models(tmp_path):
+    assert next(iter(designer_app.OCR_LANGUAGE_OPTIONS)) == "한국어"
+    assert designer_app.OCR_LANGUAGE_OPTIONS["한국어"] == "kor+eng"
+    for language in ("kor", "eng"):
+        (tmp_path / f"{language}.traineddata").touch()
+    assert designer_app._tesseract_language(tmp_path) == "kor+eng"

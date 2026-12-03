@@ -971,7 +971,7 @@ def test_ocr_uses_bundled_tesseract_stdout(monkeypatch, tmp_path):
     assert calls
     assert calls[0][0][0] == str(tesseract)
     assert calls[0][0][2] == "stdout"
-    assert calls[0][0][4] == "eng"
+    assert calls[0][0][4] == "kor+eng"
     assert calls[0][0][1] == "stdin"
     assert calls[0][1]["cwd"] == tessdata
     assert calls[0][1]["env"]["TESSDATA_PREFIX"] == "."

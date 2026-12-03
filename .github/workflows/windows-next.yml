@@ -31,7 +31,7 @@ jobs:
         run: |
           ./scripts/install_tesseract_ocr.ps1 -SkipWinget
           $languages = & ./tools/ocr/tesseract.exe --list-langs --tessdata-dir ./tools/ocr/tessdata
-          if ($LASTEXITCODE -ne 0 -or @("eng", "rus", "jpn", "chi_sim", "chi_tra" | Where-Object { $_ -notin $languages }).Count) { throw "OCR runtime verification failed" }
+          if ($LASTEXITCODE -ne 0 -or @("kor", "eng", "rus", "jpn", "chi_sim", "chi_tra" | Where-Object { $_ -notin $languages }).Count) { throw "OCR runtime verification failed" }
       - name: Prepare CJK typeface
         run: |
           $upstream = "https://raw.githubusercontent.com/notofonts/noto-cjk/Sans2.004"
@@ -52,7 +52,7 @@ jobs:
           try {
             $languages = & ../tesseract.exe --list-langs --tessdata-dir .
             if ($LASTEXITCODE -ne 0) { throw "Installed OCR engine failed" }
-            $expected = @("chi_sim", "chi_tra", "eng", "jpn", "rus")
+            $expected = @("chi_sim", "chi_tra", "eng", "jpn", "kor", "rus")
             $actual = @(Get-ChildItem -Filter "*.traineddata" | ForEach-Object BaseName)
             if (Compare-Object $expected $actual) { throw "Unexpected default OCR language files" }
             if (@($expected | Where-Object { $_ -notin $languages }).Count) { throw "Installed OCR models are missing" }

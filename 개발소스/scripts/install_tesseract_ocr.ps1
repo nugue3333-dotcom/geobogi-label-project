@@ -181,7 +181,7 @@ if (-not (Test-TesseractExe $bundledExe)) {
     }
 }
 
-foreach ($language in @('eng', 'rus', 'jpn', 'chi_sim', 'chi_tra')) {
+foreach ($language in @('kor', 'eng', 'rus', 'jpn', 'chi_sim', 'chi_tra')) {
     Download-TrainedData $tessdataDir $language
 }
 Optimize-TesseractRuntime $installDir
@@ -197,6 +197,7 @@ $marker = Join-Path $installDir 'README.txt'
 This folder is used by 라벨디자이너.exe for image-to-editable-template OCR.
 Required files:
 - tesseract.exe
+- tessdata\kor.traineddata
 - tessdata\eng.traineddata
 - tessdata\rus.traineddata
 - tessdata\jpn.traineddata
