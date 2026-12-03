@@ -1,7 +1,7 @@
 ﻿[Setup]
 AppId=ChaeumLAB.LabelDesigner.Next
 AppName=채움랩 라벨디자이너 Next
-AppVersion=2026.12.03.3
+AppVersion=2026.12.03.4
 DefaultDirName={autopf}\ChaeumLAB\LabelDesigner Next
 DefaultGroupName=채움랩 라벨디자이너 Next
 OutputDir=output
@@ -9,6 +9,11 @@ OutputBaseFilename=Setup
 WizardStyle=modern
 Compression=lzma2
 [Files]
+Source: "..\barcode_db.xlsx"; DestDir: "{app}"; Flags: onlyifdoesntexist
+Source: "..\print_queue.xlsx"; DestDir: "{app}"; Flags: onlyifdoesntexist
+Source: "..\labels.xlsx"; DestDir: "{app}"; Flags: onlyifdoesntexist
+Source: "..\docs\고객용_매뉴얼\*.pdf"; DestDir: "{app}\docs\고객용_매뉴얼"
+
 Source: "..\dist\*.exe"; DestDir: "{app}"
 Source: "..\assets\*"; DestDir: "{app}\assets"; Flags: recursesubdirs
 Source: "..\templates\*"; DestDir: "{app}\templates"; Flags: recursesubdirs

@@ -18,6 +18,7 @@ jobs:
           python-version: '3.12'
       - run: python -m pip install -r requirements.txt
       - run: python -m pytest -q tests/test_designer_usability.py tests/test_barcode_data_integrity.py tests/test_print_progress.py tests/test_portable_project.py tests/test_media_engine_payload.py
+      - run: python -m pytest -q tests/test_barcode_dialogs.py::test_designer_type_change_discards_inapplicable_advanced_options
       - run: python -m pytest -q tests/test_label_designer_app.py::test_ocr_uses_bundled_tesseract_stdout tests/test_label_designer_app.py::test_ocr_upgrade_uses_installed_russian_model_over_old_customer_copy
       - run: python -m pytest -q tests/test_ui_visibility.py::test_designer_toolbar_and_open_print_dialog_track_printer_changes
       - name: Build six Windows applications
@@ -39,6 +40,11 @@ jobs:
           Invoke-WebRequest -Uri "$upstream/Sans/OTC/NotoSansCJK-Regular.ttc" -OutFile assets/fonts/NotoSansCJK-Regular.ttc -TimeoutSec 60
           Invoke-WebRequest -Uri "$upstream/LICENSE" -OutFile assets/fonts/NotoSansCJK-LICENSE.txt -TimeoutSec 30
           if ((Get-FileHash assets/fonts/NotoSansCJK-Regular.ttc).Hash -ne "B76B0433203017CA80401B2EE0DD69350349871C4B19D504C34DBDD80541690A") { throw "CJK font hash mismatch" }
+      - name: Prepare demo data
+        run: |
+          python scripts/create_barcode_db.py
+          python scripts/create_sample_excel.py
+          Copy-Item labels.xlsx print_queue.xlsx
       - name: Compile installer
         run: |
           & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" installer/next.iss
