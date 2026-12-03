@@ -1535,6 +1535,7 @@ def _ocr_tsv_text_elements_from_image(
     max_elements: int = 40,
 ) -> list[dict[str, object]]:
     text_first = _prefer_ocr_text()
+    cjk = _OCR_LANGUAGE.get() in _OCR_CJK_FONTS
     result = _run_tesseract_stdout(image, base_dir=base_dir, args=["--psm", "6", "tsv"],
                                   timeout_seconds=35 if text_first else 15)
     if result is None:
@@ -1564,13 +1565,18 @@ def _ocr_tsv_text_elements_from_image(
             height = int(float(row.get("height", "0")))
         except ValueError:
             continue
-        if confidence < 35 or width <= 0 or height <= 0:
+        if width <= 0 or height <= 0:
+            continue
+        if confidence < 35 and not (cjk and confidence >= 0 and _has_cjk(text)):
             continue
         key = (row.get("block_num", "0"), row.get("par_num", "0"), row.get("line_num", "0"))
-        grouped.setdefault(key, []).append({"text": text, "left": left, "top": top, "right": left + width, "bottom": top + height})
+        grouped.setdefault(key, []).append({"text": text, "left": left, "top": top, "right": left + width,
+                                             "bottom": top + height, "confidence": confidence})
 
     elements: list[dict[str, object]] = []
     for words in grouped.values():
+        if not any(float(word["confidence"]) >= 35 for word in words):
+            continue
         if len(elements) >= max_elements:
             break
         words = sorted(words, key=lambda word: int(word["left"]))
