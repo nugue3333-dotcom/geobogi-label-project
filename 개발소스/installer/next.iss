@@ -1,7 +1,7 @@
 ﻿[Setup]
 AppId=ChaeumLAB.LabelDesigner.Next
 AppName=채움랩 라벨디자이너 Next
-AppVersion=2026.12.03.4
+AppVersion=2026.12.04.1
 DefaultDirName={autopf}\ChaeumLAB\LabelDesigner Next
 DefaultGroupName=채움랩 라벨디자이너 Next
 OutputDir=output

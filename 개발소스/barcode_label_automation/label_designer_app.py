@@ -1420,7 +1420,7 @@ DEFAULT_OCR_LANGUAGE = "kor+eng"
 _OCR_LANGUAGE = ContextVar("designer_ocr_language", default=DEFAULT_OCR_LANGUAGE)
 OCR_LANGUAGE_OPTIONS = {
     DEFAULT_OCR_LABEL: DEFAULT_OCR_LANGUAGE,
-    "영어": "eng", "러시아어": "rus", "러시아어 + 영어": "rus+eng",
+    "영어": "eng", "러시아어": "rus", "러시아어 + 영어": "eng+rus",
     "일본어": "jpn", "중국어 (간체)": "chi_sim", "중국어 (번체)": "chi_tra",
 }
 _OCR_CJK_FONTS = {
@@ -1434,7 +1434,7 @@ def _has_cjk(text: str) -> bool:
 
 def _prefer_ocr_text() -> bool:
     language = _OCR_LANGUAGE.get()
-    return language.startswith("rus") or language in _OCR_CJK_FONTS
+    return "rus" in language.split("+") or language in _OCR_CJK_FONTS
 
 
 def _has_cyrillic(text: str) -> bool:
@@ -2298,7 +2298,7 @@ def _design_template_elements_from_image(
     source = _design_image_on_white(image)
     if _prefer_ocr_text():
         upright = _text_first_label_elements(source, label, base_dir=base_dir, max_elements=max_elements)
-        has_script = _has_cyrillic if _OCR_LANGUAGE.get().startswith("rus") else _has_cjk
+        has_script = _has_cyrillic if "rus" in _OCR_LANGUAGE.get().split("+") else _has_cjk
         if any(element.get("type") in TEXT_ELEMENT_TYPES and has_script(str(element.get("text", "")))
                for element in upright):
             return upright
@@ -6114,6 +6114,9 @@ class LabelDesignerApp(tk.Tk):
         ttk.Label(body, text="인식 언어", style="Dialog.TLabel").pack(anchor="w")
         ttk.Combobox(body, textvariable=selection, values=tuple(OCR_LANGUAGE_OPTIONS),
                      state="readonly").pack(fill="x", pady=(4, 12))
+
+        ttk.Label(body, text="러시아어·영어 혼합 도안은 ABC와 АВС처럼 모양이 같은 문자를 확인하세요.\n품번·LOT·영문 코드는 영어를 선택해 별도로 인식하면 정확도를 높일 수 있습니다.",
+                  wraplength=420, style="DialogHint.TLabel").pack(anchor="w", pady=(6, 10))
 
         def recognize(load_image: bool) -> None:
             self._ocr_language_label = selection.get()
