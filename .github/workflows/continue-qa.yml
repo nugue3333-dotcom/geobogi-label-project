@@ -1,0 +1,55 @@
+name: Remaining verification on installed 2026.12.03.4
+on:
+  push:
+    branches: [qa/continue-20261204]
+permissions:
+  contents: read
+  actions: read
+env:
+  PYTHONUTF8: '1'
+  PYTHONIOENCODING: utf-8
+jobs:
+  suite:
+    name: Unmodified tests / ${{ matrix.shard }}
+    runs-on: windows-2022
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0,1,2,3,4,5]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r 개발소스/requirements.txt pytest-timeout pypdf
+      - working-directory: 개발소스
+        run: python ../.github/qa/source_audit.py ${{ matrix.shard }}
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tests-${{ matrix.shard }}
+          path: ${{ runner.temp }}/qa
+  installed:
+    runs-on: windows-2022
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r 개발소스/requirements.txt
+      - uses: actions/download-artifact@v4
+        with:
+          name: ChaeumLAB-Next-Setup
+          run-id: '47222065754'
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: ${{ runner.temp }}/setup
+      - run: python .github/qa/frozen_probe.py
+      - working-directory: 개발소스
+        run: python ../.github/qa/source_trace.py
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: installed-probe
+          path: ${{ runner.temp }}/qa
