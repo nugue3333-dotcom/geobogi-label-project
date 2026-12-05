@@ -32,7 +32,7 @@ def test_designer_spec_keeps_assets_without_embedding_external_ocr(monkeypatch) 
 
 def test_customer_folder_keeps_external_ocr_engine_and_languages() -> None:
     ocr_dir = CUSTOMER_DIR / "tools" / "ocr"
-    for relative in ("tesseract.exe", "tessdata/kor.traineddata", "tessdata/eng.traineddata"):
+    for relative in ("tesseract.exe", *(f"tessdata/{lang}.traineddata" for lang in ("kor", "eng", "rus", "jpn", "chi_sim", "chi_tra"))):
         assert (ocr_dir / relative).stat().st_size > 0
     assert list(ocr_dir.glob("*.dll"))
 
@@ -150,7 +150,7 @@ def test_customer_docs_use_chaeumlab_user_data_folder() -> None:
 
     for name in doc_names:
         text = (CUSTOMER_DIR / name).read_text(encoding="utf-8-sig")
-        assert r"%LOCALAPPDATA%\ChaeumLAB\LabelPrint" in text, name
+        assert r"%LOCALAPPDATA%\ChaeumLAB\LabelPrintNext" in text, name
         assert r"저장됩니다. 고객 PC 백업 시 이 폴더" not in text, name
         assert r"자동으로 %LOCALAPPDATA%\GeobogiLabel" not in text, name
         assert r"%LOCALAPPDATA%\GeobogiLabel 폴더에 저장됩니다" not in text, name
@@ -160,7 +160,7 @@ def test_customer_runner_uses_chaeumlab_user_data_folder() -> None:
     text = (CUSTOMER_DIR / "run_label_job.ps1").read_text(encoding="utf-8-sig")
 
     assert '"ChaeumLAB"' in text
-    assert '"LabelPrint"' in text
+    assert '"LabelPrintNext"' in text
     assert "$LegacyUserDataDir" in text
     assert 'Join-Path ([Environment]::GetFolderPath("LocalApplicationData")) "GeobogiLabel"' not in text
 

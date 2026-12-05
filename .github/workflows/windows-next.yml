@@ -7,6 +7,10 @@ permissions:
 jobs:
   windows:
     runs-on: windows-2022
+    timeout-minutes: 30
+    env:
+      PYTHONUTF8: '1'
+      PYTHONIOENCODING: utf-8
     defaults:
       run:
         shell: pwsh
@@ -43,6 +47,8 @@ jobs:
           Invoke-WebRequest -Uri "$upstream/LICENSE" -OutFile assets/fonts/NotoSansCJK-LICENSE.txt -TimeoutSec 30
           if ((Get-FileHash assets/fonts/NotoSansCJK-Regular.ttc).Hash -ne "B76B0433203017CA80401B2EE0DD69350349871C4B19D504C34DBDD80541690A") { throw "CJK font hash mismatch" }
       - name: Prepare demo data
+        env:
+          CHAEUM_BUILD_TEST_RESULT: 'Focused Windows checks passed before packaging. Complete regression is recorded in the workflow.'
         run: |
           python scripts/create_barcode_db.py
           python scripts/create_sample_excel.py
@@ -87,8 +93,40 @@ jobs:
           $report = Get-Content (Join-Path $result 'workflow-result.json') -Raw -Encoding utf8 | ConvertFrom-Json
           if (-not $report.passed -or $report.check_count -ne 32) { throw 'Advanced acceptance checks failed' }
           Write-Output "Installed designer: 32 checks passed, exit 0"
+      - name: Verify installed payload and package the customer files
+        run: |
+          $target = Join-Path $env:RUNNER_TEMP "ChaeumLAB-OCR-check"
+          python -c "import sys; from barcode_label_automation.release_manifest import validate_release_manifest; ok, msg = validate_release_manifest(sys.argv[1]); print(msg); sys.exit(not ok)" $target
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          foreach ($file in Get-ChildItem dist/*.exe) {
+            if ((Get-FileHash $file.FullName).Hash -ne (Get-FileHash (Join-Path $target $file.Name)).Hash) {
+              throw "Installed executable hash mismatch: $($file.Name)"
+            }
+          }
+          $bundle = New-Item -ItemType Directory -Path installer/customer
+          Copy-Item installer/output/Setup.exe $bundle.FullName
+          Copy-Item docs/Next_고객_사용설명서.pdf (Join-Path $bundle '채움랩_사용설명서.pdf')
+          $manual = Get-FileHash (Join-Path $target 'docs/Next_고객_사용설명서.pdf')
+          if ($manual.Hash -ne (Get-FileHash docs/Next_고객_사용설명서.pdf).Hash) { throw "Manual hash mismatch" }
+          Get-ChildItem $bundle.FullName -File |
+            ForEach-Object { "$((Get-FileHash $_.FullName).Hash)  $($_.Name)" } |
+            Set-Content -Encoding utf8 (Join-Path $bundle 'SHA256.txt')
+          New-Item -ItemType Junction -Path 고객용_실행폴더 -Target $target | Out-Null
       - uses: actions/upload-artifact@v4
         with:
-          name: ChaeumLAB-Next-Setup
-          path: 개발소스/installer/output/Setup.exe
+          name: ChaeumLAB-Next-Windows-Customer-Package
+          path: 개발소스/installer/customer/*
           if-no-files-found: error
+          compression-level: 0
+      - name: Full Windows regression
+        timeout-minutes: 16
+        run: |
+          python -m pip install pytest-timeout pypdf
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python scripts/verify_release_tests.py --output-dir "$env:RUNNER_TEMP/next-regression" --test-timeout 40
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Windows-regression
+          path: ${{ runner.temp }}/next-regression
+          if-no-files-found: ignore

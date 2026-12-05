@@ -550,11 +550,12 @@ def _label_columns(label: dict) -> tuple[int, float, float]:
     return count, gap, usable
 
 
-def _column_print_elements(label: dict, elements: list[dict]) -> list[dict]:
+def _column_element_groups(label: dict, elements: list[dict]) -> list[list[dict]]:
+    """An explicit full-sheet design is one group. A repeated first-column design is one group per slot."""
     count, gap, usable = _label_columns(label)
     left, top, right, bottom = _label_margins(label) if "height_mm" in label else (0, 0, 0, 0)
     if count == 1 and not any((left, top, right, bottom)):
-        return elements
+        return [elements]
     pitch = usable + gap
     first_column_only = True
     for element in elements:
@@ -570,9 +571,13 @@ def _column_print_elements(label: dict, elements: list[dict]) -> list[dict]:
             raise ValueError("개체가 열의 경계나 열 사이 간격에 걸쳐 있습니다.")
         first_column_only &= column == 0
     if not first_column_only:
-        return elements
-    return [dict(element, x=float(element["x"]) + index * pitch)
-            for index in range(count) for element in elements]
+        return [elements]
+    return [[dict(element, x=float(element["x"]) + index * pitch) for element in elements]
+            for index in range(count)]
+
+
+def _column_print_elements(label: dict, elements: list[dict]) -> list[dict]:
+    return [element for group in _column_element_groups(label, elements) for element in group]
 
 
 def render_element_text(element: dict[str, object], row: dict[str, str]) -> str:
@@ -843,7 +848,7 @@ def _normalize_element(element: dict[str, object]) -> dict[str, object]:
             normalized["serialization"] = serialization
     if element_type in TEXT_ELEMENT_TYPES | {"barcode", "qr"} and element.get("review_source"):
         normalized["review_source"] = str(element["review_source"])
-        normalized["review_confirmed"] = bool(element.get("review_confirmed", False))
+        normalized["review_confirmed"] = element.get("review_confirmed") is True
         if element.get("ocr_analysis_rotation") in {0, 90, 180, 270}:
             normalized["ocr_analysis_rotation"] = int(element["ocr_analysis_rotation"])
         if element.get("review_image_path"):
@@ -2662,7 +2667,7 @@ class LabelDesignerApp(tk.Tk):
         elif self._initial_template_notice:
             status_text = "기존 기본 템플릿 디자인을 복구 파일로 보존했습니다."
         self.status_var = tk.StringVar(value=status_text)
-        self.zoom_display_var = tk.StringVar(value="100%")
+        self.zoom_display_var = tk.StringVar(value="화면 맞춤")
         self.sample_var = tk.StringVar()
         self.data_search_var = tk.StringVar()
         self.data_search_hint_var = tk.StringVar(value="품목명, 바코드, 상품코드, 판매가 등 DB 전체 검색")
@@ -3571,7 +3576,7 @@ class LabelDesignerApp(tk.Tk):
                 previous = self.preview_row
                 try:
                     self.preview_row = generated[0]
-                    image = self._render_preview_image_current_row()
+                    image = self._render_preview_image_current_row(copies_on_sheet=parse_print_quantity(generated[0]["print_qty"]))
                 finally:
                     self.preview_row = previous
             except (OSError, ValueError) as exc:
@@ -5279,12 +5284,12 @@ class LabelDesignerApp(tk.Tk):
         current = float(self.__dict__.get("zoom_factor", 1.0))
         index = min(range(len(levels)), key=lambda item: abs(levels[item] - current))
         self.zoom_factor = levels[max(0, min(len(levels) - 1, index + direction))]
-        self.zoom_display_var.set(f"{round(self.zoom_factor * 100)}%")
+        self.zoom_display_var.set(f"{round(self.zoom_factor * 100)}% · 맞춤 기준")
         self.redraw()
 
     def fit_zoom(self) -> None:
         self.zoom_factor = 1.0
-        self.zoom_display_var.set("100%")
+        self.zoom_display_var.set("화면 맞춤")
         self.redraw()
 
     def zoom_100(self) -> None:
@@ -6310,19 +6315,25 @@ class LabelDesignerApp(tk.Tk):
         image_frame.rowconfigure(0, weight=1)
         image_label = ttk.Label(image_frame, text="원본 이미지를 찾을 수 없습니다.", anchor="center")
         image_label.grid(row=0, column=0, sticky="nsew")
-        raw_image_path = next((str(item.get("review_image_path", "")) for item in candidates if item.get("review_image_path")), "")
-        if raw_image_path:
-            image_path = Path(raw_image_path)
-            if not image_path.is_absolute():
-                image_path = self.base_dir / image_path
-            if image_path.is_file():
-                try:
-                    original = _open_design_image(image_path)
-                    preview = ImageOps.contain(_design_image_on_white(original), (460, 500), Image.Resampling.LANCZOS)
-                    dialog._review_image = ImageTk.PhotoImage(preview)  # type: ignore[attr-defined]
-                    image_label.configure(image=dialog._review_image, text="")  # type: ignore[attr-defined]
-                except (OSError, ValueError):
-                    pass
+        shown_path = None
+
+        def show_source(raw_path: str) -> None:
+            nonlocal shown_path
+            if raw_path == shown_path:
+                return
+            shown_path = raw_path
+            image_label.configure(image="", text="원본 이미지를 찾을 수 없습니다.")
+            dialog._review_image = None
+            if not raw_path:
+                return
+            image_path = self.base_dir / Path(raw_path)
+            try:
+                original = _open_design_image(image_path)
+                preview = ImageOps.contain(_design_image_on_white(original), (460, 500), Image.Resampling.LANCZOS)
+                dialog._review_image = ImageTk.PhotoImage(preview, master=dialog)
+                image_label.configure(image=dialog._review_image, text="")
+            except (OSError, ValueError):
+                pass
 
         result_frame = ttk.Frame(body)
         result_frame.grid(row=1, column=1, sticky="nsew", padx=(14, 0))
@@ -6353,10 +6364,40 @@ class LabelDesignerApp(tk.Tk):
         value_entry = ttk.Entry(result_frame, textvariable=value_var)
         value_entry.grid(row=2, column=0, sticky="ew")
 
+        drafts = {key: str(element.get("text", "")) for key, element in by_id.items()}
+        active_key = None
+        scripts = tk.StringVar()
+        ttk.Label(result_frame, textvariable=scripts, wraplength=350,
+                  style="DialogHint.TLabel").grid(row=3, column=0, sticky="w", pady=(3, 0))
+
+        def update_draft(*_args) -> None:
+            if active_key is None:
+                return
+            value = value_var.get()
+            drafts[active_key] = value
+            tree.set(active_key, "value", value)
+            unchanged = value == str(by_id[active_key].get("text", ""))
+            state = "확인" if by_id[active_key].get("review_confirmed") is True else "미확인"
+            tree.set(active_key, "state", state if unchanged else "수정 중")
+            # Expose the actual script of visually similar letters without changing the customer's text.
+            latin = "ABCEHKMOPTXYaceopxy"
+            cyrillic = "АВСЕНКМОРТХУасеорху"
+            hint = []
+            for name, alphabet in (("영문", latin), ("키릴", cyrillic)):
+                letters = "".join(ch for ch in alphabet if ch in value)
+                if letters:
+                    hint.append(f"{name} {letters}")
+            scripts.set("닮은 문자 구분 · " + " / ".join(hint) if hint else "")
+
+        value_var.trace_add("write", update_draft)
+
         def select_candidate(_event: tk.Event | None = None) -> None:
+            nonlocal active_key
             selection = tree.selection()
-            if selection:
-                value_var.set(str(by_id[selection[0]].get("text", "")))
+            if selection and selection[0] != active_key:
+                active_key = selection[0]
+                value_var.set(drafts[active_key])
+                show_source(str(by_id[active_key].get("review_image_path", "")))
 
         tree.bind("<<TreeviewSelect>>", select_candidate)
 
@@ -6364,17 +6405,19 @@ class LabelDesignerApp(tk.Tk):
             selection = tree.selection()
             if not selection and not all_values:
                 return
-            values = {key: str(element.get("text", "")) for key, element in by_id.items()} if all_values else {}
-            if selection:
-                values[selection[0]] = value_var.get()
+            select_candidate()
+            values = drafts.copy() if all_values else {selection[0]: drafts[selection[0]]}
             try:
                 self.confirm_recognized_values(values)
             except ValueError as exc:
                 messagebox.showwarning("인식 값 전체 확인", str(exc), parent=dialog)
                 return
             for key in values:
-                tree.set(key, "value", str(by_id[key]["text"]))
+                drafts[key] = str(by_id[key]["text"])
+                tree.set(key, "value", drafts[key])
                 tree.set(key, "state", "확인")
+            if active_key in values:
+                value_var.set(drafts[active_key])
             remaining = [item for item in candidates if not item.get("review_confirmed")]
             if remaining:
                 tree.selection_set(str(remaining[0]["id"]))
@@ -6705,7 +6748,7 @@ class LabelDesignerApp(tk.Tk):
 
     def _build_db_transform_groups(
         self, body: ttk.Frame, start_row: int, element: dict[str, object],
-        state: dict[str, object], base_text: Callable[[], str],
+        state: dict[str, object], base_text: Callable[[], str], open_serial_settings: Callable[[], None],
     ) -> int:
         """Database + transform groups shared by text/barcode dialogs (R06)."""
         db_group = ttk.Labelframe(body, text="데이터베이스", style="Dialog.TLabelframe", padding=12)
@@ -6773,10 +6816,6 @@ class LabelDesignerApp(tk.Tk):
         state["refresh_transform"] = refresh_result
         ttk.Label(transform, text="일련화(E):", style="Dialog.TLabel").grid(row=0, column=0, sticky="w", pady=4, padx=(0, 12))
         ttk.Entry(transform, textvariable=serial_var, state="readonly").grid(row=0, column=1, sticky="ew", pady=4)
-        def open_serial_settings() -> None:
-            body.winfo_toplevel().destroy()
-            self.open_element_editor(element, advanced=True, initial_page="serial")
-
         ttk.Button(transform, text="설정", width=6, style="Dialog.TButton",
                    command=open_serial_settings).grid(row=0, column=2, padx=(8, 0), pady=4)
         ttk.Label(transform, text="접두사 및 접미사(P):", style="Dialog.TLabel").grid(row=1, column=0, sticky="w", pady=4, padx=(0, 12))
@@ -6864,10 +6903,11 @@ class LabelDesignerApp(tk.Tk):
         ttk.Combobox(body, textvariable=align_var, values=tuple(align_labels.values()), state="readonly").grid(
             row=4, column=2, columnspan=2, sticky="ew", padx=(16, 0), pady=(14, 6))
         state: dict[str, object] = {}
-        next_row = self._build_db_transform_groups(body, 5, element, state, get_content)
+        next_row = self._build_db_transform_groups(body, 5, element, state, get_content,
+                                                   lambda: apply(page="serial"))
         content_var.trace_add("write", lambda *_args: state["refresh_transform"]())  # type: ignore[operator]
 
-        def apply() -> None:
+        def apply(*, page: str = "") -> None:
             try:
                 font_size = float(size_var.get())
             except ValueError:
@@ -6876,20 +6916,26 @@ class LabelDesignerApp(tk.Tk):
             if not 4 <= font_size <= 144:
                 messagebox.showerror("텍스트 속성", "크기는 4~144pt 범위여야 합니다.", parent=dialog)
                 return
-            self._apply_db_transform(element, state, get_content())
-            element["font_name"] = font_var.get()
-            element["font_size"] = int(font_size) if font_size == int(font_size) else font_size
-            element["align"] = {label: key for key, label in align_labels.items()}[align_var.get()]
+            draft = copy.deepcopy(element)
+            self._apply_db_transform(draft, state, get_content())
+            draft["font_name"] = font_var.get()
+            draft["font_size"] = int(font_size) if font_size == int(font_size) else font_size
+            draft["align"] = {label: key for key, label in align_labels.items()}[align_var.get()]
             for key, var in style_vars.items():
                 if var.get():
-                    element[key] = True
+                    draft[key] = True
                 else:
-                    element.pop(key, None)
+                    draft.pop(key, None)
             if color_state["value"].lower() != "#111820":
-                element["text_color"] = color_state["value"]
+                draft["text_color"] = color_state["value"]
             else:
-                element.pop("text_color", None)
+                draft.pop("text_color", None)
             dialog.destroy()
+            if page:
+                self.open_element_editor(element, advanced=True, initial_page=page, initial_draft=draft)
+                return
+            element.clear()
+            element.update(draft)
             self.load_selected_properties()
             self.redraw()
             self.status_var.set("텍스트 속성을 적용했습니다.")
@@ -6963,11 +7009,12 @@ class LabelDesignerApp(tk.Tk):
         refresh_preview()
 
         state: dict[str, object] = {}
-        next_row = self._build_db_transform_groups(body, 3, element, state, data_var.get)
+        next_row = self._build_db_transform_groups(body, 3, element, state, data_var.get,
+                                                   lambda: apply(page="serial"))
         data_var.trace_add("write", lambda *_args: state["refresh_transform"]())  # type: ignore[operator]
 
-        def apply() -> None:
-            if not state["db_use_var"].get() and not data_var.get().strip():  # type: ignore[attr-defined]
+        def apply(*, page: str = "") -> None:
+            if not page and not state["db_use_var"].get() and not data_var.get().strip():  # type: ignore[attr-defined]
                 messagebox.showerror("바코드 속성", "데이터를 입력하세요.", parent=dialog)
                 return
             try:
@@ -6975,43 +7022,39 @@ class LabelDesignerApp(tk.Tk):
             except ValueError:
                 messagebox.showerror("바코드 속성", "크기는 숫자로 입력하세요.", parent=dialog)
                 return
+            if not 4 <= font_size <= 72:
+                messagebox.showerror("바코드 속성", "크기는 4~72pt 범위여야 합니다.", parent=dialog)
+                return
             code_type = type_labels.get(type_var.get(), "code128")
-            self._apply_db_transform(element, state, data_var.get())
-            element["barcode_type"] = code_type
-            element["type"] = "qr" if code_type in BARCODE_2D_TYPES else "barcode"
-            new_options = {key: value for key, value in _barcode_options(element).items()
+            draft = copy.deepcopy(element)
+            self._apply_db_transform(draft, state, data_var.get())
+            draft["barcode_type"] = code_type
+            draft["type"] = "qr" if code_type in BARCODE_2D_TYPES else "barcode"
+            new_options = {key: value for key, value in _barcode_options(draft).items()
                            if key in option_definitions(code_type)}
             new_options["human_readable"] = bool(show_var.get())
-            element["barcode_options"] = new_options
+            draft["barcode_options"] = new_options
             if layout is not None:
-                element["barcode_layout"] = dict(layout, hri_position=(
+                draft["barcode_layout"] = dict(layout, hri_position=(
                     "right" if position_var.get() == "바코드 오른쪽" else "below"))
-            element["font_name"] = font_var.get()
-            element["font_size"] = int(font_size) if font_size == int(font_size) else font_size
+            draft["font_name"] = font_var.get()
+            draft["font_size"] = int(font_size) if font_size == int(font_size) else font_size
             for key, var in (("bold", bold_var), ("italic", italic_var)):
                 if var.get():
-                    element[key] = True
+                    draft[key] = True
                 else:
-                    element.pop(key, None)
+                    draft.pop(key, None)
             dialog.destroy()
+            if page:
+                self.open_element_editor(element, advanced=True, initial_page=page, initial_draft=draft)
+                return
+            element.clear()
+            element.update(draft)
             self.load_selected_properties()
             self.redraw()
             self.status_var.set("바코드 속성을 적용했습니다.")
 
-        def open_advanced() -> None:
-            draft = copy.deepcopy(element)
-            self._apply_db_transform(draft, state, data_var.get())
-            code_type = type_labels.get(type_var.get(), "code128")
-            draft["barcode_type"] = code_type
-            draft["type"] = "qr" if code_type in BARCODE_2D_TYPES else "barcode"
-            draft["barcode_options"] = {
-                key: value for key, value in _barcode_options(draft).items()
-                if key in option_definitions(code_type)
-            }
-            dialog.destroy()
-            self.open_element_editor(element, advanced=True, initial_draft=draft)
-
-        ttk.Button(body, text="고급 바코드 편집 (GS1 / UDI)", command=open_advanced,
+        ttk.Button(body, text="고급 바코드 편집 (GS1 / UDI)", command=lambda: apply(page="data"),
                    style="Dialog.TButton").grid(row=next_row, column=0, sticky="w", pady=(10, 0))
         self._dialog_buttons(body, next_row + 1, dialog, apply)
         dialog.grab_set()
@@ -7059,28 +7102,36 @@ class LabelDesignerApp(tk.Tk):
         fill_var.trace_add("write", refresh_fill)
         refresh_fill()
 
-        def apply() -> None:
+        def apply(*, advanced: bool = False) -> None:
             try:
                 points = float(width_var.get())
             except ValueError:
                 messagebox.showerror("도형 속성", "선 두께는 숫자로 입력하세요.", parent=dialog)
                 return
-            element["stroke_width"] = round(max(MIN_STROKE_WIDTH_MM,
+            draft = copy.deepcopy(element)
+            draft["stroke_width"] = round(max(MIN_STROKE_WIDTH_MM,
                                                  min(MAX_STROKE_WIDTH_MM, points * 25.4 / 72)), 3)
-            element["line_style"] = {label: key for key, label in style_labels.items()}[style_var.get()]
-            element["stroke_color"] = stroke_state["value"]
+            draft["line_style"] = {label: key for key, label in style_labels.items()}[style_var.get()]
+            draft["stroke_color"] = stroke_state["value"]
             if fill_var.get():
-                element["fill_enabled"] = True
-                element["fill_color"] = fill_state["value"]
+                draft["fill_enabled"] = True
+                draft["fill_color"] = fill_state["value"]
             else:
-                element.pop("fill_enabled", None)
-                element.pop("fill_color", None)
+                draft.pop("fill_enabled", None)
+                draft.pop("fill_color", None)
             dialog.destroy()
+            if advanced:
+                self.open_element_editor(element, advanced=True, initial_page="size", initial_draft=draft)
+                return
+            element.clear()
+            element.update(draft)
             self.load_selected_properties()
             self.redraw()
             self.status_var.set("도형 속성을 적용했습니다.")
 
-        self._dialog_buttons(body, 5, dialog, apply)
+        ttk.Button(body, text="위치·크기 설정…", command=lambda: apply(advanced=True),
+                   style="Dialog.TButton").grid(row=5, column=0, sticky="w")
+        self._dialog_buttons(body, 6, dialog, apply)
         dialog.grab_set()
 
     def _open_table_dialog(self, element: dict[str, object] | None = None) -> None:
@@ -7095,7 +7146,7 @@ class LabelDesignerApp(tk.Tk):
         ttk.Label(body, text="위치와 크기는 작업장에서 드래그해 정합니다.", style="Dialog.TLabel").grid(
             row=2, column=0, columnspan=4, sticky="w", pady=(16, 0))
 
-        def apply() -> None:
+        def apply(*, advanced: bool = False) -> None:
             try:
                 rows, cols = int(rows_var.get()), int(cols_var.get())
             except ValueError:
@@ -7106,21 +7157,32 @@ class LabelDesignerApp(tk.Tk):
                 return
             if element is None:
                 new_element = _element("table", "", 5, 5, 35, 18)
-                self.elements.append(new_element)
                 target = new_element
             else:
-                target = element
+                target = copy.deepcopy(element)
+            if target.get("table_rows") != rows:
+                target["table_row_positions"] = _even_table_positions(rows)
+            if target.get("table_cols") != cols:
+                target["table_col_positions"] = _even_table_positions(cols)
             target["table_rows"] = rows
             target["table_cols"] = cols
-            target["table_row_positions"] = _even_table_positions(rows)
-            target["table_col_positions"] = _even_table_positions(cols)
-            self.selected_id = str(target["id"])
             dialog.destroy()
+            if element is None:
+                self.elements.append(target)
+            elif advanced:
+                self.open_element_editor(element, advanced=True, initial_page="size", initial_draft=target)
+                return
+            else:
+                element.update(target)
+            self.selected_id = str(target["id"])
             self.load_selected_properties()
             self.redraw()
             self.status_var.set(f"표 {rows}행 × {cols}열을 적용했습니다.")
 
-        self._dialog_buttons(body, 3, dialog, apply)
+        if element is not None:
+            ttk.Button(body, text="위치·크기 설정…", command=lambda: apply(advanced=True),
+                       style="Dialog.TButton").grid(row=3, column=0, sticky="w")
+        self._dialog_buttons(body, 4, dialog, apply)
         rows_entry.focus_set()
         rows_entry.select_range(0, "end")
         dialog.grab_set()
@@ -7242,10 +7304,10 @@ class LabelDesignerApp(tk.Tk):
         if _is_code_element(element) and not advanced:
             self._open_barcode_properties(element)
             return
-        if element_type in {"box", "line"}:
+        if element_type in {"box", "line"} and not advanced:
             self._open_shape_properties(element)
             return
-        if element_type == "table":
+        if element_type == "table" and not advanced:
             self._open_table_dialog(element)
             return
 
@@ -7261,6 +7323,10 @@ class LabelDesignerApp(tk.Tk):
             element = copy.deepcopy(initial_draft if initial_draft is not None else target_element)
             self._editor_preview_element = element
             self._editor_preview_target_id = str(target_element.get("id", ""))
+        elif initial_draft is not None:
+            # This editor previews non-barcode properties live. Cancel restores editor_before.
+            element.clear()
+            element.update(initial_draft)
 
         editor = tk.Toplevel(self)
         editor.title("바코드 속성" if is_barcode_editor else "요소 편집")
@@ -8736,6 +8802,8 @@ class LabelDesignerApp(tk.Tk):
         text_editor.focus_set()
         if initial_page == "serial" and has_serial_editor:
             show_editor_page("serial")
+        elif initial_page == "size":
+            show_editor_page("size")
 
     def find_element_at(self, x: float, y: float) -> dict[str, object] | None:
         hits: list[dict[str, object]] = []
@@ -9191,6 +9259,7 @@ class LabelDesignerApp(tk.Tk):
         state = {key: self.__dict__.get(key) for key in self._DOCUMENT_TAB_FIELDS}
         state["title"] = self.document_state_var.get()
         state["search"] = self.data_search_var.get()
+        state["zoom_caption"] = self.zoom_display_var.get()
         return state
 
     def _restore_document_tab(self, index: int) -> None:
@@ -9200,7 +9269,7 @@ class LabelDesignerApp(tk.Tk):
             setattr(self, key, state[key])
         self._data_context_version += 1
         self.data_search_var.set(state["search"])
-        self.zoom_display_var.set(f"{round((self.zoom_factor or 1) * 100)}%")
+        self.zoom_display_var.set(state["zoom_caption"])
         self.template_path_var.set(str(self.template_path))
         self._load_values_to_controls()
         self.refresh_sample_options()
@@ -9271,7 +9340,7 @@ class LabelDesignerApp(tk.Tk):
             self.visible_data_indexes = []
             self.preview_row = _empty_row()
             self.zoom_factor = 1.0
-            self.zoom_display_var.set("100%")
+            self.zoom_display_var.set("화면 맞춤")
             self.data_search_var.set("")
         self.template_path = self.template_dir / "default_label.json"
         self.template = default_template_from_config(self.config_path)
@@ -9992,7 +10061,7 @@ class LabelDesignerApp(tk.Tk):
             if element_number is not None:
                 element_index = element_number
             element_type = str(element.get("type", "text"))
-            if element.get("review_source") and not element.get("review_confirmed"):
+            if element.get("review_source") and element.get("review_confirmed") is not True:
                 raise ValueError(f"{element_index}번 도안 인식 값이 미확인입니다. '인식 값 전체 확인'에서 원본과 비교해 확인하세요.")
             problem = element_boundary_problem(element, label_width, label_height)
             if problem:
@@ -10502,8 +10571,15 @@ class LabelDesignerApp(tk.Tk):
         from .media_geometry import needs_host_transform, transform_image
         if needs_host_transform(config) or int(template_label.get("columns", 1)) > 1 or template_label.get("print_background"):
             from .templates import render_media_bitmap
-            page = self._render_logical_print_image(config, row)
-            return render_media_bitmap(transform_image(page, config), config, print_qty)
+            elements = [item for item in self._drawing_elements() if item.get("printable", True)]
+            groups = _column_element_groups(template_label, elements)
+            sheets, remainder = divmod(parse_print_quantity(print_qty), len(groups))
+            chunks = []
+            for slots, repeats in ((len(groups), sheets), (remainder, int(bool(remainder)))):
+                if repeats:
+                    page = self._render_logical_print_image(config, row, groups=groups, copies_on_sheet=slots)
+                    chunks.append(render_media_bitmap(transform_image(page, config), config, repeats))
+            return b"".join(chunks)
         if language == "tspl":
             return self._render_tspl_designer_command(config, row, print_qty)
         if language == "slcs":
@@ -10512,7 +10588,7 @@ class LabelDesignerApp(tk.Tk):
             return self._render_zpl_designer_command(config, row, print_qty)
         raise ValueError("printer.language must be slcs, tspl, or zpl.")
 
-    def _render_logical_print_image(self, config, row):
+    def _render_logical_print_image(self, config, row, *, groups=None, copies_on_sheet=None):
         dpi = config.label.dpi
         label = self.template["label"]
         size = (mm_to_dots(float(label["width_mm"]), dpi),
@@ -10526,8 +10602,16 @@ class LabelDesignerApp(tk.Tk):
         if outside:
             raise ValueError("개체가 라벨 영역을 벗어납니다. 위치와 크기를 조정하세요.")
         page = _paper_background_image(label, size, dpi / 25.4)
+        if groups is None:
+            groups = _column_element_groups(label, [item for item in self._drawing_elements() if item.get("printable", True)])
+        if copies_on_sheet is not None and copies_on_sheet < len(groups):
+            left = _label_margins(label)[0]
+            _, gap, usable = _label_columns(label)
+            end_mm = left + copies_on_sheet * (usable + gap) - gap
+            page.paste("white", (mm_to_dots(end_mm, dpi), 0, size[0], size[1]))
+            groups = groups[:copies_on_sheet]
         page.info["protected_bounds"] = []
-        for element in _column_print_elements(label, [item for item in self._drawing_elements() if item.get("printable", True)]):
+        for element in (item for group in groups for item in group):
             x = mm_to_dots(float(element.get("x", 0)), dpi)
             y = mm_to_dots(float(element.get("y", 0)), dpi)
             w = max(1, mm_to_dots(float(element.get("width", 1)), dpi))
@@ -11265,7 +11349,7 @@ class LabelDesignerApp(tk.Tk):
             return generated[0].row
         return original_row
 
-    def _render_preview_image_current_row(self) -> Image.Image:
+    def _render_preview_image_current_row(self, *, copies_on_sheet=None) -> Image.Image:
         config = self.__dict__.get("_preview_print_config")
         config_path = self.__dict__.get("config_path")
         if config is None and config_path is not None and config_path.is_file():
@@ -11278,14 +11362,21 @@ class LabelDesignerApp(tk.Tk):
             preview_config = replace(config,
                 label=replace(config.label, width_mm=physical[0], height_mm=physical[1]),
                 printer=replace(config.printer, print_orientation=orientation))
-            return transform_image(self._render_logical_print_image(preview_config, self.preview_row), preview_config)
+            return transform_image(self._render_logical_print_image(preview_config, self.preview_row, copies_on_sheet=copies_on_sheet), preview_config)
         label = self.template["label"]  # type: ignore[index]
         width = int(float(label["width_mm"]) * 8)  # type: ignore[index]
         height = int(float(label["height_mm"]) * 8)  # type: ignore[index]
         image = _paper_background_image(label, (width, height), 8)
         draw = ImageDraw.Draw(image)
-        for element in _column_print_elements(label, [item for item in self._drawing_elements() if item.get("printable", True)]):
-            self._draw_element_to_image(image, draw, element, 8)
+        groups = _column_element_groups(label, [item for item in self._drawing_elements() if item.get("printable", True)])
+        if copies_on_sheet is not None and copies_on_sheet < len(groups):
+            left = _label_margins(label)[0]
+            _, gap, usable = _label_columns(label)
+            image.paste("white", (round((left + copies_on_sheet * (usable + gap) - gap) * 8), 0, width, height))
+            groups = groups[:copies_on_sheet]
+        for group in groups:
+            for element in group:
+                self._draw_element_to_image(image, draw, element, 8)
         return image
 
     def _draw_element_to_image(self, image: Image.Image, draw: ImageDraw.ImageDraw, element: dict[str, object], scale: float) -> None:
@@ -11434,6 +11525,10 @@ class LabelDesignerApp(tk.Tk):
         subprocess.Popen(["explorer.exe", str(path)])
 
     def open_customer_manual(self) -> None:
+        next_manual = executable_dir() / "docs" / "Next_고객_사용설명서.pdf"
+        if next_manual.is_file():
+            os.startfile(next_manual)
+            return
         relative = Path("docs/고객용_매뉴얼/채움랩_라벨디자이너_고객용_매뉴얼.pdf")
         for root in (self.install_dir, self.base_dir):
             candidate = root / relative

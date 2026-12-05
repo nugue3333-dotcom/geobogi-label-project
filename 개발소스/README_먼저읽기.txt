@@ -37,8 +37,8 @@
 13. 자세한 내용은 설치_및_사용_메뉴얼.txt를 확인하세요.
 
 참고: Program Files처럼 권한 제한이 있는 위치에 설치해도 설정, DB, 출력 파일은 자동으로
-%LOCALAPPDATA%\ChaeumLAB\LabelPrint 폴더에 저장됩니다. 기존 구버전의 %LOCALAPPDATA%\GeobogiLabel 데이터가 있으면 첫 실행 시 새 폴더로 복사됩니다.
-고객 PC 백업 시 설치 폴더와 %LOCALAPPDATA%\ChaeumLAB\LabelPrint 폴더를 함께 보관하세요.
+%LOCALAPPDATA%\ChaeumLAB\LabelPrintNext 폴더에 저장됩니다.
+고객 PC 백업 시 설치 폴더와 %LOCALAPPDATA%\ChaeumLAB\LabelPrintNext 폴더를 함께 보관하세요.
 
 [2026-10-06 화면 변경]
 - 인식 값 검토에서 원본과 값을 비교한 뒤 전체 값 확인으로 한 번에 확정합니다. 선택한 수정 값도 함께 반영합니다. 빈 값·임시 바코드가 있으면 전체 확인을 막습니다.

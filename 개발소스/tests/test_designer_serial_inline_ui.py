@@ -12,8 +12,7 @@ def test_text_serial_is_inline_without_database_and_cancel_is_safe(app):
     app.elements=[element];app.selected_id=str(element['id']);app.selected_ids={str(element['id'])};app._reset_history()
     old=deepcopy(element);rules=deepcopy(app.template.get('value_rules',[]));profile=app.template.get('value_profile_id')
     editor=open_editor(app,element)
-    assert editor._property_nav.selection()==('data',)
-    editor._property_show_page('serial');settle(app)
+    assert editor._property_nav.selection()==('serial',)
     widget=editor._serial_editor
     widget.mode.set('increase');widget.start.set('000001');widget.digits.set('6');settle(app)
     assert widget.status.get()==''
@@ -123,10 +122,13 @@ def test_non_text_object_has_focused_properties_and_cancel(app, kind, expected, 
     if kind=='image': element['image_path']='assets/images/example.png'
     app.elements=[element];app.selected_id=str(element['id']);app.selected_ids={str(element['id'])}
     original=deepcopy(element)
-    app.open_element_editor(element);settle(app)
-    editor=next(w for w in app.winfo_children() if isinstance(w,tk.Toplevel) and w.title()=='요소 편집')
+    editor=open_editor(app,element)
     nav=editor._property_nav
     assert [nav.item(item,'text') for item in nav.get_children()]==expected
+    if kind != 'image':
+        assert nav.selection() == ('size',)
+        nav.selection_set('data')
+        settle(app)
     assert widget_with_text(editor,field_label,ttk.Label).winfo_ismapped()
     assert not any(w.winfo_ismapped() for w in editor._property_pages['data'].winfo_children() if isinstance(w,ttk.Combobox))
     editor._property_show_page('size');settle(app)
@@ -135,8 +137,7 @@ def test_non_text_object_has_focused_properties_and_cancel(app, kind, expected, 
     width.delete(0,'end');width.insert(0,'31');settle(app)
     widget_with_text(editor,'취소',ttk.Button).invoke();settle(app)
     assert element==original
-    app.open_element_editor(element);settle(app)
-    editor=next(w for w in app.winfo_children() if isinstance(w,tk.Toplevel) and w.title()=='요소 편집')
+    editor=open_editor(app,element)
     editor._property_show_page('size');settle(app)
     width=field(editor._property_pages['size'],'전체 가로(mm)')
     width.delete(0,'end');width.insert(0,'31');settle(app)

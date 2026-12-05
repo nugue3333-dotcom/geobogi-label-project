@@ -38,7 +38,9 @@ def main():
             child_env['SystemRoot'] = str(windows_root)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output-dir', type=Path, default=ROOT/'outputs/release-tests')
+    parser.add_argument('--test-timeout', type=int, help='Per-test timeout in seconds (requires pytest-timeout).')
     args = parser.parse_args()
+    timeout_args = ['--timeout', str(args.test_timeout), '--timeout-method=thread'] if args.test_timeout else []
     output = args.output_dir.resolve()
     output.mkdir(parents=True, exist_ok=True)
     result_path = output/'result.json'
@@ -60,7 +62,7 @@ def main():
     for name, arguments in checks:
         xml = output/f'{name}.xml'
         try:
-            result = subprocess.run([sys.executable, '-m', 'pytest', '-q', *arguments, f'--basetemp={output / (name + "-tmp")}', f'--junitxml={xml}'], cwd=ROOT, capture_output=True, timeout=180, env=child_env)
+            result = subprocess.run([sys.executable, '-m', 'pytest', '-q', *timeout_args, *arguments, f'--basetemp={output / (name + "-tmp")}', f'--junitxml={xml}'], cwd=ROOT, capture_output=True, timeout=180, env=child_env)
         except subprocess.TimeoutExpired as exc:
             (output/f'{name}.log').write_bytes((exc.stdout or b'')+(exc.stderr or b'')+b'\nVerification timed out after 180 seconds.\n')
             result_path.write_text(json.dumps({'status':'failed','failed':1,'failed_check':name,'reason':'timeout','arguments':arguments,'checks':records},ensure_ascii=False,indent=2),encoding='utf-8')

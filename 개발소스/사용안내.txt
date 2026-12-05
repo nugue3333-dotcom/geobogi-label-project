@@ -26,11 +26,11 @@
 - 점검 결과는 out\customer_preflight_report.txt와 out\customer_support_package.zip에 자동 저장됩니다.
 - 지원 문의 시 버전정보.txt 내용을 함께 확인하세요.
 - Program Files처럼 쓰기 권한이 제한된 위치에 설치하면 설정, DB, 출력 파일은 자동으로
-  %LOCALAPPDATA%\ChaeumLAB\LabelPrint 폴더에 저장됩니다.
+  %LOCALAPPDATA%\ChaeumLAB\LabelPrintNext 폴더에 저장됩니다.
 - 구버전 %LOCALAPPDATA%\GeobogiLabel 데이터가 있으면 첫 실행 시 새 폴더로 복사됩니다.
 - 업데이트 배포본을 다시 복사해도 기존 config.ini가 있으면 고객 프린터 설정은 자동으로 덮어쓰지 않습니다.
   기본값으로 되돌릴 때만 백업 후 config.example.ini를 참고하세요.
-- PC 교체나 백업 시 설치 폴더와 %LOCALAPPDATA%\ChaeumLAB\LabelPrint 폴더를 함께 보관하세요.
+- PC 교체나 백업 시 설치 폴더와 %LOCALAPPDATA%\ChaeumLAB\LabelPrintNext 폴더를 함께 보관하세요.
 - PC 교체 전에는 고객데이터_백업.cmd를 실행해 out\chaeumlab_customer_backup_*.zip 파일을 별도로 보관하세요.
 - 새 PC에서는 고객데이터_복원.cmd를 실행해 백업 ZIP을 선택한 뒤 01_output_check.cmd로 복원 결과를 확인하세요.
 

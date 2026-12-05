@@ -137,8 +137,12 @@ echo 사용안내.txt 파일을 찾을 수 없습니다.
 exit /b 1
 
 :MANUAL
-if exist "%~dp0라벨출력패키지_고객용_매뉴얼.docx" (
-  start "" "%~dp0라벨출력패키지_고객용_매뉴얼.docx"
+if exist "%~dp0docs\Next_고객_사용설명서.pdf" (
+  start "" "%~dp0docs\Next_고객_사용설명서.pdf"
+  exit /b 0
+)
+if exist "%~dp0채움랩_라벨출력패키지_고객용_매뉴얼.docx" (
+  start "" "%~dp0채움랩_라벨출력패키지_고객용_매뉴얼.docx"
   exit /b 0
 )
 if exist "%~dp0설치_및_사용_메뉴얼.txt" (

@@ -7,7 +7,7 @@ from barcode_label_automation.runtime_paths import runtime_base_dir
 
 
 def _expected_user_data_dir(local_app_data: Path) -> Path:
-    return local_app_data / "ChaeumLAB" / "LabelPrint"
+    return local_app_data / "ChaeumLAB" / "LabelPrintNext"
 
 
 def test_runtime_base_dir_uses_local_app_data_for_program_files(monkeypatch, tmp_path):
@@ -91,7 +91,7 @@ def test_runtime_base_dir_preserves_existing_local_config_for_program_files(monk
     assert not list(target_dir.glob("config.*.bak"))
 
 
-def test_runtime_base_dir_migrates_legacy_geobogi_local_data(monkeypatch, tmp_path):
+def test_runtime_base_dir_keeps_legacy_geobogi_local_data_isolated(monkeypatch, tmp_path):
     local_app_data = tmp_path / "LocalAppData"
     program_files = tmp_path / "Program Files"
     install_dir = program_files / "ChaeumLABLabel"
@@ -111,9 +111,10 @@ def test_runtime_base_dir_migrates_legacy_geobogi_local_data(monkeypatch, tmp_pa
 
     expected_base = _expected_user_data_dir(local_app_data)
     assert base_dir == expected_base
-    assert (expected_base / "barcode_db.xlsx").read_bytes() == b"legacy-db"
-    assert (expected_base / "templates" / "default_label.json").exists()
-    assert legacy_dir.exists()
+    assert not (expected_base / "barcode_db.xlsx").exists()
+    assert not (expected_base / "templates" / "default_label.json").exists()
+    assert (legacy_dir / "barcode_db.xlsx").read_bytes() == b"legacy-db"
+    assert (legacy_dir / "templates" / "default_label.json").read_text(encoding="utf-8") == '{"elements":[]}'
 
 
 def test_runtime_base_dir_uses_public_documents_when_user_env_is_missing(monkeypatch, tmp_path):
@@ -131,7 +132,7 @@ def test_runtime_base_dir_uses_public_documents_when_user_env_is_missing(monkeyp
 
     base_dir = runtime_base_dir(install_dir)
 
-    assert base_dir == public_dir / "Documents" / "ChaeumLAB" / "LabelPrint"
+    assert base_dir == public_dir / "Documents" / "ChaeumLAB" / "LabelPrintNext"
     assert (base_dir / "config.ini").exists()
 
 

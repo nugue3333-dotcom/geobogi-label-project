@@ -110,6 +110,7 @@ MUTABLE_CUSTOMER_FILES = frozenset(
         "barcode_db.xlsx",
         "print_queue.xlsx",
         "labels.xlsm",
+        "labels.xlsx",
         "templates/default_label.json",
     }
 )

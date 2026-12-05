@@ -484,33 +484,55 @@ def test_save_as_failure_restores_current_path(monkeypatch, tmp_path):
     assert titles[-1].endswith(current_path.name)
 
 
-@pytest.mark.parametrize(
-    ("answer", "expected_saves", "expected_opens"),
-    [(None, 0, 0), (False, 0, 1), (True, 1, 1)],
-    ids=("cancel", "discard", "save"),
-)
-def test_open_dirty_prompt_handles_cancel_discard_and_save(
-    monkeypatch, tmp_path, answer, expected_saves: int, expected_opens: int
-):
-    source = tmp_path / "next.gblabel"
+@pytest.fixture
+def workbench(tmp_path, monkeypatch):
+    monkeypatch.setattr(LabelDesignerApp, "_offer_start_dialog", lambda _self: None)
+    app = LabelDesignerApp(tmp_path, register_file_association=False)
+    try:
+        app.update_idletasks()
+        yield app
+    finally:
+        app.destroy()
+
+
+@pytest.mark.parametrize("answer", [None, False, True], ids=("cancel", "discard", "save"))
+def test_open_dirty_tab_then_close_handles_cancel_discard_and_save(workbench, monkeypatch, tmp_path, answer):
+    app = workbench
+    source = tmp_path / "second.cllabel"
     source.write_text(json.dumps(default_template(60, 35)), encoding="utf-8")
-    app = LabelDesignerApp.__new__(LabelDesignerApp)
-    app.template_dir = tmp_path
-    app.template = default_template(50, 40)
-    app.elements = []
-    app._saved_payload_signature = app._current_payload_signature()
-    app.elements = [{"id": "dirty", "type": "text", "text": "changed"}]
-    saves: list[bool] = []
-    opens: list[Path] = []
-    app.save_template = lambda: saves.append(True) or True
-    app.open_template_path = opens.append
-    monkeypatch.setattr("barcode_label_automation.label_designer_app.filedialog.askopenfilename", lambda **_kwargs: str(source))
-    monkeypatch.setattr("barcode_label_automation.label_designer_app.messagebox.askyesnocancel", lambda *_args, **_kwargs: answer)
+    saved = tmp_path / "first.cllabel"
+    app.elements.append(_element("text", "미저장 초안", 2, 2, 20, 5))
+    app._record_history()
+    app._update_document_state()
+    monkeypatch.setattr(label_designer_app.filedialog, "askopenfilename", lambda **_: str(source))
+    monkeypatch.setattr(label_designer_app.messagebox, "showerror", lambda *a, **_: pytest.fail(str(a)))
+    monkeypatch.setattr(label_designer_app.messagebox, "askyesnocancel",
+                        lambda *a, **_: pytest.fail(f"Opening a second tab prompted to discard the first: {a}"))
 
     app.open_template()
 
-    assert len(saves) == expected_saves
-    assert len(opens) == expected_opens
+    assert len(app._document_tabs) == 2
+    assert app.template_path == source and not app._has_unsaved_changes()
+    app._switch_document_tab(0)
+    assert app._has_unsaved_changes() and app.elements[0]["text"] == "미저장 초안"
+    prompts = []
+    def decide(title, *args, **kwargs):
+        prompts.append(title)
+        return answer
+    monkeypatch.setattr(label_designer_app.messagebox, "askyesnocancel", decide)
+    monkeypatch.setattr(label_designer_app.filedialog, "asksaveasfilename", lambda **_: str(saved))
+
+    app.close_document_tab()
+
+    assert prompts == ["저장하지 않은 변경사항"]
+    if answer is None:
+        assert len(app._document_tabs) == 2 and app._has_unsaved_changes()
+        assert app.elements[0]["text"] == "미저장 초안"
+    else:
+        assert len(app._document_tabs) == 1 and app.template_path == source
+    assert saved.exists() == (answer is True)
+    if answer is True:
+        assert load_template_file(saved)["elements"][0]["text"] == "미저장 초안"
 
 
 @pytest.mark.parametrize(
@@ -892,7 +914,8 @@ def test_ocr_tsv_creates_positioned_text_elements(monkeypatch, tmp_path):
     tessdata = tmp_path / "tools" / "ocr" / "tessdata"
     tessdata.mkdir(parents=True)
     tesseract.write_bytes(b"fake")
-    (tessdata / "eng.traineddata").write_bytes(b"fake")
+    for lang in ("kor", "eng"):
+        (tessdata / f"{lang}.traineddata").write_bytes(b"fake")
     tsv = "\n".join(
         [
             "level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext",
@@ -902,6 +925,7 @@ def test_ocr_tsv_creates_positioned_text_elements(monkeypatch, tmp_path):
     )
 
     def fake_run(args, **kwargs):
+        assert args[args.index("-l") + 1] == "kor+eng"
         return subprocess.CompletedProcess(args=args, returncode=0, stdout=tsv.encode("utf-8"), stderr=b"")
 
     monkeypatch.setattr("barcode_label_automation.label_designer_app.subprocess.run", fake_run)
@@ -1307,39 +1331,23 @@ def test_new_basic_barcode_object_is_not_db_connected_by_default():
     assert element["font_name"] == DEFAULT_FONT_NAME
 
 
-def test_designer_visible_copy_keeps_db_ui_minimal_until_connection():
-    source = "\n".join(
-        inspect.getsource(method)
-        for method in (
-            LabelDesignerApp._build_menu,
-            LabelDesignerApp._build_ui,
-            LabelDesignerApp._build_tool_panel,
-            LabelDesignerApp._build_canvas_toolbar,
-            LabelDesignerApp._build_property_panel,
-            LabelDesignerApp.refresh_data_panel,
-            LabelDesignerApp.reload_db,
-        )
-    )
+def test_designer_visible_copy_keeps_db_ui_minimal_until_connection(workbench, tmp_path):
+    app = workbench
+    menus = app.suite_menu_bar._menu_entries
+    def menu_state(path):
+        menu, index = menus[path]
+        return str(menu.entrycget(index, "state"))
 
-    assert "add_cascade" not in inspect.getsource(LabelDesignerApp._build_menu)
-    assert "DB 필드" not in source
-    assert "DB 값" not in source
-    assert "데이터 필드" not in source
-    assert "필드 삽입" not in source
-    assert "라벨디자이너 Pro" not in source
-    assert "데이터 원본 연결" not in source
-    assert "상품 엑셀 연결" in source
-    assert "연결 해제" in source
-    assert "프린터·용지 설정" in source
-    assert "상품 DB" in source
-    assert '("새 라벨", self.new_label)' in source
-    assert '("저장", self.save_template, "Ribbon.TButton")' in source
-    tool_source = inspect.getsource(LabelDesignerApp._build_tool_panel)
-    assert "삭제" not in tool_source
-    assert "앞으로" not in tool_source
-    assert "뒤로" not in tool_source
-    assert "미리보기" not in tool_source
-    assert "그림" in source
+    assert not app.data_panel_visible
+    assert menu_state(("데이터베이스(D)", "DB 연결하기(C)")) == "normal"
+    db_actions = [("데이터베이스(D)", name) for name in ("DB 연결끊기(D)", "레코드 선택...", "스캔자동인쇄")]
+    assert all(menu_state(path) == "disabled" for path in db_actions)
+    for path in [("파일(F)", "새로 만들기(N)"), ("파일(F)", "저장(S)"), ("객체(O)", "그림(P)"),
+                 ("설정(S)", "용지 설정(G)"), ("설정(S)", "프린터 설정...")]:
+        assert menu_state(path) == "normal"
+    app.data_source_path = tmp_path / "products.xlsx"
+    app._refresh_menu_states()
+    assert all(menu_state(path) == "normal" for path in db_actions)
 
 
 def test_tool_panel_rows_follow_the_dynamic_tool_list():
@@ -2767,12 +2775,22 @@ def test_designer_unknown_resolution_dialog_has_three_explicit_choices():
     assert 'text="취소"' in source
 
 
-def test_designer_output_menu_exposes_selected_output_actions():
-    source = inspect.getsource(LabelDesignerApp._build_ui) + inspect.getsource(LabelDesignerApp.refresh_data_panel)
-
-    assert "인쇄파일 생성" in source
-    assert "인쇄" in source
-    assert "선택 인쇄" in source
+def test_designer_output_menu_exposes_selected_output_actions(workbench, tmp_path):
+    app = workbench
+    calls = []
+    app.run_output_test = lambda **kwargs: calls.append(kwargs)
+    app.data_source_path = tmp_path / "products.xlsx"
+    app.db_rows = [{"barcode": "00001"}, {"barcode": "00002"}]
+    app.selected_data_indexes = {1}
+    menu, index = app.suite_menu_bar._menu_entries[("파일(F)", "인쇄(P)...")]
+    menu.invoke(index)
+    dialog = next(w for w in app.winfo_children() if isinstance(w, label_designer_app.tk.Toplevel) and w.title() == "인쇄")
+    assert calls == []
+    print_button = next(w for w in app._walk_widgets(dialog) if isinstance(w, label_designer_app.ttk.Button) and w.cget("text") == "인쇄")
+    print_button.invoke()
+    assert len(calls) == 1
+    assert calls[0]["send_to_printer"] is True
+    assert calls[0]["output_rows"] == [{"barcode": "00002"}]
 
 
 def test_designer_ignores_redundant_data_selection_event():
@@ -4054,24 +4072,34 @@ def _bitmap_dimensions(payload: bytes, language: str) -> tuple[int, int]:
     raise AssertionError(language)
 
 
-def test_designer_header_generates_a_file_without_sending_to_printer():
-    source = inspect.getsource(LabelDesignerApp._build_ui)
+def test_designer_header_generates_a_file_without_sending_to_printer(workbench):
+    calls = []
+    workbench.run_output_test = lambda **kwargs: calls.append(kwargs)
+    menu, index = workbench.suite_menu_bar._menu_entries[("파일(F)", "내보내기...", "프린터 코드 템플릿")]
+    menu.invoke(index)
+    assert calls == [{"send_to_printer": False}]
 
-    assert '("인쇄파일 생성",' in source
-    assert "run_output_test(send_to_printer=False)" in source
 
-
-def test_designer_workbench_uses_a_print_layout_canvas_with_rulers():
-    source = inspect.getsource(LabelDesignerApp._build_ui) + inspect.getsource(LabelDesignerApp.redraw)
-    module_source = Path(__file__).resolve().parents[1].joinpath("barcode_label_automation", "label_designer_app.py").read_text(encoding="utf-8")
-
-    assert "bg=DESIGNER_BG" in source
-    assert "highlightbackground=WORKBENCH_BORDER" in source
-    assert "radius=LABEL_CORNER_RADIUS" in source
-    assert "textvariable=self.document_state_var" in source
-    assert "textvariable=self.printer_status_var" in source
-    assert 'RULER_BG = "#f2f1f0"' in module_source
-    assert 'DESIGNER_BG = "#696158"' in module_source
+def test_designer_workbench_uses_a_print_layout_canvas_with_rulers(workbench):
+    app = workbench
+    canvas = app.canvas
+    assert canvas.cget("bg") == label_designer_app.DESIGNER_BG
+    assert canvas.cget("highlightbackground") == label_designer_app.WORKBENCH_BORDER
+    app.template["label"].update(paper_shape="rounded", corner_radius_mm=2)
+    app.redraw()
+    arcs = [item for item in canvas.find_all() if canvas.type(item) == "arc"]
+    assert len(arcs) == 4
+    x1, _, x2, _ = canvas.coords(arcs[0])
+    assert x2 - x1 == pytest.approx(4 * app.scale)
+    def ruler_count():
+        return sum(canvas.itemcget(i, "fill") == label_designer_app.RULER_BG
+                   for i in canvas.find_all() if canvas.type(i) == "rectangle")
+    assert ruler_count() == 2
+    app.show_rulers_var.set(False)
+    app.redraw()
+    assert ruler_count() == 0
+    variables = {str(w.cget("textvariable")) for w in app._walk_widgets(app) if isinstance(w, label_designer_app.ttk.Label)}
+    assert {str(app.document_state_var), str(app.printer_status_var)} <= variables
 
 
 def test_output_issues_keep_element_number_and_id(tmp_path):

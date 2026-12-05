@@ -119,12 +119,14 @@ def test_customer_start_menu_version_runs() -> None:
     assert "out\\customer_support_package.zip" in completed.stdout
 
 
-def test_customer_start_menu_prefers_docx_manual() -> None:
+def test_customer_start_menu_prefers_next_pdf_manual() -> None:
     script = (PROJECT_ROOT / "고객용_실행폴더" / "시작하기.cmd").read_text(encoding="utf-8")
 
     docx_index = script.index("라벨출력패키지_고객용_매뉴얼.docx")
     text_index = script.index("설치_및_사용_메뉴얼.txt")
-    assert docx_index < text_index
+    pdf_index = script.index("docs\\Next_고객_사용설명서.pdf")
+    assert (PROJECT_ROOT / "고객용_실행폴더" / "docs" / "Next_고객_사용설명서.pdf").is_file()
+    assert pdf_index < docx_index < text_index
     assert "상세 매뉴얼 파일을 찾을 수 없습니다." in script
 
 

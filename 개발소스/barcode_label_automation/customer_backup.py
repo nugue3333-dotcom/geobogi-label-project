@@ -23,6 +23,7 @@ BACKUP_FILES = (
     "barcode_db.xlsx",
     "print_queue.xlsx",
     "labels.xlsm",
+    "labels.xlsx",
     "sample_direct_open.cllabel",
     "sample_direct_open.gblabel",
     "out/value_jobs/ledger.json",

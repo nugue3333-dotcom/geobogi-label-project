@@ -23,7 +23,7 @@ if ([string]::IsNullOrWhiteSpace($LocalAppDataDir)) {
         $LocalAppDataDir = "C:\Users\Public\Documents"
     }
 }
-$UserDataDir = Join-Path (Join-Path $LocalAppDataDir "ChaeumLAB") "LabelPrint"
+$UserDataDir = Join-Path (Join-Path $LocalAppDataDir "ChaeumLAB") "LabelPrintNext"
 $LegacyUserDataDir = Join-Path $LocalAppDataDir "GeobogiLabel"
 
 function Test-RestrictedInstallDir {
@@ -56,7 +56,7 @@ function Initialize-UserDataDir {
         Copy-Item -LiteralPath $LegacyUserDataDir -Destination $UserDataDir -Recurse -Force
     }
     New-Item -ItemType Directory -Force -Path $UserDataDir | Out-Null
-    foreach ($fileName in @("config.ini", "config.example.ini", "barcode_db.xlsx", "print_queue.xlsx", "labels.xlsm", "sample_direct_open.gblabel")) {
+    foreach ($fileName in @("config.ini", "config.example.ini", "barcode_db.xlsx", "print_queue.xlsx", "labels.xlsm", "labels.xlsx", "sample_direct_open.gblabel")) {
         $source = Join-Path $InstallDir $fileName
         $target = Join-Path $UserDataDir $fileName
         if ((Test-Path -LiteralPath $source) -and -not (Test-Path -LiteralPath $target)) {

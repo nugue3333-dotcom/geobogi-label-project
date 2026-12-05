@@ -76,8 +76,24 @@ def set_field(app, window, text, value):
 def open_editor(app, element):
     app.open_element_editor(element)
     settle(app)
-    editor = next(widget for widget in descendants(app)
-                if isinstance(widget, tk.Toplevel) and widget.title() in {"요소 편집", "바코드 속성"})
+    dialog = app.grab_current()
+    assert isinstance(dialog, tk.Toplevel)
+    if dialog.title() == "바코드 속성":
+        button = widget_with_text(dialog, "고급 바코드 편집 (GS1 / UDI)", ttk.Button)
+    elif dialog.title() == "텍스트 속성":
+        label = widget_with_text(dialog, "일련화(E):", ttk.Label)
+        button = label.master.grid_slaves(row=int(label.grid_info()["row"]), column=2)[0]
+        assert isinstance(button, ttk.Button) and button.cget("text") == "설정"
+    elif dialog.title() in {"표 삽입", "도형 속성"}:
+        button = widget_with_text(dialog, "위치·크기 설정…", ttk.Button)
+    else:
+        assert dialog.title() == "요소 편집"
+        return dialog
+    assert button.winfo_ismapped()
+    button.invoke()
+    settle(app)
+    editor = app.grab_current()
+    assert isinstance(editor, tk.Toplevel) and editor is not dialog
     return editor
 
 
@@ -149,8 +165,7 @@ def test_element_editor_opens_serial_settings_and_cancel_restores_rule_and_bindi
     original_rules = deepcopy(app.template.get("value_rules", []))
 
     editor = open_editor(app, element)
-    widget_with_text(editor, "일련화 설정…", ttk.Button).invoke()
-    settle(app)
+    assert editor._property_nav.selection() == ("serial",)
     variables = editor._serial_editor
     rule_name = variables._name
     assert rule_name.startswith("일련번호")
@@ -175,8 +190,7 @@ def test_element_editor_serial_settings_commit_to_template_on_confirm(app):
     app.selected_ids = {str(element["id"])}
     app._reset_history()
     editor = open_editor(app, element)
-    widget_with_text(editor, "일련화 설정…", ttk.Button).invoke()
-    settle(app)
+    assert editor._property_nav.selection() == ("serial",)
     variables = editor._serial_editor
     variables.mode.set("increase")
     variables.alphabet.set("영문 대문자")

@@ -101,7 +101,8 @@ def test_db_preview_row_restores_original_and_empty_general_cannot_apply(app):
     editor._barcode_text_editor.edit_modified(True);settle(app)
     widget_with_text(editor,'확인',ttk.Button).invoke();settle(app)
     assert element==before
-    assert '바코드 값' in editor._barcode_editor_status_var.get()
+    assert editor.winfo_exists()
+    assert 'QR 값이 비어 있습니다' in editor._barcode_editor_status_var.get()
 
 
 def test_preview_one_bit_white_pixels_and_zoom_close(app):

@@ -15,9 +15,13 @@ def test_top_brand_labels_use_chaeumlab() -> None:
 
     for path in files:
         source = path.read_text(encoding="utf-8")
-        assert "load_header_logo" in source
         assert "apply_window_icon" in source
-        assert "HeaderLogo.TLabel" in source
+        if path.name == "label_designer_app.py":
+            assert 'app_role="designer"' in source
+            assert 'return f"채움랩 라벨 디자이너 - ' in source
+        else:
+            assert "load_header_logo" in source
+            assert "HeaderLogo.TLabel" in source
         old_brand = "거복이" + "의꿈"
         assert f'text="{old_brand}", style="Brand.TLabel"' not in source
 
@@ -121,7 +125,6 @@ def test_customer_visible_helper_files_use_chaeumlab_brand() -> None:
     files = [
         PROJECT_ROOT / "register_label_filetype.ps1",
         PROJECT_ROOT / "scripts" / "install_tesseract_ocr.ps1",
-        PROJECT_ROOT / "tools" / "ocr" / "README.txt",
         PROJECT_ROOT / "고객용_실행폴더" / "register_label_filetype.ps1",
         PROJECT_ROOT / "고객용_실행폴더" / "scripts" / "install_tesseract_ocr.ps1",
         PROJECT_ROOT / "고객용_실행폴더" / "tools" / "ocr" / "README.txt",
