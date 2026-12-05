@@ -975,6 +975,7 @@ def test_inferred_barcode_values_replace_fallback_placeholders():
 
 
 def test_ocr_uses_bundled_tesseract_stdout(monkeypatch, tmp_path):
+    monkeypatch.setattr(label_designer_app, "executable_dir", lambda: tmp_path)
     tesseract = tmp_path / "tools" / "ocr" / "tesseract.exe"
     tessdata = tmp_path / "tools" / "ocr" / "tessdata"
     tessdata.mkdir(parents=True)
@@ -1002,7 +1003,8 @@ def test_ocr_uses_bundled_tesseract_stdout(monkeypatch, tmp_path):
     assert calls[0][1]["input"].startswith(b"\x89PNG")
 
 
-def test_resolve_tesseract_prefers_bundled_engine(tmp_path):
+def test_resolve_tesseract_prefers_bundled_engine(monkeypatch, tmp_path):
+    monkeypatch.setattr(label_designer_app, "executable_dir", lambda: tmp_path)
     tesseract = tmp_path / "tools" / "ocr" / "tesseract.exe"
     tesseract.parent.mkdir(parents=True)
     tesseract.write_bytes(b"fake")

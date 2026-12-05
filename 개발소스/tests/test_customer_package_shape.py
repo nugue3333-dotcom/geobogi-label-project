@@ -162,7 +162,7 @@ def test_customer_runner_uses_chaeumlab_user_data_folder() -> None:
 
     assert '"ChaeumLAB"' in text
     assert '"LabelPrintNext"' in text
-    assert "$LegacyUserDataDir" in text
+    assert "$LegacyUserDataDir" not in text
     assert 'Join-Path ([Environment]::GetFolderPath("LocalApplicationData")) "GeobogiLabel"' not in text
 
 

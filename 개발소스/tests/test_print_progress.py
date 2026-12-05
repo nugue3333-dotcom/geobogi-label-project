@@ -42,12 +42,16 @@ def test_different_job_requires_explicit_reset(tmp_path):
     assert reset.sent_indexes == []
 
 
-def test_completed_same_job_starts_a_fresh_print_job(tmp_path):
+def test_completed_same_job_starts_a_fresh_print_job(tmp_path, monkeypatch):
+    monkeypatch.setattr("barcode_label_automation.print_progress._utc_now",
+                        lambda: "2026-12-05T06:00:00+00:00")
     path = tmp_path / "out" / "print_progress.json"
     first = PrintProgress.open_for_job(path, [b"A"], "utf-8", {"source": "test"})
     first.mark_sending(1)
     first.mark_sent(1)
 
+    monkeypatch.setattr("barcode_label_automation.print_progress._utc_now",
+                        lambda: "2026-12-05T06:00:01+00:00")
     second = PrintProgress.open_for_job(path, [b"A"], "utf-8", {"source": "test"})
 
     assert second.pending_indexes == [1]

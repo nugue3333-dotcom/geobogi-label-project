@@ -73,6 +73,7 @@ MANIFEST_FILES = (
     ManifestFile("고객데이터_복원.cmd"),
     ManifestFile("00_install_trusted_location.cmd"),
     ManifestFile("run_label_job.cmd"),
+    ManifestFile("run_label_job.ps1", required=False),
     ManifestFile("00_고객PC_실행전점검.cmd"),
     ManifestFile("01_output_check.cmd"),
     ManifestFile("02_print_labels.cmd"),

@@ -1,4 +1,4 @@
-param(
+﻿param(
     [Parameter(Mandatory = $true)]
     [ValidateSet("DryRun", "Print", "OpenOutputFolder", "OpenLastRunLog")]
     [string]$Mode,
@@ -24,7 +24,6 @@ if ([string]::IsNullOrWhiteSpace($LocalAppDataDir)) {
     }
 }
 $UserDataDir = Join-Path (Join-Path $LocalAppDataDir "ChaeumLAB") "LabelPrintNext"
-$LegacyUserDataDir = Join-Path $LocalAppDataDir "GeobogiLabel"
 
 function Test-RestrictedInstallDir {
     param([string]$Path)
@@ -51,10 +50,6 @@ function Test-RestrictedInstallDir {
 }
 
 function Initialize-UserDataDir {
-    if ((-not (Test-Path -LiteralPath $UserDataDir)) -and (Test-Path -LiteralPath $LegacyUserDataDir)) {
-        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $UserDataDir) | Out-Null
-        Copy-Item -LiteralPath $LegacyUserDataDir -Destination $UserDataDir -Recurse -Force
-    }
     New-Item -ItemType Directory -Force -Path $UserDataDir | Out-Null
     foreach ($fileName in @("config.ini", "config.example.ini", "barcode_db.xlsx", "print_queue.xlsx", "labels.xlsm", "labels.xlsx", "sample_direct_open.gblabel")) {
         $source = Join-Path $InstallDir $fileName
