@@ -413,3 +413,33 @@ def test_default_ocr_choice_includes_korean_and_english_models(tmp_path):
     for language in ("kor", "eng"):
         (tmp_path / f"{language}.traineddata").touch()
     assert designer_app._tesseract_language(tmp_path) == "kor+eng"
+
+
+@pytest.mark.parametrize("quantity, expected", [(1, [(1, 1)]), (3, [(3, 1)]), (7, [(3, 2), (1, 1)])])
+def test_multi_column_command_prints_requested_label_count(tmp_path, monkeypatch, quantity, expected):
+    from barcode_label_automation import templates
+    from barcode_label_automation.config import load_config
+
+    path = tmp_path / "config.ini"
+    _config(path)
+    save_label_size(path, 100, 50)
+    config = load_config(path)
+    app = LabelDesignerApp.__new__(LabelDesignerApp)
+    app.template = default_template(100, 50)
+    app.template["label"].update(columns=3, column_gap_mm=5)
+    app.elements = [_element("line", "", 2, 3, 15, 1)]
+    calls = []
+
+    def bitmap(page, settings, copies):
+        width, height = page.size
+        slots = sum(
+            page.crop((round(width * i / 3), 0, round(width * (i + 1) / 3), height))
+            .convert("L").getextrema()[0] < 255
+            for i in range(3)
+        )
+        calls.append((slots, copies))
+        return b"sheet"
+
+    monkeypatch.setattr(templates, "render_media_bitmap", bitmap)
+    assert app.render_designer_print_command(config, {}, quantity) == b"sheet" * len(expected)
+    assert calls == expected

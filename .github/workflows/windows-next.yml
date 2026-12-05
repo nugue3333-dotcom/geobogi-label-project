@@ -112,6 +112,9 @@ jobs:
             ForEach-Object { "$((Get-FileHash $_.FullName).Hash)  $($_.Name)" } |
             Set-Content -Encoding utf8 (Join-Path $bundle 'SHA256.txt')
           New-Item -ItemType Junction -Path 고객용_실행폴더 -Target $target | Out-Null
+      - name: Verify installed dry run, backup, restore, and reinstall
+        timeout-minutes: 9
+        run: python scripts/verify_next_install.py --setup installer/output/Setup.exe --install-dir "$env:RUNNER_TEMP/ChaeumLAB-Next-Data"
       - uses: actions/upload-artifact@v4
         with:
           name: ChaeumLAB-Next-Windows-Customer-Package

@@ -694,6 +694,7 @@ class SettingsApp(tk.Tk):
         names = ("채움랩_프린터설정_고객용_매뉴얼.pdf", "채움LAB_프린터설정_고객용_매뉴얼.pdf")
         candidates = [root / folder / name for root in (self.base_dir, self.install_dir)
                       for folder in (Path("고객용_매뉴얼"), Path("docs/고객용_매뉴얼"), Path(".")) for name in names]
+        candidates.insert(0, self.install_dir / "docs" / "Next_고객_사용설명서.pdf")
         path = next((candidate for candidate in candidates if candidate.is_file()), None)
         if path is None:
             messagebox.showwarning("고객 매뉴얼", "프린터설정 고객 매뉴얼을 찾을 수 없습니다. 고객 배포 폴더 전체를 확인하세요.", parent=self)

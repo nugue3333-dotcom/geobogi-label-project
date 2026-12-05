@@ -27,7 +27,7 @@
 - 지원 문의 시 버전정보.txt 내용을 함께 확인하세요.
 - Program Files처럼 쓰기 권한이 제한된 위치에 설치하면 설정, DB, 출력 파일은 자동으로
   %LOCALAPPDATA%\ChaeumLAB\LabelPrintNext 폴더에 저장됩니다.
-- 구버전 %LOCALAPPDATA%\GeobogiLabel 데이터가 있으면 첫 실행 시 새 폴더로 복사됩니다.
+- 기존 버전의 도안과 Excel은 필요한 파일을 직접 열어 사용하세요.
 - 업데이트 배포본을 다시 복사해도 기존 config.ini가 있으면 고객 프린터 설정은 자동으로 덮어쓰지 않습니다.
   기본값으로 되돌릴 때만 백업 후 config.example.ini를 참고하세요.
 - PC 교체나 백업 시 설치 폴더와 %LOCALAPPDATA%\ChaeumLAB\LabelPrintNext 폴더를 함께 보관하세요.
@@ -107,7 +107,7 @@
 10. 고객 데이터 백업/복원
 - 출력 관리 화면의 파일 > 고객 데이터 백업 또는 고객데이터_백업.cmd를 실행합니다.
 - 백업 파일은 out\chaeumlab_customer_backup_YYYYMMDD_HHMMSS.zip 형식으로 저장됩니다.
-- 백업 ZIP에는 config.ini, barcode_db.xlsx, print_queue.xlsx, labels.xlsm, templates, db, assets/images 폴더가 포함됩니다.
+- 백업 ZIP에는 config.ini, barcode_db.xlsx, print_queue.xlsx, labels.xlsx 또는 labels.xlsm, templates, db, assets/images 폴더가 포함됩니다.
 - EXE 실행 파일, out 폴더, 실행 로그, 지원 ZIP은 백업에 포함하지 않습니다.
 - 새 PC나 재설치 후에는 출력 관리 화면의 파일 > 고객 데이터 복원 또는 고객데이터_복원.cmd를 실행합니다.
 - 복원할 backup ZIP을 선택하면 현재 데이터가 먼저 out 폴더에 pre-restore 백업으로 저장된 뒤 복원됩니다.

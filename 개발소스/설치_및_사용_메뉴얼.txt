@@ -48,7 +48,7 @@
 주의
 - Program Files처럼 권한 제한이 강한 위치에 설치해도 실행은 가능합니다.
 - 이 경우 설정, DB, 인쇄 데이터, 출력 로그는 자동으로 %LOCALAPPDATA%\ChaeumLAB\LabelPrintNext 폴더에 저장됩니다.
-- 구버전 %LOCALAPPDATA%\GeobogiLabel 데이터가 있으면 첫 실행 시 새 폴더로 복사됩니다.
+- 기존 버전의 도안과 Excel은 필요한 파일을 직접 열어 사용하세요.
 - 업데이트 배포본을 다시 복사해도 기존 config.ini가 있으면 고객 프린터 설정은 자동으로 덮어쓰지 않습니다.
   기본값으로 되돌릴 때만 백업 후 config.example.ini를 참고하세요.
 - 고객 PC를 교체하거나 백업할 때는 설치 폴더와 %LOCALAPPDATA%\ChaeumLAB\LabelPrintNext 폴더를 함께 보관하세요.

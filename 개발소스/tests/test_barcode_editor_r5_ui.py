@@ -74,7 +74,7 @@ def test_visible_gs1_manual_add_edit_validate_apply_close(app,width,height,facto
     from pathlib import Path
     from PIL import ImageGrab
     output=Path(__file__).resolve().parents[1]/'outputs/editor-r5'
-    output.mkdir(exist_ok=True)
+    output.mkdir(parents=True, exist_ok=True)
     editor.lift();editor.attributes('-topmost',True);editor.focus_force();settle(app);time.sleep(.35)
     x,y,w,h=rect(editor)
     ImageGrab.grab(bbox=(x,y,x+w,y+h),all_screens=True).save(output/f'gs1-{width}-{factor}.png')

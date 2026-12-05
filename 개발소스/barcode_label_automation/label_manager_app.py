@@ -120,6 +120,7 @@ class LabelManagerApp(tk.Tk):
             self.install_dir / "사용안내.txt",
         )
         self.manual_path = _first_existing(
+            self.install_dir / "docs" / "Next_고객_사용설명서.pdf",
             *(root / folder / name for name in ("채움랩_라벨출력관리_고객용_매뉴얼.pdf", "채움LAB_라벨출력관리_고객용_매뉴얼.pdf")
               for root in (base_dir, self.install_dir)
               for folder in (Path("고객용_매뉴얼"), Path("docs/고객용_매뉴얼"), Path("."))),

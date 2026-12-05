@@ -11525,13 +11525,9 @@ class LabelDesignerApp(tk.Tk):
         subprocess.Popen(["explorer.exe", str(path)])
 
     def open_customer_manual(self) -> None:
-        next_manual = executable_dir() / "docs" / "Next_고객_사용설명서.pdf"
-        if next_manual.is_file():
-            os.startfile(next_manual)
-            return
-        relative = Path("docs/고객용_매뉴얼/채움랩_라벨디자이너_고객용_매뉴얼.pdf")
-        for root in (self.install_dir, self.base_dir):
-            candidate = root / relative
+        manuals = (Path("docs/Next_고객_사용설명서.pdf"),
+                   Path("docs/고객용_매뉴얼/채움랩_라벨디자이너_고객용_매뉴얼.pdf"))
+        for candidate in (root / manual for manual in manuals for root in (self.install_dir, self.base_dir)):
             if candidate.is_file():
                 try:
                     os.startfile(candidate)
