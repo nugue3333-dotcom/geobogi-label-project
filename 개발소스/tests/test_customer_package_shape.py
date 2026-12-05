@@ -1,8 +1,9 @@
+import os
 from pathlib import Path
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
-CUSTOMER_DIR = PROJECT_ROOT / "고객용_실행폴더"
+CUSTOMER_DIR = Path(os.environ.get("CHAEUM_TEST_INSTALL_DIR") or PROJECT_ROOT / "고객용_실행폴더")
 
 
 def test_designer_spec_keeps_assets_without_embedding_external_ocr(monkeypatch) -> None:

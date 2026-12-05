@@ -1,9 +1,11 @@
+import os
 from pathlib import Path
 
 from PIL import Image
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
+CUSTOMER_DIR = Path(os.environ.get("CHAEUM_TEST_INSTALL_DIR") or PROJECT_ROOT / "고객용_실행폴더")
 
 
 def test_top_brand_labels_use_chaeumlab() -> None:
@@ -125,9 +127,9 @@ def test_customer_visible_helper_files_use_chaeumlab_brand() -> None:
     files = [
         PROJECT_ROOT / "register_label_filetype.ps1",
         PROJECT_ROOT / "scripts" / "install_tesseract_ocr.ps1",
-        PROJECT_ROOT / "고객용_실행폴더" / "register_label_filetype.ps1",
-        PROJECT_ROOT / "고객용_실행폴더" / "scripts" / "install_tesseract_ocr.ps1",
-        PROJECT_ROOT / "고객용_실행폴더" / "tools" / "ocr" / "README.txt",
+        CUSTOMER_DIR / "register_label_filetype.ps1",
+        CUSTOMER_DIR / "scripts" / "install_tesseract_ocr.ps1",
+        CUSTOMER_DIR / "tools" / "ocr" / "README.txt",
     ]
 
     for path in files:

@@ -111,7 +111,7 @@ jobs:
           Get-ChildItem $bundle.FullName -File |
             ForEach-Object { "$((Get-FileHash $_.FullName).Hash)  $($_.Name)" } |
             Set-Content -Encoding utf8 (Join-Path $bundle 'SHA256.txt')
-          New-Item -ItemType Junction -Path 고객용_실행폴더 -Target $target | Out-Null
+          "CHAEUM_TEST_INSTALL_DIR=$target" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
       - name: Verify installed dry run, backup, restore, and reinstall
         timeout-minutes: 9
         run: python scripts/verify_next_install.py --setup installer/output/Setup.exe --install-dir "$env:RUNNER_TEMP/ChaeumLAB-Next-Data"

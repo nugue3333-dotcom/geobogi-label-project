@@ -2,18 +2,20 @@ from __future__ import annotations
 
 import shutil
 import subprocess
+import os
 from pathlib import Path
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
+CUSTOMER_DIR = Path(os.environ.get("CHAEUM_TEST_INSTALL_DIR") or PROJECT_ROOT / "고객용_실행폴더")
 
 
 def test_customer_start_menu_help_runs() -> None:
-    menu_path = PROJECT_ROOT / "고객용_실행폴더" / "시작하기.cmd"
+    menu_path = CUSTOMER_DIR / "시작하기.cmd"
 
     completed = subprocess.run(
         ["cmd.exe", "/c", str(menu_path), "help"],
-        cwd=PROJECT_ROOT / "고객용_실행폴더",
+        cwd=CUSTOMER_DIR,
         text=True,
         encoding="utf-8",
         errors="replace",
@@ -33,11 +35,11 @@ def test_customer_start_menu_help_runs() -> None:
 
 
 def test_customer_start_menu_quit_runs_without_prompt() -> None:
-    menu_path = PROJECT_ROOT / "고객용_실행폴더" / "시작하기.cmd"
+    menu_path = CUSTOMER_DIR / "시작하기.cmd"
 
     completed = subprocess.run(
         ["cmd.exe", "/c", str(menu_path), "quit"],
-        cwd=PROJECT_ROOT / "고객용_실행폴더",
+        cwd=CUSTOMER_DIR,
         text=True,
         encoding="utf-8",
         errors="replace",
@@ -50,7 +52,7 @@ def test_customer_start_menu_quit_runs_without_prompt() -> None:
 
 
 def test_customer_first_run_script_has_quiet_steps() -> None:
-    script = (PROJECT_ROOT / "고객용_실행폴더" / "처음실행_점검.cmd").read_text(encoding="utf-8")
+    script = (CUSTOMER_DIR / "처음실행_점검.cmd").read_text(encoding="utf-8")
 
     assert "install_chaeumlab_font.ps1\" -Quiet" in script
     assert "00_고객PC_실행전점검.cmd\" -Quiet" in script
@@ -101,11 +103,11 @@ def test_file_association_command_missing_designer_fails_without_registry_change
 
 
 def test_customer_start_menu_version_runs() -> None:
-    menu_path = PROJECT_ROOT / "고객용_실행폴더" / "시작하기.cmd"
+    menu_path = CUSTOMER_DIR / "시작하기.cmd"
 
     completed = subprocess.run(
         ["cmd.exe", "/c", str(menu_path), "version"],
-        cwd=PROJECT_ROOT / "고객용_실행폴더",
+        cwd=CUSTOMER_DIR,
         text=True,
         encoding="utf-8",
         errors="replace",
@@ -120,18 +122,18 @@ def test_customer_start_menu_version_runs() -> None:
 
 
 def test_customer_start_menu_prefers_next_pdf_manual() -> None:
-    script = (PROJECT_ROOT / "고객용_실행폴더" / "시작하기.cmd").read_text(encoding="utf-8")
+    script = (CUSTOMER_DIR / "시작하기.cmd").read_text(encoding="utf-8")
 
     docx_index = script.index("라벨출력패키지_고객용_매뉴얼.docx")
     text_index = script.index("설치_및_사용_메뉴얼.txt")
     pdf_index = script.index("docs\\Next_고객_사용설명서.pdf")
-    assert (PROJECT_ROOT / "고객용_실행폴더" / "docs" / "Next_고객_사용설명서.pdf").is_file()
+    assert (CUSTOMER_DIR / "docs" / "Next_고객_사용설명서.pdf").is_file()
     assert pdf_index < docx_index < text_index
     assert "상세 매뉴얼 파일을 찾을 수 없습니다." in script
 
 
 def test_customer_restore_command_invokes_job_runner_restore() -> None:
-    script = (PROJECT_ROOT / "고객용_실행폴더" / "고객데이터_복원.cmd").read_text(encoding="utf-8")
+    script = (CUSTOMER_DIR / "고객데이터_복원.cmd").read_text(encoding="utf-8")
 
     assert "chcp 65001 >nul" in "\n".join(script.splitlines()[:3])
     assert "라벨작업실행기.exe\" Restore --backup-zip" in script
