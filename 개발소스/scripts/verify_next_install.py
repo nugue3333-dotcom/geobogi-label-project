@@ -34,7 +34,10 @@ def verify(setup: Path, directory: Path) -> None:
     protected = {path: path.read_bytes() for path in (config, source, directory / "barcode_db.xlsx",
                                                       directory / "print_queue.xlsx")}
     run(directory, [runner, "Backup", *args])
-    backup = next((directory / "_backup").glob("*.zip"))
+    backups = list((directory / "out").glob("chaeumlab_customer_backup_*.zip"))
+    if len(backups) != 1:
+        raise RuntimeError(f"Expected one backup ZIP, found {len(backups)}")
+    backup = backups[0]
     config.write_bytes(config.read_bytes() + b"; QA edit after backing up\n")
     run(directory, [runner, "Restore", *args, "--backup-zip", backup])
     if any(path.read_bytes() != content for path, content in protected.items()):
