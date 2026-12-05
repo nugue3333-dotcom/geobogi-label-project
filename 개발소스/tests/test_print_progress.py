@@ -50,15 +50,20 @@ def test_completed_same_job_starts_a_fresh_print_job(tmp_path, monkeypatch):
     first.mark_sending(1)
     first.mark_sent(1)
 
-    monkeypatch.setattr("barcode_label_automation.print_progress._utc_now",
-                        lambda: "2026-12-05T06:00:01+00:00")
+    assert PrintProgress.load(path).sent_indexes == [1]
+
+    # The same Windows clock tick can cover both explicit print actions.
     second = PrintProgress.open_for_job(path, [b"A"], "utf-8", {"source": "test"})
 
     assert second.pending_indexes == [1]
     assert second.sent_indexes == []
     assert second.unknown_indexes == []
     assert second.job_fingerprint == first.job_fingerprint
-    assert second._data["created_at"] != first._data["created_at"]
+    assert second._data["created_at"] == first._data["created_at"]
+    persisted = PrintProgress.load(path)
+    assert persisted.pending_indexes == [1]
+    assert persisted.sent_indexes == []
+    assert persisted.unknown_indexes == []
 
 
 def test_corrupt_sidecar_blocks_instead_of_silently_resetting(tmp_path):

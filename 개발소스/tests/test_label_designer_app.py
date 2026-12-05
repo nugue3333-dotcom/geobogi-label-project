@@ -975,6 +975,9 @@ def test_inferred_barcode_values_replace_fallback_placeholders():
 
 
 def test_ocr_uses_bundled_tesseract_stdout(monkeypatch, tmp_path):
+    for name in label_designer_app.OCR_TESSERACT_ENV_VARS:
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(label_designer_app, "pyinstaller_bundle_dir", lambda: None)
     monkeypatch.setattr(label_designer_app, "executable_dir", lambda: tmp_path)
     tesseract = tmp_path / "tools" / "ocr" / "tesseract.exe"
     tessdata = tmp_path / "tools" / "ocr" / "tessdata"
@@ -1004,12 +1007,22 @@ def test_ocr_uses_bundled_tesseract_stdout(monkeypatch, tmp_path):
 
 
 def test_resolve_tesseract_prefers_bundled_engine(monkeypatch, tmp_path):
-    monkeypatch.setattr(label_designer_app, "executable_dir", lambda: tmp_path)
-    tesseract = tmp_path / "tools" / "ocr" / "tesseract.exe"
-    tesseract.parent.mkdir(parents=True)
-    tesseract.write_bytes(b"fake")
+    install = tmp_path / "install"
+    data = tmp_path / "customer-data"
+    bundle = tmp_path / "bundle"
+    path_engine = tmp_path / "system" / "tesseract.exe"
+    relative = Path("tools/ocr/tesseract.exe")
+    for engine in (install / relative, data / relative, bundle / relative, path_engine):
+        engine.parent.mkdir(parents=True)
+        engine.touch()
 
-    assert _resolve_tesseract_executable(tmp_path) == tesseract
+    for name in label_designer_app.OCR_TESSERACT_ENV_VARS:
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(label_designer_app, "executable_dir", lambda: install)
+    monkeypatch.setattr(label_designer_app, "pyinstaller_bundle_dir", lambda: bundle)
+    monkeypatch.setattr(label_designer_app.shutil, "which", lambda _name: str(path_engine))
+
+    assert _resolve_tesseract_executable(data) == install / relative
 
 
 def test_resolve_tesseract_uses_exe_sidecar_with_separate_customer_data(monkeypatch, tmp_path):

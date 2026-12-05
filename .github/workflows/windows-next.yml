@@ -121,6 +121,23 @@ jobs:
           path: 개발소스/installer/customer/*
           if-no-files-found: error
           compression-level: 0
+      - name: Verify the four regressions separately and together
+        timeout-minutes: 4
+        run: |
+          $cases = @(
+            'tests/test_customer_package_shape.py::test_customer_runner_uses_chaeumlab_user_data_folder',
+            'tests/test_label_designer_app.py::test_ocr_uses_bundled_tesseract_stdout',
+            'tests/test_label_designer_app.py::test_resolve_tesseract_prefers_bundled_engine',
+            'tests/test_print_progress.py::test_completed_same_job_starts_a_fresh_print_job'
+          )
+          foreach ($case in $cases) {
+            Write-Output "Standalone: $case"
+            python -m pytest -q $case
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+          Write-Output "Combined: four regressions"
+          python -m pytest -q @cases
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Full Windows regression
         timeout-minutes: 16
         run: |
