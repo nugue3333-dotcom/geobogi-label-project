@@ -481,6 +481,9 @@ def _apply_exact_snapshot(base_dir: Path, payload_dir: Path, rollback_dir: Path)
         for relative in managed_targets:
             live = base_dir / Path(*relative.split("/"))
             staged = payload_dir / Path(*relative.split("/"))
+            # Backups made before Next supported this workbook could not include it.
+            if relative == "labels.xlsx" and not staged.is_file():
+                continue
             saved = rollback_dir / Path(*relative.split("/"))
             _validate_live_parent(base_dir, live.parent)
             if live.exists() or live.is_symlink():
@@ -518,20 +521,11 @@ def _apply_exact_snapshot(base_dir: Path, payload_dir: Path, rollback_dir: Path)
         raise CustomerBackupError(f"복원 적용에 실패하여 기존 데이터로 rollback했습니다: {apply_error}") from apply_error
 
     shutil.rmtree(rollback_dir)
-    return sum(1 for path in _iter_managed_payload_files(payload_dir, base_dir) if path.is_file())
-
-
-def _iter_managed_payload_files(payload_dir: Path, base_dir: Path):
-    # Installed files now live under base_dir; payload_dir is mostly empty after directory moves.
-    del payload_dir
-    for file_name in BACKUP_FILES:
-        path = base_dir / file_name
-        if path.is_file():
-            yield path
-    for dir_name in BACKUP_DIRS:
-        root = base_dir / Path(*dir_name.split("/"))
-        if root.is_dir():
-            yield from (path for path in root.rglob("*") if path.is_file())
+    restored = 0
+    for relative in installed_new:
+        path = base_dir / relative
+        restored += 1 if path.is_file() else sum(item.is_file() for item in path.rglob("*"))
+    return restored
 
 
 def _validate_live_parent(base_dir: Path, parent: Path) -> None:

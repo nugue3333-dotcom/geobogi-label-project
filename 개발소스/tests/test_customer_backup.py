@@ -213,6 +213,7 @@ def test_restore_applies_exact_managed_snapshot_and_keeps_unmanaged_files(tmp_pa
     (source / "assets" / "images" / "new.png").write_bytes(b"new-image")
     (target / "config.ini").write_bytes(b"old")
     (target / "barcode_db.xlsx").write_bytes(b"stale-db")
+    (target / "labels.xlsx").write_bytes(b"workbook added after backup")
     (target / "templates").mkdir()
     (target / "templates" / "stale.json").write_bytes(b"stale")
     (target / "assets" / "images").mkdir(parents=True)
@@ -227,6 +228,7 @@ def test_restore_applies_exact_managed_snapshot_and_keeps_unmanaged_files(tmp_pa
     assert result.restored_files == 2
     assert (target / "config.ini").read_bytes() == b"new"
     assert not (target / "barcode_db.xlsx").exists()
+    assert (target / "labels.xlsx").read_bytes() == b"workbook added after backup"
     assert not (target / "templates").exists()
     assert not (target / "assets" / "images" / "stale.png").exists()
     assert (target / "assets" / "images" / "new.png").read_bytes() == b"new-image"
