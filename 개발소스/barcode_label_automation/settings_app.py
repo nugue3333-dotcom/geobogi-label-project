@@ -202,12 +202,17 @@ def load_settings(path: str | Path) -> PrinterSettings:
     )
 
 
-def save_settings(path: str | Path, settings: PrinterSettings) -> None:
+def save_settings(
+    path: str | Path, settings: PrinterSettings, *,
+    printer_profiles: dict[str, dict[str, object]] | None = None,
+    use_document_media: bool = False,
+) -> None:
     _validate_settings(settings)
     config_path = Path(path)
     parser = _read_parser(config_path)
     _ensure_sections(parser)
 
+    brand_changed = parser.get("printer", "brand", fallback="") != settings.brand
     parser.set("printer", "brand", settings.brand)
     if settings.model.strip():
         parser.set("printer", "model", settings.model.strip())
@@ -219,8 +224,9 @@ def save_settings(path: str | Path, settings: PrinterSettings) -> None:
     parser.set("printer", "media_handling", settings.media_handling)
     parser.set("printer", "speed", str(settings.print_speed))
     parser.set("printer", "density", str(settings.print_density))
-    parser.set("printer", "language", "auto")
-    parser.set("printer", "command_encoding", "auto")
+    if printer_profiles is None or brand_changed:
+        parser.set("printer", "language", "auto")
+        parser.set("printer", "command_encoding", "auto")
     parser.set("printer", "ip", settings.ip)
     parser.set("printer", "port", str(settings.port))
     parser.set("printer", "windows_printer_name", settings.windows_printer_name or "auto")
@@ -233,7 +239,8 @@ def save_settings(path: str | Path, settings: PrinterSettings) -> None:
         value = getattr(settings, key)
         parser.set("label", key, "auto" if value is None else _format_float(value))
     parser.set("label", "offsets_profile", settings.brand)
-    parser.remove_option("label", "bixolon_extended_stop")
+    if printer_profiles is None or brand_changed:
+        parser.remove_option("label", "bixolon_extended_stop")
     parser.set("label", "media_type", settings.media_type)
 
     parser.set("barcode", "type", settings.barcode_type)
@@ -263,6 +270,14 @@ def save_settings(path: str | Path, settings: PrinterSettings) -> None:
     if not parser.has_option("data", "output_dir"):
         parser.set("data", "output_dir", DEFAULTS["data"]["output_dir"])
 
+    if printer_profiles is not None:
+        if not parser.has_section("windows_printer_profiles"):
+            parser.add_section("windows_printer_profiles")
+        parser.set("windows_printer_profiles", "profiles_json", json.dumps(printer_profiles, ensure_ascii=True))
+    if use_document_media:
+        if not parser.has_section("designer"):
+            parser.add_section("designer")
+        parser.set("designer", "use_document_media", "yes")
     write_config_atomic(config_path, parser)
 
 
@@ -452,9 +467,8 @@ def _format_float(value: float) -> str:
     return str(int(value)) if value == int(value) else str(value)
 
 
-class SettingsApp(tk.Tk):
-    def __init__(self, config_path: Path) -> None:
-        super().__init__()
+class SettingsWindow:
+    def _initialize_settings(self, config_path: Path) -> None:
         self._display_scale = self._resolve_display_scale()
         self._base_title = "채움랩 프린터 설정"
         self._settings_dirty = False
@@ -462,7 +476,7 @@ class SettingsApp(tk.Tk):
         self.config_path = config_path
         self.base_dir = config_path.parent
         self.install_dir = executable_dir() if getattr(sys, "frozen", False) else self.base_dir
-        self.printer_names = installed_printers()
+        self.printer_names = self._initial_printer_names()
         self.title(self._base_title)
         apply_window_icon(self, base_dir=self.base_dir, install_dir=self.install_dir, app_role="settings")
         set_initial_window_size(
@@ -532,6 +546,9 @@ class SettingsApp(tk.Tk):
         self.bind("<Control-s>", self._save_shortcut)
         self.bind("<Escape>", lambda _event: self._confirm_close())
         self.protocol("WM_DELETE_WINDOW", self._confirm_close)
+
+    def _initial_printer_names(self) -> list[str]:
+        return installed_printers()
 
     def _resolve_display_scale(self) -> float:
         try:
@@ -762,15 +779,16 @@ class SettingsApp(tk.Tk):
             wraplength=430,
         ).grid(row=0, column=0, sticky="w")
 
-    def _build_printer_section(self, parent: ttk.Frame, row: int) -> None:
+    def _build_printer_section(self, parent: ttk.Frame, row: int, *, show_brand: bool = True) -> None:
         frame = self._section_card(parent, row, "1. 장비와 출력")
         frame.columnconfigure(1, weight=1)
-        ttk.Label(frame, text="제조사").grid(row=0, column=0, sticky="w", padx=(0, 12), pady=3)
-        self.brand_box = ttk.Combobox(
-            frame, textvariable=self.brand_var, values=list(BRAND_VALUES), state="readonly", width=18
-        )
-        self.brand_box.grid(row=0, column=1, sticky="ew", pady=3)
-        self.brand_box.bind("<<ComboboxSelected>>", self._sync_media_handling_state)
+        if show_brand:
+            ttk.Label(frame, text="제조사").grid(row=0, column=0, sticky="w", padx=(0, 12), pady=3)
+            self.brand_box = ttk.Combobox(
+                frame, textvariable=self.brand_var, values=list(BRAND_VALUES), state="readonly", width=18
+            )
+            self.brand_box.grid(row=0, column=1, sticky="ew", pady=3)
+            self.brand_box.bind("<<ComboboxSelected>>", self._sync_media_handling_state)
         ttk.Label(frame, text="\uc778\uc1c4 \ubc29\uc2dd").grid(row=1, column=0, sticky="w", padx=(0, 12), pady=3)
         method_frame = ttk.Frame(frame, style="Surface.TFrame")
         method_frame.grid(row=1, column=1, sticky="ew", pady=3)
@@ -837,13 +855,14 @@ class SettingsApp(tk.Tk):
             printer_row, textvariable=self.printer_name_var, values=self.printer_names, width=14
         )
         self.printer_box.grid(row=0, column=0, sticky="ew")
-        ttk.Button(printer_row, text="\ubaa9\ub85d \uc0c8\ub85c\uace0\uce68", command=self.refresh_printers, style="Secondary.TButton").grid(row=0, column=1, padx=(8, 0))
+        self.refresh_button = ttk.Button(printer_row, text="목록 새로고침", command=self.refresh_printers, style="Secondary.TButton")
+        self.refresh_button.grid(row=0, column=1, padx=(8, 0))
         self._connection_check_button = ttk.Button(
             frame, text="연결 확인", command=self.check_connection, style="Secondary.TButton",
         )
         self._connection_check_button.grid(row=3, column=0, columnspan=2, sticky="w", pady=(9, 0))
 
-    def _build_label_section(self, parent: ttk.Frame, row: int) -> None:
+    def _build_label_section(self, parent: ttk.Frame, row: int, *, show_dpi: bool = True) -> None:
         frame = self._section_card(parent, row, "3. 용지")
         for col in range(4):
             frame.columnconfigure(col, weight=1)
@@ -853,7 +872,7 @@ class SettingsApp(tk.Tk):
             ("갭/마크 크기(mm)", self.gap_var),
             ("DPI", self.dpi_var),
         ]
-        for idx, (label, var) in enumerate(entries):
+        for idx, (label, var) in enumerate(entries if show_dpi else entries[:-1]):
             ttk.Label(frame, text=label).grid(row=0, column=idx, sticky="w", padx=(0 if idx == 0 else 8, 2), pady=(0, 2))
             widget = (
                 ttk.Combobox(frame, textvariable=var, values=["203", "300", "600"], width=6)
@@ -1125,10 +1144,19 @@ class SettingsApp(tk.Tk):
             if not should_reload:
                 return
         try:
-            settings = load_settings(self.config_path)
+            settings = self._read_settings()
         except Exception as exc:
-            messagebox.showerror("\uc124\uc815 \uc77d\uae30 \uc2e4\ud328", str(exc))
+            messagebox.showerror("설정 읽기 실패", str(exc), parent=self)
             return
+        self._populate_settings(settings)
+        self._set_settings_dirty(False)
+        self.status_var.set("현재 설정을 불러왔습니다.")
+        self._update_validation_summary()
+
+    def _read_settings(self) -> PrinterSettings:
+        return load_settings(self.config_path)
+
+    def _populate_settings(self, settings: PrinterSettings) -> None:
         self._suspend_dirty_tracking = True
         self._offset_context = None
         self._offset_drafts = {}
@@ -1176,9 +1204,6 @@ class SettingsApp(tk.Tk):
         self._sync_connection_state()
         self._sync_barcode_layout_state()
         self._suspend_dirty_tracking = False
-        self._set_settings_dirty(False)
-        self.status_var.set("\ud604\uc7ac \uc124\uc815\uc744 \ubd88\ub7ec\uc654\uc2b5\ub2c8\ub2e4.")
-        self._update_validation_summary()
         self._sync_advanced_media_state()
 
     def _save_shortcut(self, _event: tk.Event | None = None) -> str:
@@ -1449,8 +1474,11 @@ class SettingsApp(tk.Tk):
             pdf417_module_height=10,
             encoder_options=dict(self.encoder_options) if BARCODE_TYPE_VALUES.get(self.barcode_type_var.get()) == self._encoder_options_type else {},
         )
-        _validate_settings(settings)
+        self._validate_collected_settings(settings)
         return settings
+
+    def _validate_collected_settings(self, settings: PrinterSettings) -> None:
+        _validate_settings(settings)
 
     def _sync_connection_state(self) -> None:
         mode = MODE_VALUES.get(self.mode_var.get(), "network")
@@ -1480,6 +1508,12 @@ class SettingsApp(tk.Tk):
         state = "disabled" if self.barcode_auto_layout_var.get() else "normal"
         for widget in (self.barcode_x_entry, self.barcode_y_entry):
             widget.configure(state=state)
+
+
+class SettingsApp(SettingsWindow, tk.Tk):
+    def __init__(self, config_path: Path) -> None:
+        super().__init__()
+        self._initialize_settings(config_path)
 
 
 def main(argv: list[str] | None = None) -> int:

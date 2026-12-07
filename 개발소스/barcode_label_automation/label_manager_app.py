@@ -1585,10 +1585,11 @@ class LabelManagerApp(tk.Tk):
         return self._invoke_print_engine(args)
 
     def open_settings(self) -> None:
-        if self.settings_exe is None:
-            messagebox.showwarning("\ud504\ub9b0\ud130 \uc124\uc815", "\ud504\ub9b0\ud130\uc124\uc815.exe\ub97c \ucc3e\uc744 \uc218 \uc5c6\uc2b5\ub2c8\ub2e4.")
-            return
-        subprocess.Popen([str(self.settings_exe), "--config", str(self.config_path)], cwd=self.base_dir, creationflags=_creationflags())
+        from .integrated_printer_settings import PrinterSettingsDialog
+        PrinterSettingsDialog(
+            self, self.config_path,
+            on_apply=lambda _document: self.status_var.set("프린터·용지 설정을 적용했습니다."),
+        )
 
     def open_designer(self) -> None:
         if self.designer_exe is None:

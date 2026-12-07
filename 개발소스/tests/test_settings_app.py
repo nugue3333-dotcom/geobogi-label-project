@@ -8,7 +8,7 @@ from configparser import ConfigParser
 import pytest
 
 from barcode_label_automation import config as config_module
-from barcode_label_automation.settings_app import PrinterSettings, SettingsApp, load_settings, main, save_settings, validate_settings
+from barcode_label_automation.settings_app import PrinterSettings, SettingsApp, SettingsWindow, load_settings, main, save_settings, validate_settings
 
 
 def test_save_settings_updates_config_ini(tmp_path):
@@ -414,7 +414,7 @@ def test_settings_ui_explains_auto_barcode_layout_locked_fields():
 
 
 def test_settings_ui_protects_unsaved_changes_before_reload_or_close():
-    source = inspect.getsource(SettingsApp)
+    source = inspect.getsource(SettingsWindow)
 
     assert "_install_dirty_tracking" in source
     assert "WM_DELETE_WINDOW" in source

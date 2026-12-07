@@ -1,8 +1,8 @@
 ﻿[Setup]
 AppId=ChaeumLAB.LabelDesigner.Next
 AppName=채움랩 라벨디자이너 Next
-AppVersion=2026.12.04.2
-VersionInfoVersion=2026.12.04.2
+AppVersion=2026.12.07.1
+VersionInfoVersion=2026.12.07.1
 DefaultDirName={autopf}\ChaeumLAB\LabelDesigner Next
 DefaultGroupName=채움랩 라벨디자이너 Next
 OutputDir=output
@@ -31,4 +31,6 @@ Source: "payload\*"; DestDir: "{app}"; Excludes: "config.ini,barcode_db.xlsx,pri
 Name: "{group}\사용설명서"; Filename: "{app}\docs\Next_고객_사용설명서.pdf"
 Name: "{group}\라벨디자이너"; Filename: "{app}\라벨디자이너.exe"
 Name: "{group}\출력 관리"; Filename: "{app}\라벨출력관리.exe"
-Name: "{group}\프린터 설정"; Filename: "{app}\프린터설정.exe"
+
+[InstallDelete]
+Type: files; Name: "{group}\프린터 설정.lnk"

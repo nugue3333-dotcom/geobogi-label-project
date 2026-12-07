@@ -490,3 +490,86 @@ def test_designer_clipboard_shared_paper_and_unlimited_quantity(tmp_path, monkey
         assert path.read_bytes() == original_bytes
     finally:
         app.destroy()
+
+
+def test_print_settings_applies_the_windows_queue_and_keeps_document_size_separate(tmp_path, monkeypatch):
+    from barcode_label_automation import integrated_printer_settings as integrated
+    from barcode_label_automation.config import load_config
+
+    monkeypatch.setattr(label_designer_app.LabelDesignerApp, "_offer_start_dialog", lambda self: None)
+    monkeypatch.setattr(label_designer_app, "get_windows_printer_port", lambda name: "USB002")
+    monkeypatch.setattr(integrated, "enumerate_windows_printers", lambda: [
+        integrated.WindowsPrinter("TSC 포장실", "TSC TTP-247", "USB002", 300),
+        integrated.WindowsPrinter("TSC 출고실", "TSC TTP-247", "USB003", None),
+    ])
+    warnings = []
+    monkeypatch.setattr(integrated.messagebox, "showwarning", lambda *args, **kwargs: warnings.append(args))
+    config_path = tmp_path / "config.ini"
+    save_settings(config_path, PrinterSettings("tsc", "network", "direct_thermal", "127.0.0.1",
+                                               9100, "auto", 100, 50, 203, 3))
+    app = label_designer_app.LabelDesignerApp(tmp_path, register_file_association=False)
+
+    def settings_dialog():
+        _only_widget(print_dialog, "프린터 선택").invoke()
+        popup = _window_with_title(print_dialog, "프린터·용지 설정")
+        deadline = monotonic() + 3
+        while not popup.printer_names and monotonic() < deadline:
+            _settle(app)
+            sleep(0.02)
+        assert popup.printer_names == ["TSC 포장실", "TSC 출고실"]
+        return popup
+
+    try:
+        app.open_print_dialog()
+        print_dialog = _window_with_title(app, "인쇄")
+        popup = settings_dialog()
+        original = config_path.read_bytes()
+        popup.printer_box.current(1)
+        popup._select_queue()
+        assert popup.dpi_var.get() == ""
+        assert not popup.save_to_file()
+        assert warnings and config_path.read_bytes() == original
+        _only_widget(popup, "취소").invoke()
+        assert app.grab_current() == print_dialog
+
+        popup = settings_dialog()
+        popup.printer_box.current(0)
+        popup._select_queue()
+        assert "USB002" in popup.driver_var.get() and popup.dpi_var.get() == "300"
+        popup.width_var.set("85")
+        popup.height_var.set("45")
+        popup.print_speed_var.set("5")
+        popup.print_density_var.set("10")
+        popup.media_handling_var.set(settings_app.MEDIA_HANDLING_LABELS["cutter"])
+        _only_widget(popup, "적용").invoke()
+        assert print_dialog.winfo_exists() and app.grab_current() == print_dialog
+        assert app.printer_status_var.get() == "TSC 포장실"
+        assert app.printer_model_var.get() == "TSC / TTP-247"
+        config = load_config(config_path)
+        assert (config.printer.print_speed, config.printer.print_density, config.printer.media_handling) == (5, 10, "cutter")
+        assert (app.template["label"]["width_mm"], app.template["label"]["height_mm"]) == (85, 45)
+        assert (config.label.width_mm, config.label.height_mm, config.label.dpi) == (100, 50, 300)
+        assert app._ensure_media_before_output()
+        assert app.template["label"]["width_mm"] == 85
+        app.undo()
+        assert app.template["label"]["width_mm"] == 100
+
+        popup = settings_dialog()
+        popup.printer_box.current(1)
+        popup._select_queue()
+        assert popup.dpi_var.get() == ""
+        popup.printer_box.current(0)
+        popup._select_queue()
+        assert (popup.dpi_var.get(), popup.print_speed_var.get(), popup.print_density_var.get()) == ("300", "5", "10")
+        assert popup.media_handling_var.get() == settings_app.MEDIA_HANDLING_LABELS["cutter"]
+        popup.destroy()
+        print_dialog.destroy()
+        app.open_paper_settings()
+        popup = _window_with_title(app, "프린터·용지 설정")
+        assert popup.notebook.tab(popup.notebook.select(), "text") == "용지·레이아웃"
+        popup.width_var.set("80")
+        popup.use_as_default_var.set(True)
+        assert popup.save_to_file()
+        assert load_config(config_path).label.width_mm == 80
+    finally:
+        app.destroy()
