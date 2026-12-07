@@ -2829,13 +2829,9 @@ class LabelDesignerApp(tk.Tk):
                 pass
         self._initial_raise_after_id = None
         self._topmost_release_after_id = None
-        # Tk removes callback commands on destruction, but pending timers must
-        # also be cancelled so a later root cannot execute stale callbacks.
+        # Cancel timers without unregistering commands owned by child windows.
         for callback_id in self.tk.splitlist(self.tk.call("after", "info")):
-            try:
-                self.after_cancel(callback_id)
-            except tk.TclError:
-                pass
+            self.tk.call("after", "cancel", callback_id)
         super().destroy()
 
     def _configure_style(self) -> None:

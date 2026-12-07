@@ -571,5 +571,9 @@ def test_print_settings_applies_the_windows_queue_and_keeps_document_size_separa
         popup.use_as_default_var.set(True)
         assert popup.save_to_file()
         assert load_config(config_path).label.width_mm == 80
+        app.open_printer_settings()
+        # Closing the editor before the queue refresh callback fires must also
+        # destroy the child dialog and all of its Tcl commands.
+        assert _window_with_title(app, "프린터·용지 설정")._scan_after is not None
     finally:
         app.destroy()
