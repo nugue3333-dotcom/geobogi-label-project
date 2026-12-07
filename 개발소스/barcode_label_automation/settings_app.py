@@ -780,7 +780,7 @@ class SettingsWindow:
         ).grid(row=0, column=0, sticky="w")
 
     def _build_printer_section(self, parent: ttk.Frame, row: int, *, show_brand: bool = True) -> None:
-        frame = self._section_card(parent, row, "1. 장비와 출력")
+        frame = self._section_card(parent, row, "1. 장비와 출력" if show_brand else "장비와 출력")
         frame.columnconfigure(1, weight=1)
         if show_brand:
             ttk.Label(frame, text="제조사").grid(row=0, column=0, sticky="w", padx=(0, 12), pady=3)
@@ -820,8 +820,8 @@ class SettingsWindow:
             ttk.Label(control, text=label).grid(row=0, column=0, sticky="w", padx=(0, 5))
             self._number_stepper(control, variable, minimum, maximum).grid(row=0, column=1, sticky="ew")
 
-    def _build_connection_section(self, parent: ttk.Frame, row: int) -> None:
-        frame = self._section_card(parent, row, "2. 연결")
+    def _build_connection_section(self, parent: ttk.Frame, row: int, *, title: str = "2. 연결") -> None:
+        frame = self._section_card(parent, row, title)
         frame.columnconfigure(1, weight=1)
         ttk.Label(frame, text="\ubc29\uc2dd").grid(row=0, column=0, sticky="w", padx=(0, 12), pady=3)
         mode_frame = ttk.Frame(frame, style="Surface.TFrame")
@@ -863,7 +863,7 @@ class SettingsWindow:
         self._connection_check_button.grid(row=3, column=0, columnspan=2, sticky="w", pady=(9, 0))
 
     def _build_label_section(self, parent: ttk.Frame, row: int, *, show_dpi: bool = True) -> None:
-        frame = self._section_card(parent, row, "3. 용지")
+        frame = self._section_card(parent, row, "3. 용지" if show_dpi else "용지와 보정")
         for col in range(4):
             frame.columnconfigure(col, weight=1)
         entries = [

@@ -129,10 +129,10 @@ class PrinterSettingsDialog(SettingsWindow, tk.Toplevel):
         paper = self._add_tab("용지·레이아웃")
         advanced = self._add_tab("고급 설정")
 
-        self._build_connection_section(connection, 0)
+        self._build_connection_section(connection, 0, title="연결 방식과 프린터")
         self.printer_box.bind("<<ComboboxSelected>>", self._select_queue)
         device = self._section_card(connection, 1, "장비와 해상도")
-        device.columnconfigure(1, weight=1)
+        device.columnconfigure(0, weight=1)
         self.driver_var = tk.StringVar(master=self)
         self.driver_dpi_var = tk.StringVar(master=self)
         self.model_var = tk.StringVar(master=self)
@@ -144,7 +144,7 @@ class PrinterSettingsDialog(SettingsWindow, tk.Toplevel):
             ("해상도 확인", ttk.Label(device, textvariable=self.driver_dpi_var, wraplength=460)),
         ]
         for row, (label, field) in enumerate(fields):
-            self._labeled_widget(device, row, 0, label, field)
+            self._labeled_widget(device, row * 2, 0, label, field)
         fields[1][1].bind("<<ComboboxSelected>>", self._sync_media_handling_state)
         self.model_var.trace_add("write", self._mark_settings_dirty)
         self.notebook.select(paper.master.master if self._start_tab == "paper" else connection.master.master)
@@ -186,6 +186,8 @@ class PrinterSettingsDialog(SettingsWindow, tk.Toplevel):
         if self._document is None:
             return
         frame = self._section_card(parent, 1, "현재 도안 레이아웃")
+        for column in (0, 1):
+            frame.columnconfigure(column, weight=1)
         fields = (
             ("margin_left_mm", "왼쪽 여백(mm)", 0), ("margin_right_mm", "오른쪽 여백(mm)", 0),
             ("margin_top_mm", "위 여백(mm)", 0), ("margin_bottom_mm", "아래 여백(mm)", 0),
@@ -195,15 +197,17 @@ class PrinterSettingsDialog(SettingsWindow, tk.Toplevel):
         for index, (key, label, fallback) in enumerate(fields):
             row, column = divmod(index, 2)
             variable = self.layout_vars[key] = tk.StringVar(master=self, value=self._document.get(key, fallback))
-            self._labeled_widget(frame, row, column * 2, label, ttk.Entry(frame, textvariable=variable, width=10))
+            self._labeled_widget(frame, row * 2, column, label, ttk.Entry(frame, textvariable=variable, width=10))
         shape = self.layout_vars["paper_shape"] = tk.StringVar(master=self, value=self._document.get("paper_shape", "rounded"))
-        for column, (key, text) in enumerate((("rect", "직사각형"), ("rounded", "둥근 직사각형"), ("ellipse", "타원형"))):
-            ttk.Radiobutton(frame, variable=shape, value=key, text=text).grid(row=4, column=column, sticky="w")
+        shapes = ttk.Frame(frame, style="Surface.TFrame")
+        shapes.grid(row=8, column=0, columnspan=2, sticky="w")
+        for key, text in (("rect", "직사각형"), ("rounded", "둥근 직사각형"), ("ellipse", "타원형")):
+            ttk.Radiobutton(shapes, variable=shape, value=key, text=text).pack(side="left", padx=(0, 8))
         background = self.layout_vars["print_background"] = tk.BooleanVar(master=self, value=bool(self._document.get("print_background")))
-        ttk.Checkbutton(frame, text="배경 인쇄", variable=background).grid(row=5, column=0, sticky="w")
-        ttk.Button(frame, text="색 선택", command=self._choose_color).grid(row=5, column=1, sticky="w")
+        ttk.Checkbutton(frame, text="배경 인쇄", variable=background).grid(row=9, column=0, sticky="w")
+        ttk.Button(frame, text="색 선택", command=self._choose_color).grid(row=9, column=1, sticky="w")
         ttk.Checkbutton(frame, text="크기와 방향을 새 도안 기본값에도 사용", variable=self.use_as_default_var).grid(
-            row=6, column=0, columnspan=4, sticky="w", pady=(8, 0))
+            row=10, column=0, columnspan=2, sticky="w", pady=(8, 0))
         for variable in (*self.layout_vars.values(), self.use_as_default_var):
             variable.trace_add("write", self._mark_settings_dirty)
 
