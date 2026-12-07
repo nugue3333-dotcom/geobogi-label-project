@@ -171,13 +171,18 @@ def test_ui_smoke_skips_windows_file_association_registration(tmp_path, monkeypa
         def update_idletasks(self) -> None:
             return None
 
+        def open_printer_settings(self) -> None:
+            captured["opened_printer_settings"] = True
+
         def destroy(self) -> None:
-            return None
+            captured["destroyed"] = True
 
     monkeypatch.setattr(label_designer_app, "LabelDesignerApp", FakeDesignerApp)
 
     assert label_designer_app.main(["--base-dir", str(tmp_path), "--ui-smoke-test"]) == 0
     assert captured["register_file_association"] is False
+    assert captured["opened_printer_settings"] is True
+    assert captured["destroyed"] is True
 
 
 def test_main_smoke_keeps_empty_default_template(tmp_path):
