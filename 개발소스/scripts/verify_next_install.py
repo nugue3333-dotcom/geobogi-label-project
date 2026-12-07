@@ -4,13 +4,51 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 import subprocess
+import sys
+from unittest.mock import patch
 
 from openpyxl import load_workbook
+
+ROOT = Path(__file__).resolve().parents[1]
+MANUAL = Path("docs/Next_고객_사용설명서.pdf")
 
 
 def run(app: Path, command: list[str | Path], *, timeout: int = 90) -> None:
     subprocess.run([str(arg) for arg in command], cwd=app, timeout=timeout, check=True)
     print(f"{Path(command[0]).name}: {command[1]} passed", flush=True)
+
+
+def verify_help_menus(directory: Path) -> None:
+    sys.path.insert(0, str(ROOT))
+    from barcode_label_automation.label_designer_app import LabelDesignerApp
+    from barcode_label_automation.label_manager_app import LabelManagerApp
+    from barcode_label_automation.settings_app import SettingsApp
+
+    manual = directory / MANUAL
+    if manual.read_bytes() != (ROOT / MANUAL).read_bytes():
+        raise RuntimeError("Installed Help PDF differs from the customer manual")
+
+    # Observe the Windows file association handoff without starting a PDF viewer.
+    applications = (
+        ("라벨디자이너", lambda: LabelDesignerApp(directory, register_file_association=False)),
+        ("출력 관리", lambda: LabelManagerApp(directory)),
+        ("프린터 설정", lambda: SettingsApp(directory / "config.ini")),
+    )
+    for name, create_app in applications:
+        app = create_app()
+        try:
+            with patch("os.startfile") as open_file:
+                if isinstance(app, LabelDesignerApp):
+                    menu, entry = app.suite_menu_bar._menu_entries[("도움말(H)", "고객용 매뉴얼")]
+                else:
+                    menu = app.suite_menus["도움말"]
+                    entry = "고객용 매뉴얼"
+                menu.invoke(entry)
+            if open_file.call_count != 1 or Path(open_file.call_args.args[0]) != manual:
+                raise RuntimeError(f"{name}: Help did not open the installed customer manual")
+            print(f"{name}: Help opens the installed customer manual", flush=True)
+        finally:
+            app.destroy()
 
 
 def verify(setup: Path, directory: Path) -> None:
@@ -42,10 +80,12 @@ def verify(setup: Path, directory: Path) -> None:
     run(directory, [runner, "Restore", *args, "--backup-zip", backup])
     if any(path.read_bytes() != content for path, content in protected.items()):
         raise RuntimeError("Restore changed customer data")
+    (directory / MANUAL).write_bytes(b"Older installed manual fixture")
     run(directory, install, timeout=180)
     if any(path.read_bytes() != content for path, content in protected.items()):
         raise RuntimeError("Reinstallation changed customer data")
     print("Backup, restore, and reinstall preserved the workbook, queue, database and config.", flush=True)
+    verify_help_menus(directory)
 
 
 if __name__ == "__main__":
