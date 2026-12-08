@@ -1,3 +1,3 @@
 """Barcode label automation."""
 
-__version__ = "2026.12.07.1"
+__version__ = "v1.00"

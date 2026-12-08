@@ -6,8 +6,8 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 
-$fontFileName = "MONEYGRAPHY-ROUNDED.TTF"
-$fontDisplayName = "머니그라피TTF Rounded (TrueType)"
+$fontFileName = "NotoSansCJKkr-Regular.otf"
+$fontDisplayName = "Noto Sans CJK KR Regular (ChaeumLAB OpenType)"
 $sourcePath = Join-Path (Split-Path -Parent $PSScriptRoot) "assets\fonts\$fontFileName"
 $localAppData = $env:LOCALAPPDATA
 if (-not $localAppData) {
@@ -17,7 +17,7 @@ if (-not $localAppData) {
     throw "Windows 사용자 로컬 데이터 폴더를 확인할 수 없습니다."
 }
 $fontDirectory = Join-Path $localAppData "Microsoft\Windows\Fonts"
-$destinationPath = Join-Path $fontDirectory "Moneygraphy-Rounded.ttf"
+$destinationPath = Join-Path $fontDirectory "ChaeumLAB-NotoSansCJKkr-Regular.otf"
 $registryPath = "HKCU:\Software\Microsoft\Windows NT\CurrentVersion\Fonts"
 
 if (-not (Test-Path -LiteralPath $sourcePath -PathType Leaf)) {

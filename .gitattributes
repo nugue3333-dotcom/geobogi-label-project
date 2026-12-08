@@ -12,3 +12,5 @@
 
 # Preserve the published GS1 dictionary digest on Windows checkouts.
 개발소스/barcode_label_automation/resources/gs1-syntax-dictionary.txt -text
+
+*.otf binary

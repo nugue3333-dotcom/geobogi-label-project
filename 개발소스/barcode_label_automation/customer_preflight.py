@@ -53,6 +53,7 @@ REQUIRED_DISTRIBUTION_FILES = (
     "register_label_filetype.cmd",
     "scripts/install_chaeumlab_font.ps1",
     APP_FONT_RELATIVE_PATH.as_posix(),
+    "assets/fonts/OFL.txt",
 )
 REQUIRED_DATA_FILES = (
     "config.ini",
@@ -510,7 +511,7 @@ def _check_app_font(install_dir: Path) -> CheckResult:
         return CheckResult("기본 글꼴", False, "채움랩 기본 글꼴 파일 해시가 다릅니다.")
     if not register_bundled_font(base_dir=install_dir, install_dir=install_dir):
         return CheckResult("기본 글꼴", False, "채움랩 기본 글꼴을 Windows GDI에 등록하지 못했습니다.")
-    return CheckResult("기본 글꼴", True, "머니그라피 Rounded 파일 및 앱 전용 등록 확인")
+    return CheckResult("기본 글꼴", True, "Noto Sans CJK KR 파일 및 앱 전용 등록 확인")
 
 
 def _active_pyinstaller_temp_dir(install_dir: Path) -> Path | None:

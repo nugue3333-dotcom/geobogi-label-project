@@ -60,7 +60,8 @@ from .runtime_paths import executable_dir, runtime_base_dir
 from .sanitizer import sanitize_barcode, sanitize_slcs_text
 from .templates import mm_to_dots, print_orientation_command
 from .ui_tokens import COLORS, SPACING, TYPOGRAPHY
-from .font_assets import APP_FONT_FAMILY, bundled_font_path
+from .bartender_preview import read_bartender_preview
+from .font_assets import APP_FONT_FAMILY, bundled_font_path, font_asset_candidates
 from .ui_window import set_initial_window_size
 from .designer_icons import designer_icon
 from .ui_style import DIALOG_BG, build_suite_menu_bar, classic_dialog_window, configure_suite_style
@@ -166,6 +167,11 @@ LABEL_CORNER_RADIUS = 3.0
 ELEMENT_GUIDE_COLOR = "#9aa9b7"
 SELECT_COLOR = "#3da35d"
 DEFAULT_FONT_NAME = APP_FONT_FAMILY
+# Old templates used localized Windows family names and the PostScript name.
+_LEGACY_ROUNDED_NAMES = {
+    "moneygraphyttfrounded", "머니그라피ttfrounded",
+    "moneygraphyrounded", "머니그라피rounded",
+}
 LABEL_FILE_TYPES = list(LABEL_OPEN_FILE_TYPES)
 IMAGE_FILE_TYPES = [
     ("Photoshop/사진 파일", "*.psd *.png *.jpg *.jpeg *.bmp *.gif *.tif *.tiff *.webp"),
@@ -918,9 +924,12 @@ def _design_image_on_white(image: Image.Image) -> Image.Image:
     return Image.alpha_composite(background, rgba).convert("RGB")
 
 
-def _save_design_image_asset(source_path: Path, image_dir: Path) -> tuple[Path, tuple[int, int]]:
+def _save_design_image_asset(source_path: Path, image_dir: Path, *, reference: bool = False) -> tuple[Path, tuple[int, int]]:
     image_dir.mkdir(parents=True, exist_ok=True)
-    image = _open_design_image(source_path)
+    if reference and source_path.suffix.lower() == ".btw":
+        image = read_bartender_preview(source_path)
+    else:
+        image = _open_design_image(source_path)
     safe_stem = "".join(char if char.isalnum() or char in {"-", "_"} else "_" for char in source_path.stem).strip("_")
     target = image_dir / f"{uuid4().hex[:8]}_{safe_stem or 'image'}.png"
     image.save(target, format="PNG")
@@ -2962,6 +2971,7 @@ class LabelDesignerApp(tk.Tk):
                     ("한국어", None),
                 )),
                 (None, None),
+                ("타사 도안 이전 안내", self.show_bartender_migration_help),
                 ("고객용 매뉴얼", self.open_customer_manual),
             )),
         )
@@ -5883,8 +5893,9 @@ class LabelDesignerApp(tk.Tk):
         source = filedialog.askopenfilename(
             parent=self,
             initialdir=self.base_dir,
-            title="도안 템플릿 생성",
-            filetypes=IMAGE_FILE_TYPES,
+            title="도안 불러오기 · 그림 또는 BarTender 미리보기",
+            filetypes=[("그림 및 BarTender 도안", IMAGE_FILE_TYPES[0][1] + " *.btw"),
+                       ("BarTender 미리보기", "*.btw"), *IMAGE_FILE_TYPES],
         )
         if not source:
             return False
@@ -5898,13 +5909,16 @@ class LabelDesignerApp(tk.Tk):
         self.load_selected_properties()
         self.redraw()
         self._animate_selected_element()
-        self.status_var.set("도안을 불러왔습니다. 도안 적용을 누르면 선, 텍스트, 바코드 후보를 생성합니다.")
+        if Path(source).suffix.lower() == ".btw":
+            self.status_var.set("BarTender 참고 그림을 불러왔습니다. 용지 크기·방향을 확인하고 도안 적용 후 값·DB 필드를 검토하세요.")
+        else:
+            self.status_var.set("도안을 불러왔습니다. 도안 적용을 누르면 선, 텍스트, 바코드 후보를 생성합니다.")
         return True
 
     def _editable_template_elements_from_source(self, source_path: Path) -> list[dict[str, object]]:
         source_path = Path(source_path)
         image_dir = self.base_dir / "assets" / "images"
-        target, image_size = _save_design_image_asset(source_path, image_dir)
+        target, image_size = _save_design_image_asset(source_path, image_dir, reference=True)
         label = self.template["label"]  # type: ignore[index]
         relative_path = str(target.relative_to(self.base_dir))
         guide = _image_element_for_label(
@@ -9599,11 +9613,11 @@ class LabelDesignerApp(tk.Tk):
     def show_bartender_migration_help(self) -> None:
         messagebox.showinfo(
             "다른 프로그램 도안 가져오기",
-            ".btw/.nlbl/.lbl 같은 원본 파일의 이름만 .png로 바꿔서는 가져올 수 없습니다.\n\n"
-            "원본 프로그램에서 실제 이미지로 내보내거나 인쇄 미리보기를 저장하세요. "
-            "라벨 1장만 여백 없이 저장하고 용지 크기를 동일하게 맞춘 뒤 도안 불러오기 → 도안 적용 → 인식 값 전체 확인을 사용합니다.\n\n"
-            "글꼴·수식·DB 연결은 이미지에 남지 않아 다시 연결해야 합니다. "
-            "원본 파일을 직접 읽는 연동 방식은 프로그램별 SDK와 버전 검증이 필요하며 현재 지원하지 않습니다.",
+            "BarTender: 파일 → 가져오기 → 도안 불러오기에서 .btw를 선택하세요. "
+            "내장 미리보기가 지원되는 파일은 참고 그림으로 열립니다. 문서의 수식·DB 연결은 자동 이전되지 않습니다.\n\n"
+            "Label Artist-II: .lafx는 원본 프로그램에서 열어 라벨 한 장의 이미지 또는 선명한 미리보기 캡처를 준비하세요.\n\n"
+            "용지 크기와 방향을 맞추고 도안 적용 → 인식 값 전체 확인을 누르세요. "
+            "텍스트·바코드·엑셀 연결을 확인한 뒤 첫 장을 출력해 실제 스캔값과 비교하세요.",
             parent=self,
         )
 
@@ -9688,7 +9702,7 @@ class LabelDesignerApp(tk.Tk):
     def open_template_path(self, source: Path) -> bool:
         source_path = source.resolve()
         if source_path.suffix.lower() == ".btw":
-            raise ValueError(".btw 파일은 직접 열 수 없습니다. BarTender에서 PNG로 내보낸 뒤 도안 불러오기에서 다시 작성하세요.")
+            raise ValueError(".btw 파일은 직접 열 수 없습니다. 파일 → 가져오기 → 도안 불러오기에서 .btw 미리보기를 선택하세요. 인식할 수 없으면 BarTender에서 PNG로 내보내세요.")
         default_path = (self.template_dir / "default_label.json").resolve()
         if source_path == default_path:
             template, recovery_path = ensure_blank_default_template(source_path, self.config_path)
@@ -9731,14 +9745,16 @@ class LabelDesignerApp(tk.Tk):
         if was_dirty:
             self._clear_recovery(previous_path)
         self._offer_recovery()
-        self.status_var.set(
-            f"라벨 파일을 불러왔습니다: {self.template_path} · 출력할 상품을 다시 선택하세요."
-            if self.__dict__.get("data_source_path") is not None
-            else f"라벨 파일을 불러왔습니다: {self.template_path}"
-        )
+        status = f"라벨 파일을 불러왔습니다: {self.template_path}"
+        if self.__dict__.get("data_source_path") is not None:
+            status += " · 출력할 상품을 다시 선택하세요."
+        self.status_var.set(status)
         self._update_document_state()
         if self.template.get("data_source"):
             self._restore_saved_data_source()
+        font_names = {str(element.get("font_name") or "") for element in elements}
+        if any(_is_legacy_rounded_font(name) and _font_key(name) == DEFAULT_FONT_NAME for name in font_names):
+            self.status_var.set(f"{self.status_var.get()} · 기존 글꼴을 {DEFAULT_FONT_NAME}로 표시합니다. 첫 장의 줄바꿈을 확인하세요.")
         if recovery_path is not None:
             messagebox.showinfo(
                 "기본 템플릿 복구",
@@ -11644,9 +11660,12 @@ def _font_registry() -> dict[str, FontFace]:
     packaged_font = bundled_font_path()
     if packaged_font is not None:
         font_paths.add(packaged_font)
-    bundled_path = bundled_font_path()
-    if bundled_path is not None and bundled_path.suffix.lower() in {".ttf", ".otf", ".ttc"}:
-        font_paths.add(bundled_path)
+    # OCR's regional faces can live beside the installed EXE while its main
+    # font is inside the PyInstaller extraction directory.
+    for candidate in font_asset_candidates():
+        collection = candidate.with_name("NotoSansCJK-Regular.ttc")
+        if collection.is_file():
+            font_paths.add(collection)
     for hive in (winreg.HKEY_LOCAL_MACHINE, winreg.HKEY_CURRENT_USER):
         try:
             key = winreg.OpenKey(hive, r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts")
@@ -11675,7 +11694,7 @@ def _font_registry() -> dict[str, FontFace]:
                 font_paths.add(path)
 
     registry: dict[str, FontFace] = {}
-    for font_path in sorted(font_paths, key=lambda path: str(path).casefold()):
+    for font_path in sorted(font_paths, key=lambda path: (path != packaged_font, str(path).casefold())):
         for display_name, face in _loadable_font_faces(font_path):
             unique_name = display_name
             if unique_name in registry and registry[unique_name] != face:
@@ -11685,10 +11704,6 @@ def _font_registry() -> dict[str, FontFace]:
                     unique_name = f"{display_name} [{font_path.stem} #{face.index + 1}-{suffix}]"
                     suffix += 1
             registry.setdefault(unique_name, face)
-    if packaged_font is not None:
-        packaged_faces = _loadable_font_faces(packaged_font)
-        if packaged_faces:
-            registry.setdefault(APP_FONT_FAMILY, packaged_faces[0][1])
     _FONT_REGISTRY_CACHE = registry
     return registry
 
@@ -11766,6 +11781,10 @@ def _font_display_name(family: str, style: str) -> str:
     return f"{family} {style}"
 
 
+def _is_legacy_rounded_font(name: str) -> bool:
+    return name.casefold().replace(" ", "").replace("-", "") in _LEGACY_ROUNDED_NAMES
+
+
 def _font_key(font_name: str) -> str:
     registry = _font_registry()
     if font_name in registry:
@@ -11774,6 +11793,10 @@ def _font_key(font_name: str) -> str:
     for name in registry:
         if name.strip().casefold().replace(" ", "") == normalized:
             return name
+    if _is_legacy_rounded_font(font_name):
+        # Preserve a separately installed original; only an absent old bundled
+        # font falls back. Keep the chosen name in the document for other PCs.
+        return next((name for name in registry if _is_legacy_rounded_font(name)), DEFAULT_FONT_NAME)
     return font_name
 
 

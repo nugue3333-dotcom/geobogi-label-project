@@ -6,11 +6,11 @@ import sys
 from pathlib import Path
 
 
-APP_FONT_FAMILY = "머니그라피TTF Rounded"
-APP_FONT_PIL_FAMILY = "MoneygraphyTTF Rounded"
-APP_FONT_FILE_NAME = "MONEYGRAPHY-ROUNDED.TTF"
+APP_FONT_FAMILY = "Noto Sans CJK KR"
+APP_FONT_PIL_FAMILY = APP_FONT_FAMILY
+APP_FONT_FILE_NAME = "NotoSansCJKkr-Regular.otf"
 APP_FONT_RELATIVE_PATH = Path("assets") / "fonts" / APP_FONT_FILE_NAME
-APP_FONT_SHA256 = "24e07ffaabe939ac0e6d6da90207077a47de6ebeb1df2b8dfdb8deb8e6d1a93e"
+APP_FONT_SHA256 = "6bcb2a0703aa137e874fc2dffa85f6c21ba9a67fa329e81b8c801663af7e992a"
 FR_PRIVATE = 0x10
 
 _REGISTERED_FONT_PATHS: set[Path] = set()

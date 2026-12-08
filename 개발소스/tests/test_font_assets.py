@@ -21,7 +21,7 @@ from barcode_label_automation.ui_tokens import TYPOGRAPHY, UI_FONT_FAMILY
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
 
-def test_moneygraphy_font_asset_matches_supplied_file() -> None:
+def test_noto_font_asset_matches_upstream_file() -> None:
     path = PROJECT_ROOT / APP_FONT_RELATIVE_PATH
 
     assert path.is_file()
@@ -43,7 +43,7 @@ def test_interface_font_is_separate_from_label_print_font() -> None:
 @pytest.mark.skipif(os.name != "nt", reason="Windows GDI font registration")
 def test_bundled_font_registers_and_strictly_loads_for_label_rendering() -> None:
     assert register_bundled_font(base_dir=PROJECT_ROOT)
-    assert _load_font(14, APP_FONT_FAMILY).getname()[0] == "MoneygraphyTTF Rounded"
+    assert _load_font(14, APP_FONT_FAMILY).getname()[0] == "Noto Sans CJK KR"
 
 
 def test_three_gui_specs_bundle_font_assets() -> None:
@@ -56,6 +56,7 @@ def test_three_gui_specs_bundle_font_assets() -> None:
 def test_customer_manifest_and_first_run_include_font_installation() -> None:
     manifest_paths = {item.path.replace("\\", "/") for item in MANIFEST_FILES}
     assert APP_FONT_RELATIVE_PATH.as_posix() in manifest_paths
+    assert "assets/fonts/OFL.txt" in manifest_paths
     assert "assets/fonts/README.txt" in manifest_paths
     assert "scripts/install_chaeumlab_font.ps1" in manifest_paths
 
@@ -63,3 +64,34 @@ def test_customer_manifest_and_first_run_include_font_installation() -> None:
     installer = (PROJECT_ROOT / "00_install_trusted_location.cmd").read_text(encoding="utf-8")
     assert "install_chaeumlab_font.ps1" in first_run
     assert "install_chaeumlab_font.ps1" in installer
+
+
+@pytest.mark.parametrize("alias", ["머니그라피TTF Rounded", "MoneygraphyTTF Rounded", "Moneygraphy-Rounded"])
+def test_legacy_document_keeps_font_name_but_renders_with_available_default(tmp_path, monkeypatch, alias):
+    import json
+    from barcode_label_automation import label_designer_app as designer
+
+    face = designer.FontFace(PROJECT_ROOT / APP_FONT_RELATIVE_PATH, 0)
+    monkeypatch.setattr(designer, "_font_registry", lambda: {APP_FONT_FAMILY: face})
+    element = designer._element("text", "라벨 ABC Привет 日本 中文", 0, 0, 40, 10, font_name=alias)
+    saved = tmp_path / "legacy.cllabel"
+    saved.write_text(json.dumps({"label": {"width_mm": 50, "height_mm": 30}, "elements": [element]}), encoding="utf-8")
+    original = saved.read_bytes()
+    doc = designer.load_template_file(saved)
+    name = doc["elements"][0]["font_name"]
+    assert name == alias
+    font = designer._load_font(20, name)
+    assert font.getname()[0] == APP_FONT_FAMILY
+    assert all(bytes(font.getmask(c)) != bytes(font.getmask("\U0010ffff")) for c in "라AП日中")
+    assert saved.read_bytes() == original
+
+
+def test_separately_installed_original_and_explicit_fonts_win(monkeypatch):
+    from barcode_label_automation import label_designer_app as designer
+
+    names = ["MoneygraphyTTF Rounded", APP_FONT_FAMILY, "Customer Gothic"]
+    monkeypatch.setattr(designer, "_font_registry", lambda: dict.fromkeys(names))
+    assert designer._font_key("머니그라피TTF Rounded") == names[0]
+    assert designer._font_key("Customer Gothic") == names[2]
+    with pytest.raises(ValueError, match="Missing Explicit Font"):
+        designer._load_font(12, "Missing Explicit Font")

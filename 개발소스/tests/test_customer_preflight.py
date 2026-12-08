@@ -21,6 +21,7 @@ from barcode_label_automation.customer_preflight import (
     write_support_package,
 )
 from barcode_label_automation.data_store import save_label_rows
+from barcode_label_automation.font_assets import APP_FONT_RELATIVE_PATH
 from barcode_label_automation.release_manifest import MANIFEST_FILES, write_release_manifest
 
 
@@ -85,9 +86,9 @@ output_dir = out
     )
     _write_workbook(base_dir / "labels.xlsm")
     _write_workbook(base_dir / "print_log.xlsx")
-    font_target = base_dir / "assets" / "fonts" / "MONEYGRAPHY-ROUNDED.TTF"
+    font_target = base_dir / APP_FONT_RELATIVE_PATH
     font_target.parent.mkdir(parents=True, exist_ok=True)
-    font_target.write_bytes((PROJECT_ROOT / "assets" / "fonts" / "MONEYGRAPHY-ROUNDED.TTF").read_bytes())
+    font_target.write_bytes((PROJECT_ROOT / APP_FONT_RELATIVE_PATH).read_bytes())
     for item in MANIFEST_FILES:
         if not item.required:
             continue

@@ -80,10 +80,17 @@ def verify(setup: Path, directory: Path) -> None:
     run(directory, [runner, "Restore", *args, "--backup-zip", backup])
     if any(path.read_bytes() != content for path, content in protected.items()):
         raise RuntimeError("Restore changed customer data")
+    fonts = directory / "assets" / "fonts"
+    obsolete = fonts / "MONEYGRAPHY-ROUNDED.TTF"
+    customer_font = fonts / "customer-test.ttf"
+    obsolete.write_bytes(b"Obsolete installed font fixture")
+    customer_font.write_bytes(b"Customer font fixture")
     (directory / MANUAL).write_bytes(b"Older installed manual fixture")
     run(directory, install, timeout=180)
     if any(path.read_bytes() != content for path, content in protected.items()):
         raise RuntimeError("Reinstallation changed customer data")
+    if obsolete.exists() or customer_font.read_bytes() != b"Customer font fixture":
+        raise RuntimeError("Reinstallation did not remove only the obsolete app font")
     print("Backup, restore, and reinstall preserved the workbook, queue, database and config.", flush=True)
     verify_help_menus(directory)
 

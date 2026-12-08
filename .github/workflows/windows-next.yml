@@ -98,6 +98,8 @@ jobs:
           $target = Join-Path $env:RUNNER_TEMP "ChaeumLAB-OCR-check"
           python -c "import sys; from barcode_label_automation.release_manifest import validate_release_manifest; ok, msg = validate_release_manifest(sys.argv[1]); print(msg); sys.exit(not ok)" $target
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python scripts/verify_installed_fonts.py $target
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           foreach ($file in Get-ChildItem dist/*.exe) {
             if ((Get-FileHash $file.FullName).Hash -ne (Get-FileHash (Join-Path $target $file.Name)).Hash) {
               throw "Installed executable hash mismatch: $($file.Name)"
