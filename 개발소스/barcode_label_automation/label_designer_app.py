@@ -5926,10 +5926,11 @@ class LabelDesignerApp(tk.Tk):
 
     def _editable_template_elements_from_source(self, source_path: Path) -> list[dict[str, object]]:
         source_path = Path(source_path)
-        image_dir = self.base_dir / "assets" / "images"
+        base_dir = self.__dict__.get("base_dir") or self.template_dir
+        image_dir = base_dir / "assets" / "images"
         target, image_size = _save_design_image_asset(source_path, image_dir, reference=True)
         label = self.template["label"]  # type: ignore[index]
-        relative_path = str(target.relative_to(self.base_dir))
+        relative_path = str(target.relative_to(base_dir))
         guide = _image_element_for_label(
             relative_path,
             f"{source_path.stem} 참고 도안",
@@ -9722,7 +9723,12 @@ class LabelDesignerApp(tk.Tk):
         except BartenderUnavailable as exc:
             warnings.append(
                 f"개체 단위로 열지 못해 미리보기 그림으로 열었습니다: {exc}")
-            guide = self._editable_template_elements_from_source(source_path)
+            try:
+                guide = self._editable_template_elements_from_source(source_path)
+            except (OSError, ValueError) as preview_exc:
+                raise ValueError(
+                    f"BarTender 도안(.btw)을 열 수 없습니다: {preview_exc}"
+                ) from preview_exc
             label = dict(self.template["label"])  # type: ignore[index]
             return normalize_template(
                 {"version": 1, "label": label, "elements": guide})
