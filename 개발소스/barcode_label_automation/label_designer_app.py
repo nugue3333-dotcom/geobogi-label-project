@@ -61,6 +61,7 @@ from .sanitizer import sanitize_barcode, sanitize_slcs_text
 from .templates import mm_to_dots, print_orientation_command
 from .ui_tokens import COLORS, SPACING, TYPOGRAPHY
 from .bartender_preview import read_bartender_preview
+from .label_file_compat import BartenderUnavailable, parse_btw_with_bartender, parse_lafx
 from .font_assets import APP_FONT_FAMILY, bundled_font_path, font_asset_candidates
 from .ui_window import set_initial_window_size
 from .designer_icons import designer_icon
@@ -410,7 +411,13 @@ def _printer_settings_command(
 
 
 def load_template_file(path: str | Path) -> dict[str, object]:
-    return normalize_template(json.loads(Path(path).read_text(encoding="utf-8")))
+    source = Path(path)
+    suffix = source.suffix.casefold()
+    if suffix == ".lafx":
+        return normalize_template(parse_lafx(source).template)
+    if suffix == ".btw":
+        return normalize_template(parse_btw_with_bartender(source).template)
+    return normalize_template(json.loads(source.read_text(encoding="utf-8")))
 
 
 def _element(
@@ -837,6 +844,8 @@ def _normalize_element(element: dict[str, object]) -> dict[str, object]:
     }
     if element.get("group_id"):
         normalized["group_id"] = str(element["group_id"])
+    if element.get("name"):
+        normalized["name"] = str(element["name"])
     if element_type in TEXT_ELEMENT_TYPES:
         normalized["fit_text_to_box"] = bool(element.get("fit_text_to_box", True))
         normalized["required"] = bool(element.get("required", False))
@@ -9613,9 +9622,11 @@ class LabelDesignerApp(tk.Tk):
     def show_bartender_migration_help(self) -> None:
         messagebox.showinfo(
             "다른 프로그램 도안 가져오기",
-            "BarTender: 파일 → 가져오기 → 도안 불러오기에서 .btw를 선택하세요. "
-            "내장 미리보기가 지원되는 파일은 참고 그림으로 열립니다. 문서의 수식·DB 연결은 자동 이전되지 않습니다.\n\n"
-            "Label Artist-II: .lafx는 원본 프로그램에서 열어 라벨 한 장의 이미지 또는 선명한 미리보기 캡처를 준비하세요.\n\n"
+            "BarTender: 파일 열기에서 .btw를 선택하세요. BarTender(Automation 이상)가 설치된 "
+            "PC에서는 개체 단위로 열리고, 없으면 내장 미리보기가 참고 그림으로 열립니다. "
+            "문서의 수식·DB 연결은 자동 이전되지 않습니다.\n\n"
+            "Label Artist-II: 파일 열기에서 .lafx를 선택하면 텍스트·바코드 개체로 열립니다. "
+            "읽지 못한 개체는 열 때 목록으로 알려드립니다.\n\n"
             "용지 크기와 방향을 맞추고 도안 적용 → 인식 값 전체 확인을 누르세요. "
             "텍스트·바코드·엑셀 연결을 확인한 뒤 첫 장을 출력해 실제 스캔값과 비교하세요.",
             parent=self,
@@ -9699,12 +9710,34 @@ class LabelDesignerApp(tk.Tk):
             messagebox.showerror("템플릿 불러오기 실패", str(exc))
             return
 
+    def _compat_import_template(self, source_path: Path,
+                                warnings: list[str]) -> dict[str, object]:
+        """Convert a .lafx/.btw design; .btw falls back to its preview."""
+        if source_path.suffix.casefold() == ".lafx":
+            result = parse_lafx(source_path)
+            warnings.extend(result.warnings)
+            return normalize_template(result.template)
+        try:
+            result = parse_btw_with_bartender(source_path)
+        except BartenderUnavailable as exc:
+            warnings.append(
+                f"개체 단위로 열지 못해 미리보기 그림으로 열었습니다: {exc}")
+            guide = self._editable_template_elements_from_source(source_path)
+            label = dict(self.template["label"])  # type: ignore[index]
+            return normalize_template(
+                {"version": 1, "label": label, "elements": guide})
+        warnings.extend(result.warnings)
+        return normalize_template(result.template)
+
     def open_template_path(self, source: Path) -> bool:
         source_path = source.resolve()
-        if source_path.suffix.lower() == ".btw":
-            raise ValueError(".btw 파일은 직접 열 수 없습니다. 파일 → 가져오기 → 도안 불러오기에서 .btw 미리보기를 선택하세요. 인식할 수 없으면 BarTender에서 PNG로 내보내세요.")
         default_path = (self.template_dir / "default_label.json").resolve()
-        if source_path == default_path:
+        import_warnings: list[str] = []
+        imported = source_path.suffix.casefold() in {".lafx", ".btw"}
+        if imported:
+            template = self._compat_import_template(source_path, import_warnings)
+            recovery_path = None
+        elif source_path == default_path:
             template, recovery_path = ensure_blank_default_template(source_path, self.config_path)
         else:
             template = load_template_file(source_path)
@@ -9717,10 +9750,15 @@ class LabelDesignerApp(tk.Tk):
         elements = list(template["elements"])  # type: ignore[arg-type]
         previous_path = self.__dict__.get("template_path")
         was_dirty = self._has_unsaved_changes()
-        self.template_path = source_path
+        # Imported designs save as .cllabel; the .lafx/.btw original is
+        # never overwritten.
+        self.template_path = (self.template_dir / f"{source_path.stem}{LABEL_FILE_EXTENSION}"
+                              if imported else source_path)
         self.template = template
         self.elements = elements
-        self._saved_payload_signature = _template_signature(original_template["label"], original_template["elements"], original_template)
+        self._saved_payload_signature = (
+            "" if imported else
+            _template_signature(original_template["label"], original_template["elements"], original_template))
         self.selected_id = None
         self.selected_ids = set()
         self.selected_data_indexes = set()
@@ -9745,7 +9783,9 @@ class LabelDesignerApp(tk.Tk):
         if was_dirty:
             self._clear_recovery(previous_path)
         self._offer_recovery()
-        status = f"라벨 파일을 불러왔습니다: {self.template_path}"
+        status = (f"다른 프로그램 도안을 불러왔습니다: {source_path.name} · "
+                  f"저장하면 {self.template_path.name}로 저장됩니다(원본 유지)"
+                  if imported else f"라벨 파일을 불러왔습니다: {self.template_path}")
         if self.__dict__.get("data_source_path") is not None:
             status += " · 출력할 상품을 다시 선택하세요."
         self.status_var.set(status)
@@ -9755,6 +9795,13 @@ class LabelDesignerApp(tk.Tk):
         font_names = {str(element.get("font_name") or "") for element in elements}
         if any(_is_legacy_rounded_font(name) and _font_key(name) == DEFAULT_FONT_NAME for name in font_names):
             self.status_var.set(f"{self.status_var.get()} · 기존 글꼴을 {DEFAULT_FONT_NAME}로 표시합니다. 첫 장의 줄바꿈을 확인하세요.")
+        if import_warnings:
+            messagebox.showinfo(
+                "도안 가져오기 확인",
+                "변환 과정에서 확인이 필요한 항목입니다.\n\n"
+                + "\n".join(f"- {warning}" for warning in import_warnings),
+                parent=self,
+            )
         if recovery_path is not None:
             messagebox.showinfo(
                 "기본 템플릿 복구",
@@ -12417,7 +12464,7 @@ def _resolve_initial_document(source: Path | None, base_dir: Path, *, print_requ
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Visual label template designer.")
-    parser.add_argument("label_file", nargs="?", help="Saved .cllabel/.gblabel/.json or .clproject/.gbproject file")
+    parser.add_argument("label_file", nargs="?", help="Saved .cllabel/.gblabel/.json, .clproject/.gbproject, Label Artist .lafx or BarTender .btw file")
     parser.add_argument("--import-project", type=Path, help="Import a portable .clproject or legacy .gbproject")
     association_group = parser.add_mutually_exclusive_group()
     association_group.add_argument("--register-file-associations", action="store_true", help="Register document/project icons and safe open commands without displaying the GUI")

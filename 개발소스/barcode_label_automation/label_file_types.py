@@ -11,6 +11,8 @@ LABEL_FILE_EXTENSIONS = (LABEL_FILE_EXTENSION, LEGACY_LABEL_FILE_EXTENSION)
 LABEL_OPEN_FILE_TYPES = (
     ("채움랩 라벨 도안", "*.cllabel *.gblabel"),
     ("라벨 템플릿 JSON", "*.json"),
+    ("Label Artist 도안", "*.lafx"),
+    ("BarTender 도안", "*.btw"),
 )
 LABEL_SAVE_FILE_TYPES = (
     ("채움랩 라벨 도안", "*.cllabel"),
