@@ -393,12 +393,31 @@ def parse_btw_with_bartender(path: str | Path, *, dispatch=None) -> CompatImport
         elements: list[dict[str, object]] = []
         objects = fmt.Objects
         count = int(_com_get(objects, "Count", 0) or 0)
-        for index in range(1, count + 1):
-            try:
-                obj = objects.Item(index)
-            except Exception:
-                warnings.append(f"읽지 못한 개체: {index}번째 개체를 열지 못해 제외했습니다.")
-                continue
+        design_objects: list[object] = []
+        try:
+            design_objects = list(objects)
+        except Exception:
+            design_objects = []
+        if not design_objects:
+            for index in range(1, count + 1):
+                obj = None
+                last_exc: Exception | None = None
+                for getter in (
+                    lambda: objects.Item(index),
+                    lambda: objects(index),
+                    lambda: objects.Item[str(index)],
+                ):
+                    try:
+                        obj = getter()
+                        break
+                    except Exception as exc:
+                        last_exc = exc
+                if obj is None:
+                    warnings.append(
+                        f"읽지 못한 개체: {index}번째 개체를 열지 못해 제외했습니다. ({last_exc})")
+                    continue
+                design_objects.append(obj)
+        for obj in design_objects:
             element = _bt_element(obj, warnings, label_width, label_height)
             if element is not None:
                 elements.append(element)
