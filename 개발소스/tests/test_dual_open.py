@@ -179,3 +179,31 @@ def test_named_barcode_properties_keep_non_qr_type(tmp_path):
         assert src.read_bytes() == original
     finally:
         app.destroy()
+
+
+def test_barcode_temp_folder_is_not_child_cwd(tmp_path, monkeypatch):
+    import subprocess
+    import tempfile
+    from barcode_label_automation import barcode_engine as engine
+
+    root = tmp_path / "한글 경로"
+    root.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(root))
+    original = subprocess.run
+    observed = []
+
+    def checked(command, **kwargs):
+        cwd = Path(kwargs["cwd"])
+        assert cwd == root
+        args = [arg.partition("=")[2] for arg in command if arg.startswith(("--input=", "--output="))]
+        assert len(args) == 2 and all(arg.isascii() and not Path(arg).is_absolute() for arg in args)
+        src, out = [cwd / arg for arg in args]
+        assert src.parent == out.parent and src.parent.parent == root
+        assert src.read_bytes() == b"000007654312"
+        assert "000007654312" not in " ".join(command)
+        observed.append(src.parent)
+        return original(command, **kwargs)
+
+    monkeypatch.setattr(engine.subprocess, "run", checked)
+    assert render_barcode("code128", "000007654312").getextrema() == (0, 255)
+    assert observed and all(not folder.exists() for folder in observed)

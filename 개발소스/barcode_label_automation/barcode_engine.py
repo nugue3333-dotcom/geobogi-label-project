@@ -181,9 +181,12 @@ def _render_cached(symbology: str, value: str, option_items: tuple) -> Image.Ima
         # Zint Windows CLI uses narrow file APIs; relative ASCII filenames avoid
         # loss of Korean Windows profile paths. Never put input data on a command line.
         (folder / 'input.txt').write_bytes(value.encode('utf-8'))
-        command.extend(['--input=input.txt','--output=barcode.bmp'])
+        # A Windows child may retain its working-directory handle briefly after
+        # exiting. Keep it off the per-job directory so cleanup is deterministic.
+        # Only the generated ASCII leaf is passed to Zint, never the user path.
+        command.extend([f'--input={folder.name}/input.txt', f'--output={folder.name}/barcode.bmp'])
         try:
-            result = subprocess.run(command, cwd=folder, capture_output=True, timeout=10,
+            result = subprocess.run(command, cwd=folder.parent, capture_output=True, timeout=10,
                                     creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
         except subprocess.TimeoutExpired:
             raise BarcodeEncodingError('바코드 생성 시간이 초과되었습니다. 데이터와 설정을 확인해 주세요.') from None
