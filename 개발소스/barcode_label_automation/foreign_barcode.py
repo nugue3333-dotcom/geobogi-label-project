@@ -3,7 +3,7 @@ import tkinter as tk
 from tkinter import ttk
 
 from .barcode_catalog import BARCODE_TYPES, BARCODE_1D_TYPES, option_definitions
-from .barcode_engine import validate_barcode
+from .barcode_engine import render_barcode, validate_barcode
 
 
 def resolved_symbol(element, kind, value, primary=""):
@@ -11,12 +11,43 @@ def resolved_symbol(element, kind, value, primary=""):
         raise ValueError("원본과 같은 바코드 종류와 값을 지정하세요.")
     if any(delimiter in value for delimiter in ("{{", "}}")):
         raise ValueError("고정값을 입력하세요. 데이터 연결은 속성 창에서 설정합니다.")
-    options = {"human_readable": kind in BARCODE_1D_TYPES}
+    options = {"human_readable": kind in BARCODE_1D_TYPES, "quiet_zone": 10 if kind in BARCODE_1D_TYPES else 0}
     if "primary" in option_definitions(kind) and primary:
         options["primary"] = primary
     validate_barcode(kind, value, options)
     return dict(element, barcode_type=kind, text=value, field="", review_confirmed=False,
                 type="qr" if kind == "qr" else "barcode", barcode_options=options)
+
+
+def fit_imported_symbol(draft, label, others, dpi):
+    """Expand to the encoder's minimum module span, without scaling module pixels."""
+    kind = draft["barcode_type"]
+    options = draft["barcode_options"]
+    image = render_barcode(kind, draft["text"], options)
+    w, h = float(draft["width"]), float(draft["height"])
+    # The 1D renderer handles bar height and caption separately.
+    need_w = image.width
+    need_h = 0 if kind in BARCODE_1D_TYPES else image.height
+    new_w = w if round(w*dpi/25.4) >= need_w else round(need_w*25.4/dpi, 3)
+    new_h = h if round(h*dpi/25.4) >= need_h else round(need_h*25.4/dpi, 3)
+    if (new_w, new_h) == (w, h):
+        return draft
+    warning = (f"{dpi} dpi 기준으로 {new_w:g} × {new_h:g} mm 공간이 필요합니다. "
+               "취소 후 주변 개체를 이동하거나 자동 확장을 해제하고 크기를 직접 조정하세요.")
+    right = float(label["width_mm"]) - new_w
+    bottom = float(label["height_mm"]) - new_h
+    if min(right, bottom) < 0 or draft.get("rotation", 0):
+        raise ValueError(warning)
+    x = min(right, max(0, float(draft["x"]) - (new_w - w)/2))
+    y = min(bottom, max(0, float(draft["y"]) - (new_h - h)/2))
+    for obj in others:
+        if obj.get("printable", True) is False:
+            continue
+        left, top = float(obj["x"]), float(obj["y"])
+        if (x < left + float(obj["width"]) and y < top + float(obj["height"])
+                and x + new_w > left and y + new_h > top):
+            raise ValueError(warning)
+    return dict(draft, x=x, y=y, width=new_w, height=new_h)
 
 
 def review_symbol(app, element, *, then_print=False):
@@ -47,6 +78,9 @@ def review_symbol(app, element, *, then_print=False):
     primary.pack(fill="x", pady=(4, 10))
     agree = tk.BooleanVar(master=window)
     ttk.Checkbutton(panel, text="표시된 값을 고정값으로 사용합니다.", variable=agree).pack(anchor="w")
+    expand = tk.BooleanVar(master=window, value=True)
+    ttk.Checkbutton(panel, text="공간이 부족하면 빈 영역으로 바코드 칸 자동 확장",
+                    variable=expand).pack(anchor="w", pady=(6, 0))
     status = tk.StringVar(master=window)
     ttk.Label(panel, textvariable=status, wraplength=405, foreground="#922800").pack(anchor="w", pady=8)
 
@@ -61,6 +95,9 @@ def review_symbol(app, element, *, then_print=False):
             if not agree.get():
                 raise ValueError("고정값 사용 여부를 확인하세요.")
             draft = resolved_symbol(element, choices.get(box.get()), val.get(), primary.get())
+            if expand.get():
+                others = (obj for obj in app.elements if obj is not element)
+                draft = fit_imported_symbol(draft, app.template["label"], others, app._validation_dpi())
         except (OSError, ValueError) as exc:
             status.set(str(exc))
             return

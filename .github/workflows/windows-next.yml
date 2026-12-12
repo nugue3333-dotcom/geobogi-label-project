@@ -71,11 +71,15 @@ jobs:
               if ($check.ExitCode -ne 0) { throw "Direct open failed ($mode $file)" }
             }
           }
+          python -m scripts.check_direct_barcodes pilot/barcodes.json
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v4
         if: github.ref == 'refs/heads/release/chaeumlab-dual-open'
         with:
           name: ChaeumLAB-Direct-Designer
-          path: 개발소스/pilot/ChaeumLAB-Direct.exe
+          path: |
+            개발소스/pilot/ChaeumLAB-Direct.exe
+            개발소스/pilot/barcodes.json
           if-no-files-found: error
           compression-level: 0
       - name: Prepare default OCR languages

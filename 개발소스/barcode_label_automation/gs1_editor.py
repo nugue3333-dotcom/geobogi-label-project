@@ -59,6 +59,7 @@ def build_gs1_editor(parent: tk.Misc, elements: Sequence[Mapping[str, object]],
     body = ttk.Frame(canvas, style='Surface.TFrame', padding=(18, 0, 18, 12))
     body_id=canvas.create_window((0,0),window=body,anchor='nw')
     body.bind('<Configure>',lambda _event:canvas.configure(scrollregion=canvas.bbox('all')))
+    minimum_list_height = 96
     def resize_body(event):
         if event.width < 760:
             library_frame.grid_remove()
@@ -66,7 +67,7 @@ def build_gs1_editor(parent: tk.Misc, elements: Sequence[Mapping[str, object]],
         else:
             library_frame.grid()
             compose.grid_configure(column=1, columnspan=1)
-        minimum = max(1, body.winfo_reqheight() - items.winfo_reqheight() + 75)
+        minimum = max(1, body.winfo_reqheight() - items.winfo_reqheight() + minimum_list_height)
         canvas.itemconfigure(body_id, width=event.width, height=max(event.height, minimum))
     canvas.bind('<Configure>',resize_body)
     window.bind('<MouseWheel>',lambda event:canvas.yview_scroll(-1 if event.delta>0 else 1,'units'))
@@ -93,7 +94,7 @@ def build_gs1_editor(parent: tk.Misc, elements: Sequence[Mapping[str, object]],
     compose = ttk.Frame(body, style='Surface.TFrame')
     compose.grid(row=1, column=1, sticky='nsew', pady=(8, 0))
     compose.columnconfigure(1, weight=1)
-    compose.rowconfigure(0, weight=1, minsize=75)
+    compose.rowconfigure(0, weight=1, minsize=minimum_list_height)
     items = ttk.Treeview(compose, columns=('ai', 'source', 'value'), show='headings', height=7, selectmode='browse')
     for name, label, width in (('ai','AI',50), ('source','값 원본',110), ('value','고정값 / DB 열',230)):
         items.heading(name, text=label); items.column(name, width=width, stretch=name=='value')

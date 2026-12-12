@@ -138,3 +138,44 @@ def test_stale_confirmation_cannot_choose_default():
     for key, value in (("ean13", "001"), ("unknown", "123"), ("qr", "{{sku}}")):
         with pytest.raises(ValueError):
             resolved_symbol({}, key, value)
+
+
+def test_fit_long_value_requires_clear_space_and_respects_dpi():
+    from barcode_label_automation.foreign_barcode import fit_imported_symbol
+    label = dict(width_mm=50, height_mm=30)
+    original = dict(x=12.5, y=1.8, width=25, height=6)
+    value = "ABCDE-TEST ABCD"
+    item = resolved_symbol(original, "code128", value)
+    fitted = fit_imported_symbol(item, label, [], 203)
+    assert fitted["width"] > item["width"] and fitted["text"] == value
+    assert fitted["x"] + fitted["width"]/2 == pytest.approx(25)
+    assert fit_imported_symbol(item, label, [], 300) == item
+    with pytest.raises(ValueError, match="공간"):
+        fit_imported_symbol(item, label, [dict(x=8, y=2, width=4, height=2)], 203)
+    with pytest.raises(ValueError, match="공간"):
+        fit_imported_symbol(item, dict(label, width_mm=20), [], 203)
+    assert item["width"] == 25
+
+
+def test_named_barcode_properties_keep_non_qr_type(tmp_path):
+    src = tmp_path / "test.btw"
+    original = named_example()
+    src.write_bytes(original)
+    app = designer.LabelDesignerApp(tmp_path, initial_template_path=src, register_file_association=False)
+    try:
+        e, = app.elements
+        app.open_element_editor(e)
+        w = app.grab_current()
+        next(x for x in widgets(w) if isinstance(x, ttk.Combobox)
+             and x.get() == BARCODE_TYPES["code128"]).set(BARCODE_TYPES["datamatrix"])
+        entry = next(x for x in widgets(w) if isinstance(x, ttk.Entry) and x.get() == "001234")
+        entry.delete(0, "end")
+        entry.insert(0, "000007")
+        button(w, "확인").invoke()
+        assert e["type"] == "barcode" and e["barcode_type"] == "datamatrix"
+        assert e["text"] == "000007" and not e["review_confirmed"]
+        app.confirm_recognized_values({str(e["id"]): e["text"]})
+        app._validate_output_row({}, row_number=1)
+        assert src.read_bytes() == original
+    finally:
+        app.destroy()
