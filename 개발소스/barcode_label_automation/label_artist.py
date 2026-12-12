@@ -140,13 +140,27 @@ class Label:
                 and 0 <= y1 < y2 <= round(self.height / PX_MM))
 
     def template(self, symbologies: dict[str, str]) -> dict:
+        return self._template(symbologies)
+
+    def editable_copy(self) -> dict:
+        """Use the original rectangle, never assign a code based on its data."""
+        return self._template(None)
+
+    def _template(self, symbologies: dict[str, str] | None) -> dict:
         elements = []
         for item in self.items:
             x, y, width, height = item.geometry()
             obj = dict(id=item.name, type=item.kind, text=item.value, x=x, y=y, width=width,
                        height=height, font_name=item.font or "Arial", font_size=round(item.points),
                        field="", review_source="lafx", review_confirmed=False)
-            if item.kind == "barcode":
+            if symbologies is None:
+                if "{{" in item.value or "}}" in item.value:
+                    raise ValueError("외부 데이터 수식이 있는 도안은 원본 프로그램에서 확인하세요.")
+                obj["source_field_hint"] = item.field
+                obj["font_name"] = "Noto Sans CJK KR"
+                if item.kind == "barcode":
+                    obj.update(barcode_type="unconfirmed", align="center")
+            elif item.kind == "barcode":
                 code = symbologies.get(item.name)
                 if code not in CODE_TYPES.values():
                     raise ValueError(f"{item.name}의 바코드 종류를 원본에서 확인하고 지정하세요.")

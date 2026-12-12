@@ -48,11 +48,12 @@ def _definition(name):
     return PREFIX + struct.pack('<H', len(name)) + name
 
 
-def _unpack(raw):
+def _unpack(raw, *, archive=ARCHIVE, version=b"2016 R1"):
     _check(len(raw) <= MAX_FILE and raw.startswith(b'\r\nBar Tender Format File\r\n'))
     start = raw.index(b'\x1a', 0, 8192)
-    _check(b'Document: CompatibleVersion=2016 R1; ArchiveVersion=88734' in raw[:start].splitlines())
-    _check(struct.unpack_from('<4I', raw, start+1) == (ARCHIVE, 2, 0, ARCHIVE))
+    identifier = b'Document: CompatibleVersion=' + version + b'; ArchiveVersion=' + str(archive).encode('ascii')
+    _check(identifier in raw[:start].splitlines())
+    _check(struct.unpack_from('<4I', raw, start+1) == (archive, 2, 0, archive))
     _check(raw[start+25:start+33] == EMPTY + bytes(4))
     pos = start + 33
     for _ in range(2):

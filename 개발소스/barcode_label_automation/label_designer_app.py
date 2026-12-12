@@ -174,10 +174,13 @@ _LEGACY_ROUNDED_NAMES = {
 }
 LABEL_FILE_TYPES = list(LABEL_OPEN_FILE_TYPES)
 DESIGNER_OPEN_TYPES = [
-    ("라벨 도안 및 BarTender", "*.cllabel *.gblabel *.btw *.json"),
+    ("라벨 도안 · BarTender · Label Artist-II", "*.cllabel *.gblabel *.btw *.lafx *.json"),
+    ("Label Artist-II 도안", "*.lafx"),
     ("BarTender 도안", "*.btw"),
     *LABEL_FILE_TYPES,
 ]
+DIRECT_FORMATS = {".btw": "BarTender", ".lafx": "Label Artist-II"}
+ARTIST_EDIT_NOTICE = "Label Artist-II 편집용 사본 · 바코드를 두 번 클릭해 종류와 값을 확인하세요. Ctrl+P 인쇄 · Ctrl+S 새 도안 저장"
 BTW_EDIT_NOTICE = "BarTender 편집용 사본 · 글꼴과 위치를 확인하세요. Ctrl+P로 인쇄하고 Ctrl+S로 새 도안을 저장하세요."
 IMAGE_FILE_TYPES = [
     ("Photoshop/사진 파일", "*.psd *.png *.jpg *.jpeg *.bmp *.gif *.tif *.tiff *.webp"),
@@ -651,6 +654,8 @@ def _serialization_examples(base: str, raw: object) -> list[str]:
 
 
 def _designer_code_value(element: dict[str, object], row: dict[str, str]) -> str:
+    if element.get("barcode_type") == "unconfirmed":
+        raise ValueError("바코드 종류 미확인 · 두 번 클릭해 종류와 값을 확인하세요.")
     if isinstance(element.get("udi_data"), dict) and element["udi_data"].get("profile") == "HIBC":
         return resolve_udi_value(element, row)
     if element.get("gs1_elements"):
@@ -861,6 +866,8 @@ def _normalize_element(element: dict[str, object]) -> dict[str, object]:
     if element_type in TEXT_ELEMENT_TYPES | {"barcode", "qr"} and element.get("review_source"):
         normalized["review_source"] = str(element["review_source"])
         normalized["review_confirmed"] = element.get("review_confirmed") is True
+        if element.get("source_field_hint"):
+            normalized["source_field_hint"] = str(element["source_field_hint"])
         if element.get("ocr_analysis_rotation") in {0, 90, 180, 270}:
             normalized["ocr_analysis_rotation"] = int(element["ocr_analysis_rotation"])
         if element.get("review_image_path"):
@@ -869,6 +876,8 @@ def _normalize_element(element: dict[str, object]) -> dict[str, object]:
     normalized["arrange"] = arrange if arrange in ARRANGE_MODES else ("behind" if element_type == "table" else "normal")
     if element_type in {"barcode", "qr"}:
         barcode_type = str(element.get("barcode_type") or ("qr" if element_type == "qr" else "code128"))
+        if element_type == "qr" and barcode_type != "qr":
+            normalized["type"] = "barcode"
         normalized["barcode_type"] = barcode_type
         normalized["barcode_options"] = _normalize_barcode_options(element.get("barcode_options"))
         if barcode_type in BARCODE_2D_TYPES and "barcode_layout" in element:
@@ -907,10 +916,18 @@ def _normalize_element(element: dict[str, object]) -> dict[str, object]:
 
 def _load_editor_document(path: Path) -> dict:
     """Keep the read-only import in memory. Do not treat BTW as a JSON save format."""
+    if path.suffix.lower() == ".lafx":
+        from .label_artist import read_label
+        return normalize_template(read_label(path).editable_copy())
     if path.suffix.lower() != ".btw":
         return load_template_file(path)
     from .bartender_document import read_document
     try:
+        with path.open("rb") as stream:
+            header = stream.read(8192).split(b"\x1a", 1)[0]
+        if b"ArchiveVersion=113002" in header:
+            from .bartender_named import read_named
+            return normalize_template(read_named(path))
         return normalize_template(read_document(path).template())
     except (OSError, ValueError) as exc:
         raise ValueError(f"BarTender 도안(.btw)을 열지 못했습니다.\n{exc}") from exc
@@ -2640,7 +2657,7 @@ class LabelDesignerApp(tk.Tk):
         self.template_dir = base_dir / "templates"
         self.template_path = initial_template_path.resolve() if initial_template_path else self.template_dir / "default_label.json"
         self.initial_template_path = initial_template_path
-        self.print_on_open = print_on_open and self.template_path.suffix.lower() != ".btw"
+        self.print_on_open = print_on_open and self.template_path.suffix.lower() not in DIRECT_FORMATS
         self._initial_template_error: str | None = None
         self._initial_template_notice: str | None = None
         self.config_path = base_dir / "config.ini"
@@ -2692,8 +2709,8 @@ class LabelDesignerApp(tk.Tk):
             status_text = "라벨 파일을 열지 못해 기본 템플릿으로 시작했습니다."
         elif self._initial_template_notice:
             status_text = "기존 기본 템플릿 디자인을 복구 파일로 보존했습니다."
-        elif self.template_path.suffix.lower() == ".btw":
-            status_text = BTW_EDIT_NOTICE
+        elif self.template_path.suffix.lower() in DIRECT_FORMATS:
+            status_text = ARTIST_EDIT_NOTICE if self.template_path.suffix.lower() == ".lafx" else BTW_EDIT_NOTICE
         self.status_var = tk.StringVar(value=status_text)
         self.zoom_display_var = tk.StringVar(value="화면 맞춤")
         self.sample_var = tk.StringVar()
@@ -3289,7 +3306,13 @@ class LabelDesignerApp(tk.Tk):
 
     def open_print_dialog(self) -> None:
         """Print dialog (report R09)."""
-        if any(e.get("review_source") == "btw" and not e.get("review_confirmed")
+        for element in self.__dict__.get("elements", ()):
+            if element.get("barcode_type") == "unconfirmed":
+                if self.grab_current() is None:
+                    from .foreign_barcode import review_symbol
+                    review_symbol(self, element, then_print=True)
+                return
+        if any(e.get("review_source") in ("btw", "lafx") and not e.get("review_confirmed")
                for e in self.__dict__.get("elements", ())):
             if self.grab_current() is None:
                 self.open_ocr_review_dialog(then_print=True)
@@ -5288,6 +5311,9 @@ class LabelDesignerApp(tk.Tk):
         stroke_width = _stroke_width_px(element, self.scale)
         tag = f"element:{element_id}"
 
+        if element.get("barcode_type") == "unconfirmed":
+            self._draw_barcode_message(x1, y1, x2, y2, "바코드 종류 미확인\n두 번 클릭하여 설정", tag, fill="#904c00")
+            return
         shape_color = SELECT_COLOR if selected else str(element.get("stroke_color") or outline)
         if element_type == "line":
             if _line_is_vertical(element):
@@ -5322,7 +5348,7 @@ class LabelDesignerApp(tk.Tk):
             self.canvas.create_rectangle(x1, y1, x2, y2, outline=outline if selected else "", width=1, tags=(tag,))
             self.canvas.create_image(x1, y1, image=photo, anchor="nw", tags=(tag,))
         elif element_type in {"barcode", "qr"}:
-            code_type = "qr" if element_type == "qr" else _barcode_type(element)
+            code_type = _barcode_type(element)
             try:
                 value = _designer_code_value(element, self.preview_row)
             except ValueError as exc:
@@ -5463,7 +5489,7 @@ class LabelDesignerApp(tk.Tk):
             return _rotate_element_bitmap(image, rotation)
 
         if element_type in {"barcode", "qr"}:
-            code_type = "qr" if element_type == "qr" else _barcode_type(element)
+            code_type = _barcode_type(element)
             value = _designer_code_value(element, row)
             if code_type in BARCODE_1D_BITMAP_TYPES:
                 image = _render_1d_barcode_image(code_type, value, source_width, source_height, element)
@@ -6126,7 +6152,9 @@ class LabelDesignerApp(tk.Tk):
             if key not in by_id:
                 raise ValueError("도안이 변경되었습니다. '인식 값 전체 확인'을 다시 열어 주세요.")
             element = by_id[key]
-            value = raw_value if element.get("review_source") == "btw" else raw_value.strip()
+            if element.get("barcode_type") == "unconfirmed":
+                raise ValueError("바코드를 두 번 클릭해 종류와 값을 먼저 확인하세요.")
+            value = raw_value if element.get("review_source") in ("btw", "lafx") else raw_value.strip()
             if not value.strip() or (element.get("review_source") == "placeholder" and value == BARCODE_FALLBACK_VALUE):
                 raise ValueError(f"'{element.get('text', '')}' 항목의 빈 값 또는 임시 값을 원본 값으로 수정하세요.")
             staged.append((element, value))
@@ -6145,7 +6173,8 @@ class LabelDesignerApp(tk.Tk):
             return
 
         dialog = tk.Toplevel(self)
-        dialog.title("BarTender · 인쇄 전 확인" if then_print else "인식 값 전체 확인")
+        origin = "Label Artist-II" if any(i.get("review_source") == "lafx" for i in candidates) else "BarTender"
+        dialog.title(f"{origin} · 인쇄 전 확인" if then_print else "인식 값 전체 확인")
         if then_print:
             dialog.bind("<Escape>", lambda _event: dialog.destroy())
             dialog.bind("<Control-KeyPress>", lambda _event: "break")
@@ -6157,7 +6186,7 @@ class LabelDesignerApp(tk.Tk):
         dialog.rowconfigure(1, weight=1)
         ttk.Label(
             dialog,
-            text=("수정한 문자와 배치를 확인하세요. 다음 화면에서 프린터와 매수를 선택합니다."
+            text=("문자·바코드 값과 배치를 확인하세요. 원본 DB는 자동 연결되지 않습니다. 다음 화면에서 프린터와 매수를 선택합니다."
                   if then_print else "원본과 값을 대조한 뒤 '전체 값 확인'을 누르세요. 잘못된 값은 먼저 수정하세요."),
             style="Title.TLabel", wraplength=720,
         ).grid(row=0, column=0, sticky="w", padx=18, pady=(16, 10))
@@ -6867,10 +6896,11 @@ class LabelDesignerApp(tk.Tk):
 
         def refresh_preview(*_args: object) -> None:
             preview.delete("all")
-            value = data_var.get().strip() or BARCODE_FALLBACK_VALUE
+            value = data_var.get() or BARCODE_FALLBACK_VALUE
             code_type = type_labels.get(type_var.get(), "code128")
             try:
-                image = encode_barcode_image(code_type, value, dict(options, human_readable=show_var.get()))
+                active = {k: v for k, v in options.items() if k in option_definitions(code_type)}
+                image = encode_barcode_image(code_type, value, dict(active, human_readable=show_var.get()))
                 image.thumbnail((200, 200))
                 photo = ImageTk.PhotoImage(image, master=dialog)
                 preview_images.clear()
@@ -6907,12 +6937,14 @@ class LabelDesignerApp(tk.Tk):
             draft = copy.deepcopy(element)
             self._apply_db_transform(draft, state, data_var.get())
             draft["barcode_type"] = code_type
-            draft["type"] = "qr" if code_type in BARCODE_2D_TYPES else "barcode"
+            draft["type"] = "qr" if code_type == "qr" else "barcode"
+            if code_type not in BARCODE_2D_TYPES:
+                draft.pop("barcode_layout", None)
             new_options = {key: value for key, value in _barcode_options(draft).items()
                            if key in option_definitions(code_type)}
             new_options["human_readable"] = bool(show_var.get())
             draft["barcode_options"] = new_options
-            if layout is not None:
+            if layout is not None and code_type in BARCODE_2D_TYPES:
                 draft["barcode_layout"] = dict(layout, hri_position=(
                     "right" if position_var.get() == "바코드 오른쪽" else "below"))
             draft["font_name"] = font_var.get()
@@ -7176,6 +7208,10 @@ class LabelDesignerApp(tk.Tk):
             messagebox.showwarning("요소 편집", "잠긴 개체입니다. 잠금/해제 버튼으로 해제한 뒤 편집하세요.")
             return
         element_type = str(element.get("type", ""))
+        if element.get("barcode_type") == "unconfirmed":
+            from .foreign_barcode import review_symbol
+            review_symbol(self, element)
+            return
         if element_type in TEXT_ELEMENT_TYPES and not advanced:
             self._open_text_properties(element)
             return
@@ -8742,7 +8778,7 @@ class LabelDesignerApp(tk.Tk):
             self.clear_property_panel()
             return
         self.type_var.set(ELEMENT_TYPES.get(str(element.get("type")), "텍스트"))
-        self.barcode_type_var.set(BARCODE_TYPES.get(_barcode_type(element), "Code 128") if _is_code_element(element) else "")
+        self.barcode_type_var.set(BARCODE_TYPES.get(_barcode_type(element), "종류 확인 필요") if _is_code_element(element) else "")
         self.text_var.set(str(element.get("text", "")))
         self.field_var.set(str(element.get("field", "")))
         self.align_var.set(ALIGNMENTS.get(str(element.get("align", "left")), "왼쪽"))
@@ -8823,6 +8859,9 @@ class LabelDesignerApp(tk.Tk):
             return
         if element.get("locked"):
             messagebox.showwarning("속성 적용", "잠긴 개체입니다. 잠금을 해제한 뒤 편집하세요.")
+            return
+        if element.get("barcode_type") == "unconfirmed":
+            self.open_element_editor(element)
             return
         reverse_align = {label: key for key, label in ALIGNMENTS.items()}
         reverse_arrange = {label: key for key, label in ARRANGE_MODES.items()}
@@ -9307,7 +9346,7 @@ class LabelDesignerApp(tk.Tk):
 
         choices = (
             ("새 채움랩 문서 시작(N)...", self.new_label),
-            ("채움랩 · BarTender 도안 열기(E)...", self.open_template),
+            ("도안 열기 · BTW / LAFX(E)...", self.open_template),
         )
         dialog.bind("<Control-o>", lambda _event: choose(self.open_template) or "break")
         for index, (text, action) in enumerate(choices):
@@ -9465,7 +9504,7 @@ class LabelDesignerApp(tk.Tk):
         if not self.elements:
             messagebox.showwarning("반복 출력 화면", "출력할 도안을 먼저 만드세요.", parent=self)
             return
-        if self._is_default_template_path() or self.template_path.suffix.lower() == ".btw" or self._has_unsaved_changes():
+        if self._is_default_template_path() or self.template_path.suffix.lower() in DIRECT_FORMATS or self._has_unsaved_changes():
             if not messagebox.askyesno("반복 출력 도안 저장", "현재 도안을 저장한 뒤 반복 출력 화면에 연결합니다. 저장하고 계속할까요?", parent=self):
                 return
             if not self.save_template():
@@ -9495,7 +9534,7 @@ class LabelDesignerApp(tk.Tk):
         if not isinstance(payload, dict) or not isinstance(payload.get("paths"), list):
             return []
         return [candidate for raw in payload["paths"] if isinstance(raw, str)
-                and (candidate := Path(raw)).is_file() and (is_label_file(candidate, include_json=True) or candidate.suffix.lower() == ".btw")][:8]
+                and (candidate := Path(raw)).is_file() and (is_label_file(candidate, include_json=True) or candidate.suffix.lower() in DIRECT_FORMATS)][:8]
 
     def _remember_template(self) -> None:
         if "base_dir" not in self.__dict__ or "template_path" not in self.__dict__:
@@ -9517,7 +9556,7 @@ class LabelDesignerApp(tk.Tk):
             return
         name = "새 라벨" if self._is_default_template_path() else self.template_path.name
         state = "미저장 변경 있음" if self._has_unsaved_changes() else "저장됨"
-        if self.template_path.suffix.lower() == ".btw" and not self._has_unsaved_changes():
+        if self.template_path.suffix.lower() in DIRECT_FORMATS and not self._has_unsaved_changes():
             state = "편집용 사본"
         state_var.set(f"{name} · {state}")
         self.title(self._window_title())
@@ -9691,13 +9730,13 @@ class LabelDesignerApp(tk.Tk):
     def show_bartender_migration_help(self) -> None:
         messagebox.showinfo(
             "다른 프로그램 도안 가져오기",
-            "BarTender 도안은 파일 → 열기(Ctrl+O)에서 .btw를 선택하세요. 일부 2016 R1 도안의 문자·직선·사각형을 지원합니다. "
+            "BarTender 도안은 파일 → 열기(Ctrl+O)에서 .btw를 선택하세요. 일부 2016 R1 문자·선·사각형과 2022 R1 이름 지정 데이터의 문자·바코드를 지원합니다. "
             "글자를 두 번 클릭해 수정한 뒤 Ctrl+P로 확인하고 인쇄하세요. 저장하면 새 채움랩 파일이 됩니다.\n"
             "원본 위치만 바꾸는 시험은 파일 → 가져오기 → BarTender에서 진행하세요. "
             "BTW 위치 시험본은 원래 미리보기가 남으며 제조사 프로그램에서 확인해야 합니다.\n"
             "다른 구조는 파일 → 가져오기 → 도안 불러오기에서 .btw를 선택하세요. "
             "내장 미리보기가 지원되는 파일은 참고 그림으로 열립니다. 문서의 수식·DB 연결은 자동 이전되지 않습니다.\n\n"
-            "Label Artist-II: 파일 → 가져오기 → Label Artist-II (.lafx)에서 일부 문자·바코드 도안의 위치를 바꾸거나 채움랩 도안으로 옮깁니다. 지원하지 않는 도안은 원본에서 이미지로 준비하세요.\n\n"
+            "Label Artist-II 도안은 Ctrl+O에서 .lafx를 여세요. 바코드를 두 번 클릭해 종류와 고정값을 확인합니다. 원본 엑셀은 자동 연결되지 않습니다. 지원하지 않는 도안은 원본에서 이미지로 준비하세요.\n\n"
             "용지 크기와 방향을 맞추고 도안 적용 → 인식 값 전체 확인을 누르세요. "
             "텍스트·바코드·엑셀 연결을 확인한 뒤 첫 장을 출력해 실제 스캔값과 비교하세요.",
             parent=self,
@@ -9707,7 +9746,7 @@ class LabelDesignerApp(tk.Tk):
         return self.template_path.resolve() == (self.template_dir / "default_label.json").resolve()
 
     def save_template(self) -> bool:
-        if self._is_default_template_path() or self.template_path.suffix.lower() == ".btw":
+        if self._is_default_template_path() or self.template_path.suffix.lower() in DIRECT_FORMATS:
             return self.save_template_as()
         try:
             payload = self.template_payload()
@@ -9733,7 +9772,7 @@ class LabelDesignerApp(tk.Tk):
             defaultextension=LABEL_FILE_EXTENSION,
             filetypes=list(LABEL_SAVE_FILE_TYPES),
             **({"initialfile": self.template_path.stem + LABEL_FILE_EXTENSION}
-               if self.template_path.suffix.lower() == ".btw" else {}),
+               if self.template_path.suffix.lower() in DIRECT_FORMATS else {}),
         )
         if not target:
             return False
@@ -9827,7 +9866,8 @@ class LabelDesignerApp(tk.Tk):
         if was_dirty:
             self._clear_recovery(previous_path)
         self._offer_recovery()
-        status = BTW_EDIT_NOTICE if source_path.suffix.lower() == ".btw" else f"라벨 파일을 불러왔습니다: {self.template_path}"
+        status = {".btw": BTW_EDIT_NOTICE, ".lafx": ARTIST_EDIT_NOTICE}.get(
+            source_path.suffix.lower(), f"라벨 파일을 불러왔습니다: {self.template_path}")
         if self.__dict__.get("data_source_path") is not None:
             status += " · 출력할 상품을 다시 선택하세요."
         self.status_var.set(status)
@@ -9974,6 +10014,8 @@ class LabelDesignerApp(tk.Tk):
             if element_number is not None:
                 element_index = element_number
             element_type = str(element.get("type", "text"))
+            if element.get("barcode_type") == "unconfirmed":
+                raise ValueError(f"{element_index}번 바코드 종류 미확인 · 두 번 클릭해 종류와 값을 확인하세요.")
             if element.get("review_source") and element.get("review_confirmed") is not True:
                 raise ValueError(f"{element_index}번 도안 인식 값이 미확인입니다. '인식 값 전체 확인'에서 원본과 비교해 확인하세요.")
             problem = element_boundary_problem(element, label_width, label_height)
@@ -10666,7 +10708,7 @@ class LabelDesignerApp(tk.Tk):
             return self._tspl_text_bitmap_command(x, y, w, h, text, element)
         if element_type in {"barcode", "qr"}:
             value = _designer_code_value(element, row)
-            code_type = "qr" if element_type == "qr" else _barcode_type(element)
+            code_type = _barcode_type(element)
             return self._tspl_barcode_command(x, y, w, h, value, code_type, config, element)
         if element_type == "box":
             return f"BOX {x},{y},{x + w},{y + h},{_stroke_width_dots(element, dpi)}\n".encode("ascii")
@@ -10697,7 +10739,7 @@ class LabelDesignerApp(tk.Tk):
             return self._slcs_text_bitmap_command(x, y, w, h, text, element)
         if element_type in {"barcode", "qr"}:
             value = _designer_code_value(element, row)
-            code_type = "qr" if element_type == "qr" else _barcode_type(element)
+            code_type = _barcode_type(element)
             return self._slcs_barcode_command(x, y, w, h, value, code_type, config, element)
         if element_type == "box":
             return self._slcs_box_command(x, y, w, h, _stroke_width_dots(element, dpi))
@@ -10729,7 +10771,7 @@ class LabelDesignerApp(tk.Tk):
             return self._zpl_bitmap_command(x, y, image)
         if element_type in {"barcode", "qr"}:
             value = _designer_code_value(element, row)
-            code_type = "qr" if element_type == "qr" else _barcode_type(element)
+            code_type = _barcode_type(element)
             return self._zpl_barcode_command(x, y, w, h, value, code_type, config, element)
         if element_type == "box":
             return f"^FO{x},{y}^GB{w},{h},{_stroke_width_dots(element, dpi)}^FS\n"
@@ -11339,7 +11381,7 @@ class LabelDesignerApp(tk.Tk):
             text_mask = ImageChops.invert(text_image).convert("1")
             draw.bitmap((x1, y1), text_mask, fill="#111820")
         elif element_type in {"barcode", "qr"}:
-            code_type = "qr" if element_type == "qr" else _barcode_type(element)
+            code_type = _barcode_type(element)
             try:
                 value = _designer_code_value(element, self.preview_row)
             except ValueError as exc:
@@ -12489,8 +12531,8 @@ def _run_design_analysis_cli(args: argparse.Namespace, base_dir: Path) -> int:
 
 
 def _resolve_initial_document(source: Path | None, base_dir: Path, *, print_requested: bool = False) -> tuple[Path | None, dict[str, object] | None]:
-    if source is not None and source.suffix.lower() == ".btw" and print_requested:
-        raise ValueError("BarTender 도안은 먼저 열고 문자와 배치를 확인한 뒤 인쇄하세요.")
+    if source is not None and source.suffix.lower() in DIRECT_FORMATS and print_requested:
+        raise ValueError(f"{DIRECT_FORMATS[source.suffix.lower()]} 도안은 먼저 열고 문자와 배치를 확인한 뒤 인쇄하세요.")
     if source is None or not is_project_file(source):
         return source, None
     if print_requested:
@@ -12501,7 +12543,7 @@ def _resolve_initial_document(source: Path | None, base_dir: Path, *, print_requ
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Visual label template designer.")
-    parser.add_argument("label_file", nargs="?", help="Saved .cllabel/.gblabel/.json, supported .btw or .clproject/.gbproject file")
+    parser.add_argument("label_file", nargs="?", help="Saved .cllabel/.gblabel/.json, supported .btw/.lafx or .clproject/.gbproject file")
     parser.add_argument("--import-project", type=Path, help="Import a portable .clproject or legacy .gbproject")
     association_group = parser.add_mutually_exclusive_group()
     association_group.add_argument("--register-file-associations", action="store_true", help="Register document/project icons and safe open commands without displaying the GUI")
@@ -12537,7 +12579,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"복원 기록: {result.rollback_path}")
         return 0
     # The parallel test executable must not take over an installed designer's associations.
-    portable = getattr(sys, "frozen", False) and Path(sys.executable).name.casefold() == "chaeumlab-btw.exe"
+    portable = getattr(sys, "frozen", False) and Path(sys.executable).name.casefold() in ("chaeumlab-btw.exe", "chaeumlab-direct.exe")
     if (args.smoke_test or portable) and not args.base_dir:
         base_dir = executable_dir()
     else:
