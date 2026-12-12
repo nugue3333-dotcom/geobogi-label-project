@@ -173,6 +173,12 @@ _LEGACY_ROUNDED_NAMES = {
     "moneygraphyrounded", "머니그라피rounded",
 }
 LABEL_FILE_TYPES = list(LABEL_OPEN_FILE_TYPES)
+DESIGNER_OPEN_TYPES = [
+    ("라벨 도안 및 BarTender", "*.cllabel *.gblabel *.btw *.json"),
+    ("BarTender 도안", "*.btw"),
+    *LABEL_FILE_TYPES,
+]
+BTW_EDIT_NOTICE = "BarTender 편집용 사본 · 글꼴과 위치를 확인하세요. Ctrl+P로 인쇄하고 Ctrl+S로 새 도안을 저장하세요."
 IMAGE_FILE_TYPES = [
     ("Photoshop/사진 파일", "*.psd *.png *.jpg *.jpeg *.bmp *.gif *.tif *.tiff *.webp"),
     ("Photoshop", "*.psd"),
@@ -897,6 +903,17 @@ def _normalize_element(element: dict[str, object]) -> dict[str, object]:
         if "analysis_applied" in element:
             normalized["analysis_applied"] = bool(element.get("analysis_applied", False))
     return normalized
+
+
+def _load_editor_document(path: Path) -> dict:
+    """Keep the read-only import in memory. Do not treat BTW as a JSON save format."""
+    if path.suffix.lower() != ".btw":
+        return load_template_file(path)
+    from .bartender_document import read_document
+    try:
+        return normalize_template(read_document(path).template())
+    except (OSError, ValueError) as exc:
+        raise ValueError(f"BarTender 도안(.btw)을 열지 못했습니다.\n{exc}") from exc
 
 
 def _open_design_image(path: str | Path) -> Image.Image:
@@ -2623,7 +2640,7 @@ class LabelDesignerApp(tk.Tk):
         self.template_dir = base_dir / "templates"
         self.template_path = initial_template_path.resolve() if initial_template_path else self.template_dir / "default_label.json"
         self.initial_template_path = initial_template_path
-        self.print_on_open = print_on_open
+        self.print_on_open = print_on_open and self.template_path.suffix.lower() != ".btw"
         self._initial_template_error: str | None = None
         self._initial_template_notice: str | None = None
         self.config_path = base_dir / "config.ini"
@@ -2675,6 +2692,8 @@ class LabelDesignerApp(tk.Tk):
             status_text = "라벨 파일을 열지 못해 기본 템플릿으로 시작했습니다."
         elif self._initial_template_notice:
             status_text = "기존 기본 템플릿 디자인을 복구 파일로 보존했습니다."
+        elif self.template_path.suffix.lower() == ".btw":
+            status_text = BTW_EDIT_NOTICE
         self.status_var = tk.StringVar(value=status_text)
         self.zoom_display_var = tk.StringVar(value="화면 맞춤")
         self.sample_var = tk.StringVar()
@@ -3270,6 +3289,11 @@ class LabelDesignerApp(tk.Tk):
 
     def open_print_dialog(self) -> None:
         """Print dialog (report R09)."""
+        if any(e.get("review_source") == "btw" and not e.get("review_confirmed")
+               for e in self.__dict__.get("elements", ())):
+            if self.grab_current() is None:
+                self.open_ocr_review_dialog(then_print=True)
+            return
         dialog = tk.Toplevel(self)
         dialog.title("인쇄")
         self._refresh_printer_status()
@@ -3812,7 +3836,7 @@ class LabelDesignerApp(tk.Tk):
                     if recovery_path is not None:
                         self._initial_template_notice = f"기존 기본 템플릿 디자인을 복구 파일로 보존했습니다.\n\n{recovery_path}"
                     return template
-                template = load_template_file(self.template_path)
+                template = _load_editor_document(self.template_path)
                 if self.initial_template_path is None:
                     template = apply_configured_label_size(template, self.config_path)
                     return template
@@ -6102,8 +6126,8 @@ class LabelDesignerApp(tk.Tk):
             if key not in by_id:
                 raise ValueError("도안이 변경되었습니다. '인식 값 전체 확인'을 다시 열어 주세요.")
             element = by_id[key]
-            value = raw_value.strip()
-            if not value or (element.get("review_source") == "placeholder" and value == BARCODE_FALLBACK_VALUE):
+            value = raw_value if element.get("review_source") == "btw" else raw_value.strip()
+            if not value.strip() or (element.get("review_source") == "placeholder" and value == BARCODE_FALLBACK_VALUE):
                 raise ValueError(f"'{element.get('text', '')}' 항목의 빈 값 또는 임시 값을 원본 값으로 수정하세요.")
             staged.append((element, value))
         for element, value in staged:
@@ -6114,14 +6138,17 @@ class LabelDesignerApp(tk.Tk):
             self.redraw()
         return len(staged)
 
-    def open_ocr_review_dialog(self) -> None:
+    def open_ocr_review_dialog(self, *, then_print: bool = False) -> None:
         candidates = self._recognition_review_candidates()
         if not candidates:
             messagebox.showinfo("인식 값 전체 확인", "검토할 도안 인식 값이 없습니다.", parent=self)
             return
 
         dialog = tk.Toplevel(self)
-        dialog.title("인식 값 전체 확인")
+        dialog.title("BarTender · 인쇄 전 확인" if then_print else "인식 값 전체 확인")
+        if then_print:
+            dialog.bind("<Escape>", lambda _event: dialog.destroy())
+            dialog.bind("<Control-KeyPress>", lambda _event: "break")
         classic_dialog_window(dialog)
         dialog.transient(self)
         dialog.grab_set()
@@ -6130,7 +6157,8 @@ class LabelDesignerApp(tk.Tk):
         dialog.rowconfigure(1, weight=1)
         ttk.Label(
             dialog,
-            text="원본과 값을 대조한 뒤 '전체 값 확인'을 누르세요. 잘못된 값은 먼저 수정하세요.",
+            text=("수정한 문자와 배치를 확인하세요. 다음 화면에서 프린터와 매수를 선택합니다."
+                  if then_print else "원본과 값을 대조한 뒤 '전체 값 확인'을 누르세요. 잘못된 값은 먼저 수정하세요."),
             style="Title.TLabel", wraplength=720,
         ).grid(row=0, column=0, sticky="w", padx=18, pady=(16, 10))
         body = ttk.Frame(dialog, padding=(18, 0, 18, 12))
@@ -6138,8 +6166,8 @@ class LabelDesignerApp(tk.Tk):
         body.columnconfigure(0, weight=1)
         body.columnconfigure(1, weight=1)
         body.rowconfigure(1, weight=1)
-        ttk.Label(body, text="원본 도안", style="PanelTitle.TLabel").grid(row=0, column=0, sticky="w", pady=(0, 6))
-        ttk.Label(body, text="추정 결과 · 미확인 표시", style="PanelTitle.TLabel").grid(row=0, column=1, sticky="w", padx=(14, 0), pady=(0, 6))
+        ttk.Label(body, text="편집 중인 도안" if then_print else "원본 도안", style="PanelTitle.TLabel").grid(row=0, column=0, sticky="w", pady=(0, 6))
+        ttk.Label(body, text="인쇄할 값 확인" if then_print else "추정 결과 · 미확인 표시", style="PanelTitle.TLabel").grid(row=0, column=1, sticky="w", padx=(14, 0), pady=(0, 6))
         image_frame = ttk.Frame(body)
         image_frame.grid(row=1, column=0, sticky="nsew")
         image_frame.columnconfigure(0, weight=1)
@@ -6147,6 +6175,17 @@ class LabelDesignerApp(tk.Tk):
         image_label = ttk.Label(image_frame, text="원본 이미지를 찾을 수 없습니다.", anchor="center")
         image_label.grid(row=0, column=0, sticky="nsew")
         shown_path = None
+
+        def show_current_design() -> None:
+            try:
+                preview = ImageOps.contain(self.render_preview_image(), (455, 440), Image.Resampling.LANCZOS)
+                dialog._review_image = ImageTk.PhotoImage(preview, master=dialog)
+                image_label.configure(image=dialog._review_image, text="")
+            except (OSError, ValueError) as exc:
+                image_label.configure(image="", text=f"도안 미리보기 실패\n{exc}", wraplength=360)
+
+        if then_print:
+            show_current_design()
 
         def show_source(raw_path: str) -> None:
             nonlocal shown_path
@@ -6229,7 +6268,8 @@ class LabelDesignerApp(tk.Tk):
             if selection and selection[0] != active_key:
                 active_key = selection[0]
                 value_var.set(drafts[active_key])
-                show_source(str(by_id[active_key].get("review_image_path", "")))
+                if not then_print:
+                    show_source(str(by_id[active_key].get("review_image_path", "")))
 
         tree.bind("<<TreeviewSelect>>", select_candidate)
 
@@ -6250,6 +6290,12 @@ class LabelDesignerApp(tk.Tk):
                 tree.set(key, "state", "확인")
             if active_key in values:
                 value_var.set(drafts[active_key])
+            if then_print:
+                if all_values:
+                    dialog.destroy()
+                    self.open_print_dialog()
+                    return
+                show_current_design()
             remaining = [item for item in candidates if not item.get("review_confirmed")]
             if remaining:
                 tree.selection_set(str(remaining[0]["id"]))
@@ -6260,7 +6306,7 @@ class LabelDesignerApp(tk.Tk):
         controls = ttk.Frame(dialog, padding=(18, 0, 18, 16))
         controls.grid(row=2, column=0, sticky="ew")
         controls.columnconfigure(0, weight=1)
-        ttk.Button(controls, text="전체 값 확인", command=lambda: apply_review(all_values=True), style="Primary.TButton").grid(row=0, column=1, padx=(0, 8))
+        ttk.Button(controls, text="전체 확인 후 인쇄 설정" if then_print else "전체 값 확인", command=lambda: apply_review(all_values=True), style="Primary.TButton").grid(row=0, column=1, padx=(0, 8))
         ttk.Button(controls, text="선택 값 수정·확인", command=lambda: apply_review(all_values=False), style="Secondary.TButton").grid(row=0, column=2, padx=(0, 8))
         ttk.Button(controls, text="닫기", command=dialog.destroy, style="Secondary.TButton").grid(row=0, column=3)
         if candidates:
@@ -9261,8 +9307,9 @@ class LabelDesignerApp(tk.Tk):
 
         choices = (
             ("새 채움랩 문서 시작(N)...", self.new_label),
-            ("기존 채움랩 문서 열기(E)...", self.open_template),
+            ("채움랩 · BarTender 도안 열기(E)...", self.open_template),
         )
+        dialog.bind("<Control-o>", lambda _event: choose(self.open_template) or "break")
         for index, (text, action) in enumerate(choices):
             link = tk.Button(
                 frame, text=text, command=lambda action=action: choose(action),
@@ -9418,7 +9465,7 @@ class LabelDesignerApp(tk.Tk):
         if not self.elements:
             messagebox.showwarning("반복 출력 화면", "출력할 도안을 먼저 만드세요.", parent=self)
             return
-        if self._is_default_template_path() or self._has_unsaved_changes():
+        if self._is_default_template_path() or self.template_path.suffix.lower() == ".btw" or self._has_unsaved_changes():
             if not messagebox.askyesno("반복 출력 도안 저장", "현재 도안을 저장한 뒤 반복 출력 화면에 연결합니다. 저장하고 계속할까요?", parent=self):
                 return
             if not self.save_template():
@@ -9448,7 +9495,7 @@ class LabelDesignerApp(tk.Tk):
         if not isinstance(payload, dict) or not isinstance(payload.get("paths"), list):
             return []
         return [candidate for raw in payload["paths"] if isinstance(raw, str)
-                and (candidate := Path(raw)).is_file() and is_label_file(candidate, include_json=True)][:8]
+                and (candidate := Path(raw)).is_file() and (is_label_file(candidate, include_json=True) or candidate.suffix.lower() == ".btw")][:8]
 
     def _remember_template(self) -> None:
         if "base_dir" not in self.__dict__ or "template_path" not in self.__dict__:
@@ -9470,6 +9517,8 @@ class LabelDesignerApp(tk.Tk):
             return
         name = "새 라벨" if self._is_default_template_path() else self.template_path.name
         state = "미저장 변경 있음" if self._has_unsaved_changes() else "저장됨"
+        if self.template_path.suffix.lower() == ".btw" and not self._has_unsaved_changes():
+            state = "편집용 사본"
         state_var.set(f"{name} · {state}")
         self.title(self._window_title())
         if self.__dict__.get("paper_status_var") is not None:
@@ -9642,7 +9691,9 @@ class LabelDesignerApp(tk.Tk):
     def show_bartender_migration_help(self) -> None:
         messagebox.showinfo(
             "다른 프로그램 도안 가져오기",
-            "BarTender: 파일 → 가져오기 → BarTender (.btw)에서 일부 2016 R1 도안의 문자·직선·사각형을 옮깁니다. "
+            "BarTender 도안은 파일 → 열기(Ctrl+O)에서 .btw를 선택하세요. 일부 2016 R1 도안의 문자·직선·사각형을 지원합니다. "
+            "글자를 두 번 클릭해 수정한 뒤 Ctrl+P로 확인하고 인쇄하세요. 저장하면 새 채움랩 파일이 됩니다.\n"
+            "원본 위치만 바꾸는 시험은 파일 → 가져오기 → BarTender에서 진행하세요. "
             "BTW 위치 시험본은 원래 미리보기가 남으며 제조사 프로그램에서 확인해야 합니다.\n"
             "다른 구조는 파일 → 가져오기 → 도안 불러오기에서 .btw를 선택하세요. "
             "내장 미리보기가 지원되는 파일은 참고 그림으로 열립니다. 문서의 수식·DB 연결은 자동 이전되지 않습니다.\n\n"
@@ -9656,7 +9707,7 @@ class LabelDesignerApp(tk.Tk):
         return self.template_path.resolve() == (self.template_dir / "default_label.json").resolve()
 
     def save_template(self) -> bool:
-        if self._is_default_template_path():
+        if self._is_default_template_path() or self.template_path.suffix.lower() == ".btw":
             return self.save_template_as()
         try:
             payload = self.template_payload()
@@ -9681,6 +9732,8 @@ class LabelDesignerApp(tk.Tk):
             initialdir=self.template_dir,
             defaultextension=LABEL_FILE_EXTENSION,
             filetypes=list(LABEL_SAVE_FILE_TYPES),
+            **({"initialfile": self.template_path.stem + LABEL_FILE_EXTENSION}
+               if self.template_path.suffix.lower() == ".btw" else {}),
         )
         if not target:
             return False
@@ -9721,7 +9774,7 @@ class LabelDesignerApp(tk.Tk):
 
     def open_template(self) -> None:
         self.template_dir.mkdir(parents=True, exist_ok=True)
-        source = filedialog.askopenfilename(parent=self, initialdir=self.template_dir, filetypes=LABEL_FILE_TYPES)
+        source = filedialog.askopenfilename(parent=self, initialdir=self.template_dir, filetypes=DESIGNER_OPEN_TYPES)
         if not source:
             return
         try:
@@ -9732,13 +9785,11 @@ class LabelDesignerApp(tk.Tk):
 
     def open_template_path(self, source: Path) -> bool:
         source_path = source.resolve()
-        if source_path.suffix.lower() == ".btw":
-            raise ValueError(".btw 파일은 직접 열 수 없습니다. 파일 → 가져오기 → BarTender (.btw) 또는 도안 불러오기에서 선택하세요. 인식할 수 없으면 BarTender에서 PNG로 내보내세요.")
         default_path = (self.template_dir / "default_label.json").resolve()
         if source_path == default_path:
             template, recovery_path = ensure_blank_default_template(source_path, self.config_path)
         else:
-            template = load_template_file(source_path)
+            template = _load_editor_document(source_path)
             recovery_path = None
         original_template = copy.deepcopy(template)
         template = self._resolve_document_media(template)
@@ -9776,7 +9827,7 @@ class LabelDesignerApp(tk.Tk):
         if was_dirty:
             self._clear_recovery(previous_path)
         self._offer_recovery()
-        status = f"라벨 파일을 불러왔습니다: {self.template_path}"
+        status = BTW_EDIT_NOTICE if source_path.suffix.lower() == ".btw" else f"라벨 파일을 불러왔습니다: {self.template_path}"
         if self.__dict__.get("data_source_path") is not None:
             status += " · 출력할 상품을 다시 선택하세요."
         self.status_var.set(status)
@@ -12438,6 +12489,8 @@ def _run_design_analysis_cli(args: argparse.Namespace, base_dir: Path) -> int:
 
 
 def _resolve_initial_document(source: Path | None, base_dir: Path, *, print_requested: bool = False) -> tuple[Path | None, dict[str, object] | None]:
+    if source is not None and source.suffix.lower() == ".btw" and print_requested:
+        raise ValueError("BarTender 도안은 먼저 열고 문자와 배치를 확인한 뒤 인쇄하세요.")
     if source is None or not is_project_file(source):
         return source, None
     if print_requested:
@@ -12448,7 +12501,7 @@ def _resolve_initial_document(source: Path | None, base_dir: Path, *, print_requ
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Visual label template designer.")
-    parser.add_argument("label_file", nargs="?", help="Saved .cllabel/.gblabel/.json or .clproject/.gbproject file")
+    parser.add_argument("label_file", nargs="?", help="Saved .cllabel/.gblabel/.json, supported .btw or .clproject/.gbproject file")
     parser.add_argument("--import-project", type=Path, help="Import a portable .clproject or legacy .gbproject")
     association_group = parser.add_mutually_exclusive_group()
     association_group.add_argument("--register-file-associations", action="store_true", help="Register document/project icons and safe open commands without displaying the GUI")
@@ -12483,7 +12536,9 @@ def main(argv: list[str] | None = None) -> int:
         if result.rollback_path:
             print(f"복원 기록: {result.rollback_path}")
         return 0
-    if args.smoke_test and not args.base_dir:
+    # The parallel test executable must not take over an installed designer's associations.
+    portable = getattr(sys, "frozen", False) and Path(sys.executable).name.casefold() == "chaeumlab-btw.exe"
+    if (args.smoke_test or portable) and not args.base_dir:
         base_dir = executable_dir()
     else:
         base_dir = Path(args.base_dir).resolve() if args.base_dir else app_base_dir()
@@ -12504,7 +12559,7 @@ def main(argv: list[str] | None = None) -> int:
         parser.error(str(exc))
     if args.smoke_test:
         if label_file is not None:
-            load_template_file(label_file)
+            _load_editor_document(label_file)
         else:
             template_dir = base_dir / "templates"
             template_dir.mkdir(parents=True, exist_ok=True)
@@ -12530,7 +12585,8 @@ def main(argv: list[str] | None = None) -> int:
         app.update_idletasks()
         app.destroy()
         return 0
-    app = LabelDesignerApp(base_dir, initial_template_path=label_file, print_on_open=args.print_on_open)
+    app = LabelDesignerApp(base_dir, initial_template_path=label_file, print_on_open=args.print_on_open,
+                           register_file_association=not portable)
     if project_profile is not None:
         app.status_var.set("프로젝트 가져오기 완료 · 상품 엑셀 재연결 필요")
         source_name = str(project_profile.get("file_name", "")).strip()

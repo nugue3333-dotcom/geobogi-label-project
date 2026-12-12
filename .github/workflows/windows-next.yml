@@ -34,6 +34,27 @@ jobs:
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
           }
           if (@(Get-ChildItem dist/*.exe).Count -ne 6) { throw 'Expected six executables' }
+      - name: Check direct-open designer on a synthetic BTW
+        if: github.ref == 'refs/heads/release/chaeumlab-btw-open'
+        timeout-minutes: 3
+        run: |
+          python -m pytest -q tests/test_bartender_document.py tests/test_bartender_preview.py
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory -Path pilot
+          Copy-Item ./dist/라벨디자이너.exe ./pilot/ChaeumLAB-BTW.exe
+          python -c "import runpy; from pathlib import Path; t=runpy.run_path('tests/test_bartender_document.py'); Path('pilot/test.btw').write_bytes(t['archive'](t['body']()))"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          foreach ($mode in @('--smoke-test', '--ui-smoke-test')) {
+            $check = Start-Process -FilePath ./pilot/ChaeumLAB-BTW.exe -WorkingDirectory ./pilot -ArgumentList "$mode test.btw" -PassThru -Wait
+            if ($check.ExitCode -ne 0) { throw "BTW check failed ($mode)" }
+          }
+      - uses: actions/upload-artifact@v4
+        if: github.ref == 'refs/heads/release/chaeumlab-btw-open'
+        with:
+          name: ChaeumLAB-BTW-Designer
+          path: 개발소스/pilot/ChaeumLAB-BTW.exe
+          if-no-files-found: error
+          compression-level: 0
       - name: Prepare default OCR languages
         timeout-minutes: 6
         run: |

@@ -199,3 +199,98 @@ def test_designer_imports_in_new_tab_and_blocks_unconfirmed_print(tmp_path,monke
         assert app.template_path==prev.resolve()
     finally:
         app.destroy()
+
+
+def _widgets(parent):
+    for child in parent.winfo_children():
+        yield child
+        yield from _widgets(child)
+
+
+def _button(parent, caption):
+    return next(w for w in _widgets(parent)
+                if isinstance(w, (tk.Button, designer.ttk.Button)) and w.cget("text") == caption)
+
+
+def test_direct_open_edit_print_review_cancel_and_save_copy(tmp_path, monkeypatch):
+    src = tmp_path / "도안.BTW"
+    original = archive(body())
+    src.write_bytes(original)
+    app = designer.LabelDesignerApp(tmp_path, register_file_association=False)
+    try:
+        app.update()
+        sent = []
+        monkeypatch.setattr(app, "_dispatch_prepared_print", lambda *a, **kw: sent.append(True))
+        options = {}
+
+        def choose(**kw):
+            options.update(kw)
+            return str(src)
+
+        monkeypatch.setattr(designer.filedialog, "askopenfilename", choose)
+        app.open_template()
+        app.update()
+        assert "*.btw" in options["filetypes"][0][1]
+        assert app.template_path == src and len(app.elements) == 4
+        assert app.data_source_path is None
+        app.open_element_editor(app.elements[1])
+        edit = app.grab_current()
+        entry = next(w for w in _widgets(edit) if isinstance(w, designer.ttk.Entry) and w.get() == "0017")
+        entry.delete(0, "end")
+        entry.insert(0, "0021")
+        _button(edit, "확인").invoke()
+        app.update()
+        assert app.elements[1]["text"] == "0021"
+        app._switch_document_tab(0)
+        app.open_template()
+        assert len(app._document_tabs) == 2 and app.elements[1]["text"] == "0021"
+
+        app.open_print_dialog()
+        review = app.grab_current()
+        assert review.title() == "BarTender · 인쇄 전 확인"
+        review.destroy()
+        with pytest.raises(ValueError, match="미확인"):
+            app._validate_output_row({}, row_number=1)
+        app.open_print_dialog()
+        _button(app.grab_current(), "전체 확인 후 인쇄 설정").invoke()
+        printing = app.grab_current()
+        assert printing.title() == "인쇄"
+        assert all(e["review_confirmed"] for e in app.elements[:2])
+        _button(printing, "취소").invoke()
+        assert not list(tmp_path.rglob("*.cllabel"))
+        assert sent == []
+        assert not list((tmp_path / "out").glob("designer_label_*"))
+
+        monkeypatch.setattr(designer.filedialog, "asksaveasfilename", choose)
+        errors = []
+        monkeypatch.setattr(designer.messagebox, "showerror", lambda title, *a, **kw: errors.append(title))
+        assert not app.save_template() and errors == ["저장 형식 확인"]
+        assert options["initialfile"] == "도안.cllabel"
+        dest = tmp_path / "보관.cllabel"
+        monkeypatch.setattr(designer.filedialog, "asksaveasfilename", lambda **kw: str(dest))
+        assert app.save_template()
+        assert designer.load_template_file(dest)["elements"][1]["text"] == "0021"
+        assert src.read_bytes() == original
+    finally:
+        app.destroy()
+
+
+def test_drop_btw_preserves_previous_work_on_error_and_disallows_automatic_print(tmp_path):
+    src = tmp_path / "한글 파일.btw"
+    src.write_bytes(archive(body()))
+    with pytest.raises(ValueError, match="확인"):
+        designer._resolve_initial_document(src, tmp_path, print_requested=True)
+    app = designer.LabelDesignerApp(tmp_path, initial_template_path=src, register_file_association=False)
+    try:
+        app.update()
+        assert app.elements[1]["text"] == "0017"
+        app.confirm_recognized_values({str(app.elements[1]["id"]): " 0018 "})
+        broken = tmp_path / "unknown.btw"
+        broken.write_bytes(archive(body().replace(b"TextData", b"CodeData")))
+        with pytest.raises(ValueError, match="btw"):
+            app._start_document_tab(broken)
+        assert app.template_path == src and len(app._document_tabs) == 1
+        assert app.elements[1]["text"] == " 0018 " and app._has_unsaved_changes()
+        assert src.read_bytes() == archive(body())
+    finally:
+        app.destroy()
