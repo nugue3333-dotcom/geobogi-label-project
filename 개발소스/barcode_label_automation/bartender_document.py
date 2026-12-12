@@ -95,7 +95,9 @@ class Item:
                      rotation=270, font_name='Noto Sans CJK KR', font_size=12,
                      align='left', fit_text_to_box=True, bold=self.bold)
         else:
-            d.update(stroke_width=round(self.stroke*MM, 2))
+            # A frame may follow text in the archive. Its transparent interior
+            # must not intercept double-clicks intended for text inside it.
+            d.update(stroke_width=round(self.stroke*MM, 2), arrange="behind")
             # Designer lines use the centre of a box at least 1 mm wide.
             if self.kind == 'line' and w == 0:
                 d.update(rotation=90)

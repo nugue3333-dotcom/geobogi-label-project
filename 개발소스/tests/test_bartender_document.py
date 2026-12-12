@@ -233,7 +233,15 @@ def test_direct_open_edit_print_review_cancel_and_save_copy(tmp_path, monkeypatc
         assert "*.btw" in options["filetypes"][0][1]
         assert app.template_path == src and len(app.elements) == 4
         assert app.data_source_path is None
-        app.open_element_editor(app.elements[1])
+        # The outer frame appears after the text in the source archive.
+        for element in app.elements[:2]:
+            left, top, right, bottom = app.element_bbox(element)
+            x, y = (left + right) / 2, (top + bottom) / 2
+            assert app.find_element_at(x, y) is element
+        click = tk.Event()
+        click.x = round(x - app.canvas.canvasx(0))
+        click.y = round(y - app.canvas.canvasy(0))
+        app.on_canvas_double_click(click)
         edit = app.grab_current()
         entry = next(w for w in _widgets(edit) if isinstance(w, designer.ttk.Entry) and w.get() == "0017")
         entry.delete(0, "end")
