@@ -2885,6 +2885,7 @@ class LabelDesignerApp(tk.Tk):
                     ("JSON 파일 읽기", self.open_template, "open"),
                     (None, None),
                     ("도안 불러오기", self.add_label_image_element),
+                    ("BarTender (.btw) · 시험판", self.open_bartender_editor),
                     ("Label Artist-II (.lafx) · 시험판", self.open_artist_editor),
                     ("도안 적용", self.start_apply_design_template),
                     ("인식 값 전체 확인", self.open_ocr_review_dialog),
@@ -6178,6 +6179,7 @@ class LabelDesignerApp(tk.Tk):
         scrollbar.grid(row=0, column=1, sticky="ns")
         tree.configure(yscrollcommand=scrollbar.set)
         source_labels = {
+            "btw": "BTW 본문", "lafx": "LAFX 본문",
             "code_read": "코드 판독", "text_inference": "문자에서 추정", "placeholder": "임시 값",
             "ocr_estimate": "문자 인식", "ocr_fallback": "영역 추정",
         }
@@ -9615,7 +9617,13 @@ class LabelDesignerApp(tk.Tk):
 
     def open_artist_editor(self) -> None:
         from .label_artist_ui import ArtistEditor
+        self._open_migration_editor(ArtistEditor)
 
+    def open_bartender_editor(self) -> None:
+        from .bartender_document_ui import BartenderEditor
+        self._open_migration_editor(BartenderEditor)
+
+    def _open_migration_editor(self, editor) -> None:
         if not self._tab_switch_allowed():
             return
 
@@ -9627,14 +9635,16 @@ class LabelDesignerApp(tk.Tk):
 
         dialog = tk.Toplevel(self)
         dialog.transient(self)
-        ArtistEditor(dialog, on_import=open_converted)
+        editor(dialog, on_import=open_converted)
         dialog.grab_set()
         self.wait_window(dialog)
 
     def show_bartender_migration_help(self) -> None:
         messagebox.showinfo(
             "다른 프로그램 도안 가져오기",
-            "BarTender: 파일 → 가져오기 → 도안 불러오기에서 .btw를 선택하세요. "
+            "BarTender: 파일 → 가져오기 → BarTender (.btw)에서 일부 2016 R1 도안의 문자·직선·사각형을 옮깁니다. "
+            "BTW 위치 시험본은 원래 미리보기가 남으며 제조사 프로그램에서 확인해야 합니다.\n"
+            "다른 구조는 파일 → 가져오기 → 도안 불러오기에서 .btw를 선택하세요. "
             "내장 미리보기가 지원되는 파일은 참고 그림으로 열립니다. 문서의 수식·DB 연결은 자동 이전되지 않습니다.\n\n"
             "Label Artist-II: 파일 → 가져오기 → Label Artist-II (.lafx)에서 일부 문자·바코드 도안의 위치를 바꾸거나 채움랩 도안으로 옮깁니다. 지원하지 않는 도안은 원본에서 이미지로 준비하세요.\n\n"
             "용지 크기와 방향을 맞추고 도안 적용 → 인식 값 전체 확인을 누르세요. "
@@ -9723,7 +9733,7 @@ class LabelDesignerApp(tk.Tk):
     def open_template_path(self, source: Path) -> bool:
         source_path = source.resolve()
         if source_path.suffix.lower() == ".btw":
-            raise ValueError(".btw 파일은 직접 열 수 없습니다. 파일 → 가져오기 → 도안 불러오기에서 .btw 미리보기를 선택하세요. 인식할 수 없으면 BarTender에서 PNG로 내보내세요.")
+            raise ValueError(".btw 파일은 직접 열 수 없습니다. 파일 → 가져오기 → BarTender (.btw) 또는 도안 불러오기에서 선택하세요. 인식할 수 없으면 BarTender에서 PNG로 내보내세요.")
         default_path = (self.template_dir / "default_label.json").resolve()
         if source_path == default_path:
             template, recovery_path = ensure_blank_default_template(source_path, self.config_path)
