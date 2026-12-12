@@ -2885,6 +2885,7 @@ class LabelDesignerApp(tk.Tk):
                     ("JSON 파일 읽기", self.open_template, "open"),
                     (None, None),
                     ("도안 불러오기", self.add_label_image_element),
+                    ("Label Artist-II (.lafx) · 시험판", self.open_artist_editor),
                     ("도안 적용", self.start_apply_design_template),
                     ("인식 값 전체 확인", self.open_ocr_review_dialog),
                     (None, None),
@@ -9231,6 +9232,8 @@ class LabelDesignerApp(tk.Tk):
         self.open_data_source_window()
 
     def _offer_start_dialog(self) -> None:
+        if self.grab_current() is not None:
+            return
         if self.elements or self._has_unsaved_changes() or self._initial_template_error:
             return
         dialog = tk.Toplevel(self)
@@ -9610,12 +9613,30 @@ class LabelDesignerApp(tk.Tk):
         self.status_var.set("프로젝트 가져오기 완료 · 상품 엑셀 재연결 필요")
         messagebox.showinfo("프로젝트 가져오기", notice, parent=self)
 
+    def open_artist_editor(self) -> None:
+        from .label_artist_ui import ArtistEditor
+
+        if not self._tab_switch_allowed():
+            return
+
+        def open_converted(path: Path) -> None:
+            try:
+                self._start_document_tab(path)
+            except (OSError, ValueError) as exc:
+                messagebox.showerror("변환 도안 열기 실패", str(exc), parent=self)
+
+        dialog = tk.Toplevel(self)
+        dialog.transient(self)
+        ArtistEditor(dialog, on_import=open_converted)
+        dialog.grab_set()
+        self.wait_window(dialog)
+
     def show_bartender_migration_help(self) -> None:
         messagebox.showinfo(
             "다른 프로그램 도안 가져오기",
             "BarTender: 파일 → 가져오기 → 도안 불러오기에서 .btw를 선택하세요. "
             "내장 미리보기가 지원되는 파일은 참고 그림으로 열립니다. 문서의 수식·DB 연결은 자동 이전되지 않습니다.\n\n"
-            "Label Artist-II: .lafx는 원본 프로그램에서 열어 라벨 한 장의 이미지 또는 선명한 미리보기 캡처를 준비하세요.\n\n"
+            "Label Artist-II: 파일 → 가져오기 → Label Artist-II (.lafx)에서 일부 문자·바코드 도안의 위치를 바꾸거나 채움랩 도안으로 옮깁니다. 지원하지 않는 도안은 원본에서 이미지로 준비하세요.\n\n"
             "용지 크기와 방향을 맞추고 도안 적용 → 인식 값 전체 확인을 누르세요. "
             "텍스트·바코드·엑셀 연결을 확인한 뒤 첫 장을 출력해 실제 스캔값과 비교하세요.",
             parent=self,

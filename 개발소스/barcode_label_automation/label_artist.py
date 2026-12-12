@@ -1,0 +1,226 @@
+"""Limited offline import of Label Artist-II documents.
+
+Only the observed 2.7 serialization of unrotated text and linear barcode
+records is accepted. No external files, databases or vendor code are opened.
+Native edits translate known coordinate fields in an immutable source image.
+"""
+from __future__ import annotations
+
+import json
+import math
+import re
+import struct
+from dataclasses import dataclass
+from pathlib import Path
+
+MAX_SIZE = 2 * 1024 * 1024
+VERSION = struct.pack("<II", 2, 7)
+TYPES = {4: b"CEntityText", 7: b"CEntityBarcode"}
+CLASS_PREFIX = b"\xff\xff\x01\x00"
+PX_MM = 25.4 / 96
+FORMAT_ERROR = "지원 범위 밖의 LAFX 구조이거나 파일이 손상되었습니다. 원본 파일은 변경되지 않습니다."
+CODE_TYPES = {"Code 128": "code128", "Code 39": "code39", "Code 93": "code93",
+              "EAN-13": "ean13", "EAN-8": "ean8", "UPC-A": "upca", "ITF-14": "itf14"}
+
+
+def _require(ok: bool) -> None:
+    if not ok:
+        raise ValueError(FORMAT_ERROR)
+
+
+def _string(data: bytes, pos: int) -> tuple[str, int]:
+    _require(0 <= pos <= len(data) - 4 and data[pos:pos + 3] == b"\xff\xfe\xff")
+    size = data[pos + 3]
+    end = pos + 4 + size * 2
+    _require(size < 255 and end <= len(data))
+    value = data[pos + 4:end].decode("utf-16-le")
+    _require("\0" not in value)
+    return value, end
+
+
+def _skip_strings(data: bytes, pos: int, count: int) -> int:
+    for _ in range(count):
+        _, pos = _string(data, pos)
+    return pos
+
+
+@dataclass(frozen=True)
+class Item:
+    name: str
+    kind: str
+    value: str
+    field: str
+    rect: tuple[int, int, int, int]
+    positions: tuple[int, ...]
+    bars_offset: int | None = None
+    font: str = ""
+    points: float = 10
+
+    def geometry(self) -> tuple[float, float, float, float]:
+        left, top, right, bottom = self.rect
+        return tuple(round(v * PX_MM, 2) for v in (left, top, right - left, bottom - top))
+
+
+def _body(data: bytes, pos: int, tag: int) -> tuple[Item, int]:
+    _require(data[pos:pos + 12] == struct.pack("<I", tag) + VERSION)
+    name, pos = _string(data, pos + 12)
+    value, pos = _string(data, pos)
+    _require(data[pos:pos + 9] == bytes(9))
+    coords = pos + 9
+    rect = struct.unpack_from("<4d", data, coords)
+    _require(all(n.is_integer() and 0 <= n <= 40000 for n in rect))
+    field, pos = _string(data, coords + 32)
+    pos = _skip_strings(data, pos + 44, 2)
+    if tag == 4:
+        font, pos = _string(data, pos + 56)
+        points, = struct.unpack_from("<f", data, pos)
+        _require(math.isfinite(points) and 0 < points <= 500)
+        _, pos = _string(data, pos + 65)
+        _require(pos + 16 <= len(data))
+        return Item(name, "text", value, field, tuple(map(int, rect)), (coords,),
+                    font=font, points=points), pos + 16
+
+    pos = _skip_strings(data, pos + 93, 3)
+    _, pos = _string(data, pos + 28)
+    pos = _skip_strings(data, pos + 59, 2)
+    bars = pos + 4
+    x1, y1, x2, y2 = struct.unpack_from("<4i", data, bars)
+    _require(rect[0] <= x1 < x2 <= rect[2] and rect[1] <= y1 < y2 <= rect[3])
+    # The two caption records have their own coordinates. Moving only the
+    # outer box would detach the human-readable text from the barcode.
+    pos = bars + 20
+    offsets = [coords]
+    for _ in range(2):
+        caption, pos = _body(data, pos, 4)
+        _require(not caption.name)
+        offsets.extend(caption.positions)
+    return Item(name, "barcode", value, field, tuple(map(int, rect)), tuple(offsets), bars), pos + 52
+
+
+@dataclass(frozen=True)
+class Label:
+    data: bytes
+    printer: str
+    dpi: int
+    width: float
+    height: float
+    items: tuple[Item, ...]
+
+    def moved(self, name: str, dx: int, dy: int) -> Label:
+        """Translate an object in the source's 96-dpi layout grid, never printer dots."""
+        item = next((it for it in self.items if it.name == name), None)
+        if item is None or type(dx) is not int or type(dy) is not int:
+            raise ValueError("이동할 개체와 좌표를 확인하세요.")
+        raw = bytearray(self.data)
+        expected = tuple(n + delta for n, delta in zip(item.rect, (dx, dy, dx, dy)))
+        if not self._inside(expected):
+            raise ValueError("개체가 라벨 밖으로 나갑니다. 이동 거리를 줄여 주세요.")
+
+        def translate(offset: int, fmt: str) -> None:
+            x1, y1, x2, y2 = struct.unpack_from(fmt, self.data, offset)
+            struct.pack_into(fmt, raw, offset, x1 + dx, y1 + dy, x2 + dx, y2 + dy)
+
+        for offset in item.positions:
+            translate(offset, "<4d")
+        if item.bars_offset is not None:
+            translate(item.bars_offset, "<4i")
+        updated = parse(bytes(raw))
+        _require(len(updated.items) == len(self.items))
+        for old, new in zip(self.items, updated.items):
+            if old == item:
+                _require(new.rect == expected and new.name == old.name and new.value == old.value
+                         and new.field == old.field and new.kind == old.kind)
+            else:
+                _require(old == new)
+        return updated
+
+    def _inside(self, rect) -> bool:
+        x1, y1, x2, y2 = rect
+        return (0 <= x1 < x2 <= round(self.width / PX_MM)
+                and 0 <= y1 < y2 <= round(self.height / PX_MM))
+
+    def template(self, symbologies: dict[str, str]) -> dict:
+        elements = []
+        for item in self.items:
+            x, y, width, height = item.geometry()
+            obj = dict(id=item.name, type=item.kind, text=item.value, x=x, y=y, width=width,
+                       height=height, font_name=item.font or "Arial", font_size=round(item.points),
+                       field="", review_source="lafx", review_confirmed=False)
+            if item.kind == "barcode":
+                code = symbologies.get(item.name)
+                if code not in CODE_TYPES.values():
+                    raise ValueError(f"{item.name}의 바코드 종류를 원본에서 확인하고 지정하세요.")
+                obj.update(barcode_type=code, align="center")
+            elements.append(obj)
+        return {"version": 1, "label": {"width_mm": self.width, "height_mm": self.height},
+                "elements": elements}
+
+
+def parse(data: bytes) -> Label:
+    if not data.startswith(VERSION) or len(data) > MAX_SIZE:
+        raise ValueError("현재는 내부 형식 2.7의 일부 Label Artist-II 문자·바코드 도안만 시험 지원합니다.")
+    try:
+        printer, pos = _string(data, 8)
+        dpi, = struct.unpack_from("<I", data, pos + 5)
+        _require(bool(printer) and 100 <= dpi <= 1200)
+        _, pos = _string(data, pos + 12)
+        width, pos = _string(data, pos)
+        height, pos = _string(data, pos)
+        for size in (width, height):
+            _require(bool(re.fullmatch(r"[0-9]{1,4}(?:[.][0-9]{1,3})?", size)) and 1 <= float(size) <= 1000)
+        # The database section is opaque and never executed. Its suffix stores
+        # the design resolution and label extents followed by the object count.
+        first = data.index(CLASS_PREFIX, pos)
+        _require(first >= pos + 20)
+        scale, w, h, count = struct.unpack_from("<4I", data, first - 20)
+        _require(scale == 96 and w == round(float(width) / PX_MM)
+                 and h == round(float(height) / PX_MM) and 1 <= count <= 128)
+        pos = first - 4
+        items: list[Item] = []
+        classes: dict[int, int] = {}
+        for i in range(count):
+            tag, = struct.unpack_from("<I", data, pos)
+            _require(tag in TYPES)
+            pos += 4
+            if data[pos:pos + 4] == CLASS_PREFIX:
+                length, = struct.unpack_from("<H", data, pos + 4)
+                _require(data[pos + 6:pos + 6 + length] == TYPES[tag])
+                classes[0x8001 + i + len(classes)] = tag
+                pos += 6 + length
+            else:
+                ref, = struct.unpack_from("<H", data, pos)
+                _require(classes.get(ref) == tag)
+                pos += 2
+            item, pos = _body(data, pos, tag)
+            _require(bool(item.name.strip()) and not any(old.name == item.name for old in items))
+            items.append(item)
+        _require(pos == len(data))
+        label = Label(data, printer, dpi, float(width), float(height), tuple(items))
+        _require(all(label._inside(o.rect) for o in items))
+        return label
+    except (UnicodeError, struct.error, IndexError, ValueError) as exc:
+        raise ValueError(FORMAT_ERROR) from exc
+
+
+def read_label(path: Path) -> Label:
+    if path.suffix.lower() != ".lafx":
+        raise ValueError("Label Artist-II 도안(.lafx)을 선택하세요.")
+    with path.open("rb") as stream:
+        return parse(stream.read(MAX_SIZE + 1))
+
+
+def save_copy(label: Label, destination: Path, *, codes: dict[str, str] | None = None) -> None:
+    native = codes is None
+    extension = ".lafx" if native else ".cllabel"
+    if destination.suffix.lower() != extension:
+        raise ValueError(f"{extension} 확장자로 저장하세요.")
+    if native:
+        _require(parse(label.data) == label)
+        payload = label.data
+    else:
+        payload = json.dumps(label.template(codes), ensure_ascii=False, indent=2).encode("utf-8")
+    # Exclusive creation protects originals, including hard links and shared drives.
+    with destination.open("xb") as stream:
+        stream.write(payload)
+    if destination.read_bytes() != payload:
+        raise OSError("저장된 파일 대조에 실패했습니다. 이 복사본을 사용하지 마세요.")
