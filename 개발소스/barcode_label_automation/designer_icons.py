@@ -174,6 +174,21 @@ def _draw(name: str) -> Image.Image:
         d.ellipse([6 * S, 7 * S, 10 * S, 11 * S], fill=YELLOW, outline=YELLOW_DARK, width=S)
         d.polygon([(3 * S, 19 * S), (10 * S, 11 * S), (14 * S, 15 * S), (17 * S, 12 * S), (21 * S, 19 * S)],
                   fill=GREEN)
+    elif name.startswith("style_"):
+        symbol = {"bold": "B", "italic": "I", "underline": "U",
+                  "strikethrough": "S", "reverse": "W"}[name[6:]]
+        if symbol == "W":
+            d.rounded_rectangle((2*S, 3*S, 22*S, 21*S), radius=2*S, fill=DARK)
+        if symbol == "I":
+            for x1, y1, x2, y2 in ((10, 5, 19, 5), (14, 5, 10, 19), (5, 19, 15, 19)):
+                d.line((x1*S, y1*S, x2*S, y2*S), fill=DARK, width=2*S)
+        else:
+            font = ImageFont.load_default(size=(16 if symbol != "W" else 15)*S)
+            d.text((12*S, (11 if symbol == "U" else 12)*S), symbol, font=font, anchor="mm",
+                   fill=WHITE if symbol == "W" else DARK, stroke_width=S//3 if symbol == "B" else 0)
+            if symbol in ("U", "S"):
+                y = (20 if symbol == "U" else 12)*S
+                d.line((5*S, y, 19*S, y), fill=DARK, width=S)
     elif name == "ocr":
         _doc(d, x=3, y=3, w=14, h=16)
         _lines(d, 6, 7, (7, 7, 5), gap=3)

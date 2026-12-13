@@ -846,6 +846,9 @@ def _normalize_element(element: dict[str, object]) -> dict[str, object]:
         "rotation": _element_rotation(element),
         "locked": bool(element.get("locked", False)),
     }
+    confidence = element.get("ocr_min_confidence")
+    if type(confidence) is int and 0 <= confidence <= 100 and element.get("review_source"):
+        normalized["ocr_min_confidence"] = confidence
     if element.get("group_id"):
         normalized["group_id"] = str(element["group_id"])
     if element_type in TEXT_ELEMENT_TYPES:
@@ -1436,7 +1439,7 @@ def _resolve_tesseract_executable(base_dir: Path | None = None) -> Path | None:
         candidates.append(Path(path_value))
     for candidate in candidates:
         try:
-            if candidate.exists():
+            if candidate.is_file():
                 return candidate
         except OSError:
             continue
@@ -1588,7 +1591,6 @@ def _ocr_tsv_text_elements_from_image(
     max_elements: int = 40,
 ) -> list[dict[str, object]]:
     text_first = _prefer_ocr_text()
-    cjk = _OCR_LANGUAGE.get() in _OCR_CJK_FONTS
     result = _run_tesseract_stdout(image, base_dir=base_dir, args=["--psm", "6", "tsv"],
                                   timeout_seconds=35 if text_first else 15)
     if result is None:
@@ -1620,7 +1622,9 @@ def _ocr_tsv_text_elements_from_image(
             continue
         if width <= 0 or height <= 0:
             continue
-        if confidence < 35 and not (cjk and confidence >= 0 and _has_cjk(text)):
+        # Retain uncertain words in a line with trusted neighbours for review.
+        # Dropping just the low-confidence part of a date or lot can change its meaning.
+        if not 0 <= confidence <= 100:
             continue
         key = (row.get("block_num", "0"), row.get("par_num", "0"), row.get("line_num", "0"))
         grouped.setdefault(key, []).append({"text": text, "left": left, "top": top, "right": left + width,
@@ -1643,33 +1647,45 @@ def _ocr_tsv_text_elements_from_image(
         text = _join_ocr_words(words)
         if not text:
             continue
-        if not text_first and ":" not in text and not _contains_hangul(text) and not _has_cyrillic(text):
-            source_box = _scale_pixel_box(box, ocr_size, image.size)
-            text = _better_ocr_line_text(image, source_box, text, base_dir=base_dir)
-        text = _clean_design_ocr_line_text(text)
+        # Never apply a barcode spelling heuristic (O -> 0, 6 -> G, taking
+        # just the first word, etc.) to a product name, address or identifier.
+        # Decoding and inference for barcode objects remain separate.
+        text = _clean_ocr_text(text)
         if not text:
             continue
         if not _is_meaningful_design_text(text):
             continue
         x_mm, y_mm, w_mm, h_mm = _pixel_box_to_label_mm(box, ocr_size, label, pad_mm=0.08 if text_first else 0.4)
         font_size = max(6, min(48, round(h_mm * 1.75)))
-        elements.append(_element("text", text, x_mm, y_mm, w_mm, h_mm, font_size=font_size, align="left"))
+        line = _element("text", text, x_mm, y_mm, w_mm, h_mm, font_size=font_size, align="left")
+        line["ocr_min_confidence"] = int(min(float(word["confidence"]) for word in words))
+        elements.append(line)
     return elements
 
 
 def _join_ocr_words(words: list[dict[str, object]]) -> str:
     parts: list[str] = []
     previous: dict[str, object] | None = None
-    preserve_spaces = any(_has_cyrillic(str(word.get("text", ""))) for word in words)
     for word in words:
         text = str(word.get("text", "")).strip()
         if not text:
             continue
         if previous is not None:
             gap = int(word["left"]) - int(previous["right"])
-            height = max(int(previous["bottom"]) - int(previous["top"]), int(word["bottom"]) - int(word["top"]), 1)
+            height = max(1, min(int(previous["bottom"]) - int(previous["top"]),
+                                int(word["bottom"]) - int(word["top"])))
             previous_text = str(previous.get("text", ""))
-            if preserve_spaces or gap > height * 0.65 or (_contains_hangul(previous_text) and _contains_ascii_alnum(text)):
+            # TSV word boxes can overlap within a CJK word. Latin and
+            # Cyrillic tokens, by contrast, usually represent entire words.
+            prev_end, next_start = previous_text[-1], text[0]
+            mixed_cjk = _has_cjk(prev_end) != _has_cjk(next_start)
+            if _has_cjk(prev_end) or _has_cjk(next_start):
+                separate = gap > height * 0.65 or (mixed_cjk and prev_end.isalnum() and next_start.isalnum())
+            elif _contains_hangul(prev_end) or _contains_hangul(next_start):
+                separate = gap >= height * 0.24
+            else:
+                separate = gap >= height * 0.13 or (_has_cyrillic(previous_text + text) and gap > 0)
+            if separate and next_start not in ",.;:!?%)]}、。！？，：" and prev_end not in "([{":
                 parts.append(" ")
         parts.append(text)
         previous = word
@@ -2384,6 +2400,12 @@ def _text_first_label_elements(image, label, *, base_dir, max_elements):
     )
     _mark_review_candidates(codes, "code_read")
     _mark_review_candidates(lines, "ocr_estimate")
+    # A new transcription need not depend on a Windows system font. Never
+    # substitute a font on an existing customer's saved document here.
+    if any(line.get("font_name") == "Arial" for line in lines) and "Arial" not in _font_registry():
+        for line in lines:
+            if line.get("font_name") == "Arial":
+                line["font_name"] = DEFAULT_FONT_NAME
     return [*lines, *codes][:max_elements]
 
 
@@ -2890,11 +2912,31 @@ class LabelDesignerApp(tk.Tk):
         self.bind_all("<Control-s>", lambda _event: self._run_menu_command(self.save_template))
         self.bind_all("<Control-Shift-S>", lambda _event: self._run_menu_command(self.save_template_as))
         self.bind_all("<Control-p>", lambda _event: self._run_menu_command(self.open_print_dialog))
+        self.bind_all("<Control-r>", lambda _event: self._run_menu_command(self.show_label_preview))
+        self.bind_all("<Control-F4>", lambda _event: self._run_menu_command(self.close_document_tab))
+        self.bind_all("<Control-Shift-O>", lambda _event: self._run_menu_command(self.open_ocr_tools))
+        self.bind_all("<F3>", lambda _event: self._run_menu_command(self.fit_zoom))
+        self.bind_all("<F1>", lambda _event: self._run_menu_command(self.open_customer_manual))
+        for shortcut, command in (
+            ("a", self._select_all_objects), ("Shift-G", self.group_selected), ("Shift-U", self.ungroup_selected),
+            ("b", lambda: self._toggle_text_style("bold")), ("i", lambda: self._toggle_text_style("italic")),
+            ("u", lambda: self._toggle_text_style("underline")), ("plus", lambda: self.change_zoom(1)),
+            ("equal", lambda: self.change_zoom(1)), ("minus", lambda: self.change_zoom(-1)),
+        ):
+            self.bind_all(f"<Control-{shortcut}>",
+                          lambda event, fn=command: self._on_object_shortcut(event, fn))
         self.bind_all("<Control-Shift-P>", lambda _event: self._run_menu_command(lambda: self.run_output_test(send_to_printer=False)))
         self.bind_all("<Control-bracketright>", lambda _event: self._run_menu_command(lambda: self.reorder_selected(1)))
         self.bind_all("<Control-bracketleft>", lambda _event: self._run_menu_command(lambda: self.reorder_selected(-1)))
 
     def _run_menu_command(self, command: Callable[[], object]) -> str:
+        # Global accelerators must not save, close or print the document
+        # behind an editor, a confirmation dialog or a data window.
+        if "tk" in self.__dict__:
+            focus = self.focus_get()
+            if (self.grab_current() not in (None, self)
+                    or (focus is not None and focus.winfo_toplevel() is not self)):
+                return "break"
         command()
         return "break"
 
@@ -2916,13 +2958,16 @@ class LabelDesignerApp(tk.Tk):
                 ("저장(S)", self.save_template, "save", "Ctrl+S"),
                 ("다른 이름으로 저장(A)...", self.save_template_as, None, "Ctrl+Shift+S"),
                 (None, None),
+                ("용지 설정...", self.open_paper_settings, "paper"),
                 ("인쇄(P)...", self.open_print_dialog, "print", "Ctrl+P"),
+                ("인쇄 미리보기", self.show_label_preview, "preview", "Ctrl+R"),
+                ("OCR 도안 인식...", self.open_ocr_tools, "ocr", "Ctrl+Shift+O"),
                 ("가져오기", (
                     ("JSON 파일 읽기", self.open_template, "open"),
                     (None, None),
                     ("도안 불러오기", self.add_label_image_element),
-                    ("BarTender (.btw) · 시험판", self.open_bartender_editor),
-                    ("Label Artist-II (.lafx) · 시험판", self.open_artist_editor),
+                    ("BarTender 위치 조정용 사본...", self.open_bartender_editor),
+                    ("Label Artist-II 위치 조정용 사본...", self.open_artist_editor),
                     ("도안 적용", self.start_apply_design_template),
                     ("인식 값 전체 확인", self.open_ocr_review_dialog),
                     (None, None),
@@ -2938,7 +2983,8 @@ class LabelDesignerApp(tk.Tk):
                 (None, None),
                 ("최근에 사용한 파일", self.open_recent_template),
                 (None, None),
-                ("끝내기(X)", self.request_close),
+                ("문서 닫기", self.close_document_tab, None, "Ctrl+F4"),
+                ("끝내기(X)", self.request_close, None, "Alt+F4"),
             )),
             ("편집(E)", (
                 ("잘라내기(T)", self.cut_selected, "cut"),
@@ -2946,8 +2992,9 @@ class LabelDesignerApp(tk.Tk):
                 ("붙여넣기(P)", self.paste_objects, "paste"),
                 ("삭제(D)", self.delete_selected, "delete"),
                 (None, None),
-                ("실행 취소(U)", self.undo, "undo"),
-                ("다시 실행(R)", self.redo, "redo"),
+                ("실행 취소(U)", self.undo, "undo", "Ctrl+Z"),
+                ("다시 실행(R)", self.redo, "redo", "Ctrl+Y"),
+                ("모두 선택", self._select_all_objects, None, "Ctrl+A"),
                 (None, None),
                 ("순서", (
                     ("앞으로 가져오기", lambda: self.reorder_selected(1), "copy"),
@@ -2999,7 +3046,10 @@ class LabelDesignerApp(tk.Tk):
                 (None, None),
                 ("확대(I)", lambda: self.change_zoom(1), "zoom_in"),
                 ("축소(O)", lambda: self.change_zoom(-1), "zoom_out"),
+                ("화면 맞춤", self.fit_zoom, "zoom_fit", "F3"),
                 ("100% 크기(1)", self.zoom_100),
+                ("도구 상자 표시/숨기기", lambda: self.toggle_side_panel("tools")),
+                ("DB 패널 표시/숨기기", lambda: self.toggle_side_panel("data")),
                 ("높이에 맞춤(F)", lambda: self.fit_zoom_axis("height")),
                 ("너비에 맞춤(W)", lambda: self.fit_zoom_axis("width")),
             )),
@@ -3010,7 +3060,7 @@ class LabelDesignerApp(tk.Tk):
                 )),
                 (None, None),
                 ("타사 도안 이전 안내", self.show_bartender_migration_help),
-                ("고객용 매뉴얼", self.open_customer_manual),
+                ("고객용 매뉴얼", self.open_customer_manual, None, "F1"),
             )),
         )
         self.suite_menu_bar = build_suite_menu_bar(self, menus)
@@ -3128,6 +3178,10 @@ class LabelDesignerApp(tk.Tk):
         self.canvas.bind("<Delete>", lambda _event: self.delete_selected())
         self.canvas.bind("<BackSpace>", lambda _event: self.delete_selected())
         self.canvas.bind("<Configure>", self.on_canvas_configure)
+        self.canvas.bind("<Control-MouseWheel>", lambda e: self._wheel_zoom(e.delta))
+        for key, degrees in (("Left", -90), ("Right", 90), ("Up", 180)):
+            self.canvas.bind(f"<Alt-{key}>", lambda event, turn=degrees: self._on_object_shortcut(
+                event, lambda: self.rotate_selected(turn)))
         for keysym, dx, dy in (("Left", -1, 0), ("Right", 1, 0), ("Up", 0, -1), ("Down", 0, 1)):
             self.canvas.bind(f"<{keysym}>", lambda _event, dx=dx, dy=dy: self._nudge_key(dx, dy))
             self.canvas.bind(f"<Shift-{keysym}>", lambda _event, dx=dx, dy=dy: self._nudge_key(dx * 0.1, dy * 0.1))
@@ -3312,7 +3366,8 @@ class LabelDesignerApp(tk.Tk):
                     from .foreign_barcode import review_symbol
                     review_symbol(self, element, then_print=True)
                 return
-        if any(e.get("review_source") in ("btw", "lafx") and not e.get("review_confirmed")
+        if any(e.get("review_source") and e.get("review_confirmed") is not True
+               and str(e.get("type")) in TEXT_ELEMENT_TYPES | {"barcode", "qr"}
                for e in self.__dict__.get("elements", ())):
             if self.grab_current() is None:
                 self.open_ocr_review_dialog(then_print=True)
@@ -3516,6 +3571,38 @@ class LabelDesignerApp(tk.Tk):
             self.db_status_var.set(f"DB {self.data_source_path.name} · {len(self.db_rows)}행")
         self._refresh_menu_states()
 
+    def _select_all_objects(self) -> None:
+        ids = [str(item["id"]) for item in self.elements if not item.get("template_role")]
+        self.selected_id = ids[-1] if ids else None
+        self.selected_ids = set(ids)
+        self.load_selected_properties()
+        self.redraw()
+        self.status_var.set(f"개체 {len(ids)}개를 선택했습니다.")
+
+    def _wheel_zoom(self, delta: int) -> str:
+        if delta:
+            self.change_zoom(1 if delta > 0 else -1)
+        return "break"
+
+    def _editable_text(self) -> list[dict[str, object]]:
+        return [item for item in self._selected_elements()
+                if not item.get("locked") and item.get("type") in TEXT_ELEMENT_TYPES]
+
+    def _toggle_text_style(self, key: str) -> None:
+        items = self._editable_text()
+        if not items:
+            self.status_var.set("서식을 변경할 텍스트를 선택하세요.")
+            return
+        enable = not all(item.get(key) for item in items)
+        self._record_history()
+        for item in items:
+            if enable or key == "reverse":
+                item[key] = enable
+            else:
+                item.pop(key, None)
+        self.load_selected_properties()
+        self.redraw()
+
     def apply_toolbar_text_format(self, *, align: str | None = None) -> None:
         selected = [
             element for element in self._selected_elements()
@@ -3529,7 +3616,7 @@ class LabelDesignerApp(tk.Tk):
         font_name = self.font_name_var.get().strip() or DEFAULT_FONT_NAME
         try:
             font_size = max(6, min(48, int(float(self.font_var.get()))))
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             font_size = int(selected[0].get("font_size", 10))
         for element in selected:
             element["font_name"] = font_name
@@ -3646,6 +3733,20 @@ class LabelDesignerApp(tk.Tk):
         size_combo.bind("<Return>", lambda _event: self.apply_toolbar_text_format())
         size_combo.bind("<FocusOut>", lambda _event: self.apply_toolbar_text_format())
         ttk.Separator(format_row, orient="vertical").pack(side="left", fill="y", padx=6, pady=2)
+        self._style_toggles = {}
+        for style_key, tip in (
+            ("bold", "굵게 (Ctrl+B)"), ("italic", "기울임 (Ctrl+I)"), ("underline", "밑줄 (Ctrl+U)"),
+            ("strikethrough", "취소선"), ("reverse", "흰 글자 · 검은 바탕"),
+        ):
+            icon = designer_icon("style_" + style_key, format_row)
+            toggle = ttk.Checkbutton(format_row, image=icon, style="Toolbutton", takefocus=False,
+                                     command=lambda key=style_key: self._toggle_text_style(key))
+            toggle._icon_image = icon
+            toggle._tooltip_text = tip
+            self._attach_tooltip(toggle, tip)
+            toggle.pack(side="left", padx=1)
+            self._style_toggles[style_key] = toggle
+        ttk.Separator(format_row, orient="vertical").pack(side="left", fill="y", padx=6, pady=2)
         self._align_buttons = []
         for align, label in ALIGNMENTS.items():
             button = self._icon_button(
@@ -3654,6 +3755,16 @@ class LabelDesignerApp(tk.Tk):
             )
             button.pack(side="left", padx=(2, 0))
             self._align_buttons.append(button)
+        ttk.Separator(format_row, orient="vertical").pack(side="left", fill="y", padx=6, pady=2)
+        for title, tip, fn in (
+            ("OCR", "이미지에서 글자·바코드 인식 (Ctrl+Shift+O)", self.open_ocr_tools),
+            ("도구 상자", "왼쪽 도구 상자 표시/숨기기", lambda: self.toggle_side_panel("tools")),
+            ("DB", "데이터베이스 패널 표시/숨기기", lambda: self.toggle_side_panel("data")),
+        ):
+            button = ttk.Button(format_row, text=title, width=-5, style="Classic.TButton", command=fn)
+            button._tooltip_text = tip
+            self._attach_tooltip(button, tip)
+            button.pack(side="left", padx=(1, 2))
         self.media_summary_var = tk.StringVar()
         self.selection_hint_var = tk.StringVar(value="개체를 선택하세요 · 더블클릭하여 편집")
 
@@ -3955,19 +4066,13 @@ class LabelDesignerApp(tk.Tk):
             self.status_var.set("다시실행했습니다.")
 
     def _on_undo_shortcut(self, event: tk.Event) -> str | None:
-        if str(event.widget.winfo_class()) in {"Entry", "TEntry", "TSpinbox", "TCombobox", "Spinbox", "Text"}:
-            return None
-        self.undo()
-        return "break"
+        return self._on_object_shortcut(event, self.undo)
 
     def _on_redo_shortcut(self, event: tk.Event) -> str | None:
-        if str(event.widget.winfo_class()) in {"Entry", "TEntry", "TSpinbox", "TCombobox", "Spinbox", "Text"}:
-            return None
-        self.redo()
-        return "break"
+        return self._on_object_shortcut(event, self.redo)
 
     def _on_object_shortcut(self, event: tk.Event, command: Callable[[], object]) -> str | None:
-        if event.widget.winfo_toplevel() is not self:
+        if event.widget.winfo_toplevel() is not self or self.grab_current() not in (None, self):
             return None
         if str(event.widget.winfo_class()) in {"Entry", "TEntry", "TSpinbox", "TCombobox", "Spinbox", "Text"}:
             return None
@@ -6004,7 +6109,40 @@ class LabelDesignerApp(tk.Tk):
         ttk.Label(body, text="러시아어·영어 혼합 도안은 ABC와 АВС처럼 모양이 같은 문자를 확인하세요.\n품번·LOT·영문 코드는 영어를 선택해 별도로 인식하면 정확도를 높일 수 있습니다.",
                   wraplength=420, style="DialogHint.TLabel").pack(anchor="w", pady=(6, 10))
 
+        readiness = tk.StringVar(master=dialog)
+
+        def check_models(*_args) -> bool:
+            engine = _resolve_tesseract_executable(self.base_dir)
+            if engine is None:
+                readiness.set("OCR 엔진을 찾지 못했습니다. 전체 설치 파일로 다시 설치하세요.")
+                return False
+            token = _OCR_LANGUAGE.set(OCR_LANGUAGE_OPTIONS[selection.get()])
+            try:
+                folder = _tesseract_data_dir(engine, self.base_dir)
+                language = _tesseract_language(folder)
+                if folder is not None:
+                    readiness.set(f"언어 파일 확인 완료 · {language}")
+                elif engine.name.lower() == "tesseract.exe" and engine.parent.name.lower() == "ocr":
+                    readiness.set("인식 언어 폴더가 없습니다. 전체 설치 파일로 복구하세요.")
+                    return False
+                else:
+                    readiness.set("시스템 OCR 엔진 사용 · 인식할 때 언어 지원을 확인합니다.")
+                return True
+            except ValueError as exc:
+                readiness.set(f"{exc} · 전체 설치 파일로 복구하세요.")
+                return False
+            finally:
+                _OCR_LANGUAGE.reset(token)
+
+        selection.trace_add("write", check_models)
+        check_models()
+        ttk.Label(body, textvariable=readiness, wraplength=420, style="Dialog.TLabel").pack(
+            anchor="w", pady=(0, 8))
+
         def recognize(load_image: bool) -> None:
+            if not check_models():
+                messagebox.showwarning("OCR 설치 확인", readiness.get(), parent=dialog)
+                return
             self._ocr_language_label = selection.get()
             dialog.destroy()
             if load_image and not self._add_image_template_from_dialog():
@@ -6016,7 +6154,8 @@ class LabelDesignerApp(tk.Tk):
             self.open_ocr_review_dialog()
 
         ttk.Button(body, text="이미지 선택 후 인식", command=lambda: recognize(True)).pack(fill="x", pady=3)
-        ttk.Button(body, text="현재 도안 인식", command=lambda: recognize(False)).pack(fill="x", pady=3)
+        ttk.Button(body, text="현재 도안 인식", command=lambda: recognize(False),
+                   state="normal" if self._selected_or_latest_design_reference() else "disabled").pack(fill="x", pady=3)
         ttk.Button(body, text="인식 값 전체 확인", command=review).pack(fill="x", pady=3)
         dialog.bind("<Escape>", lambda _event: dialog.destroy())
         dialog.grab_set()
@@ -6116,6 +6255,7 @@ class LabelDesignerApp(tk.Tk):
         reference_id = str(reference.get("id", ""))
         self.elements = [element for element in self.elements if str(element.get("id")) != reference_id]
         self.elements.extend(generated)
+        self.selected_ids = set()
         reference["analysis_applied"] = True
         review_target = next((element for element in generated if str(element.get("type")) in TEXT_ELEMENT_TYPES or _is_code_element(element)), generated[0])
         self.selected_id = str(review_target["id"])
@@ -6173,11 +6313,11 @@ class LabelDesignerApp(tk.Tk):
             return
 
         dialog = tk.Toplevel(self)
-        origin = "Label Artist-II" if any(i.get("review_source") == "lafx" for i in candidates) else "BarTender"
+        origins = {{"lafx": "Label Artist-II", "btw": "BarTender"}.get(str(i["review_source"]), "OCR")
+                   for i in candidates}
+        origin = next(iter(origins)) if len(origins) == 1 else "도안"
         dialog.title(f"{origin} · 인쇄 전 확인" if then_print else "인식 값 전체 확인")
-        if then_print:
-            dialog.bind("<Escape>", lambda _event: dialog.destroy())
-            dialog.bind("<Control-KeyPress>", lambda _event: "break")
+        dialog.bind("<Escape>", lambda _event: dialog.destroy())
         classic_dialog_window(dialog)
         dialog.transient(self)
         dialog.grab_set()
@@ -6287,7 +6427,16 @@ class LabelDesignerApp(tk.Tk):
                 letters = "".join(ch for ch in alphabet if ch in value)
                 if letters:
                     hint.append(f"{name} {letters}")
-            scripts.set("닮은 문자 구분 · " + " / ".join(hint) if hint else "")
+            notes = []
+            if by_id[active_key].get("ocr_min_confidence", 100) < 70:
+                notes.append("확신도가 낮은 단어가 있습니다. 원본과 대조하세요.")
+            if hint and _has_cyrillic(value):
+                notes.append("닮은 문자 구분 · " + " / ".join(hint))
+            if re.search(r"[A-Za-z][Ѐ-ԯ]|[Ѐ-ԯ][A-Za-z]", value):
+                notes.append("한 단어 안에 영문과 키릴 문자가 섞여 있습니다.")
+            if by_id[active_key].get("source_field_hint") and not by_id[active_key].get("field"):
+                notes.append(f"원본 필드 {by_id[active_key]['source_field_hint']} 미연결 · 표시된 고정값을 확인하세요.")
+            scripts.set("\n".join(notes))
 
         value_var.trace_add("write", update_draft)
 
@@ -6297,8 +6446,11 @@ class LabelDesignerApp(tk.Tk):
             if selection and selection[0] != active_key:
                 active_key = selection[0]
                 value_var.set(drafts[active_key])
-                if not then_print:
-                    show_source(str(by_id[active_key].get("review_image_path", "")))
+                row = by_id[active_key]
+                if not then_print and row.get("review_source") in ("lafx", "btw"):
+                    show_current_design()
+                elif not then_print:
+                    show_source(str(row.get("review_image_path", "")))
 
         tree.bind("<<TreeviewSelect>>", select_candidate)
 
@@ -8767,8 +8919,16 @@ class LabelDesignerApp(tk.Tk):
 
     def load_selected_properties(self) -> None:
         element = self.selected_element()
+        if self.__dict__.get("_style_toggles"):
+            editable = self._editable_text()
+            for key, button in self._style_toggles.items():
+                active = sum(bool(item.get(key)) for item in editable)
+                button.state(["!disabled" if editable else "disabled",
+                              "selected" if active and active == len(editable) else "!selected",
+                              "alternate" if 0 < active < len(editable) else "!alternate"])
         for button in self.__dict__.get("_align_buttons", ()):
-            button.state(["!disabled"] if element is not None else ["disabled"])
+            usable = element and not element.get("locked") and element.get("type") in TEXT_ELEMENT_TYPES | {"barcode", "qr"}
+            button.state(["!disabled"] if usable else ["disabled"])
         hint = self.__dict__.get("selection_hint_var")
         if hint is not None:
             name = (BARCODE_TYPES.get(_barcode_type(element), "바코드") if element and _is_code_element(element)
@@ -9347,6 +9507,7 @@ class LabelDesignerApp(tk.Tk):
         choices = (
             ("새 채움랩 문서 시작(N)...", self.new_label),
             ("도안 열기 · BTW / LAFX(E)...", self.open_template),
+            ("이미지에서 글자·바코드 인식 (OCR)...", self.open_ocr_tools),
         )
         dialog.bind("<Control-o>", lambda _event: choose(self.open_template) or "break")
         for index, (text, action) in enumerate(choices):
@@ -9357,8 +9518,8 @@ class LabelDesignerApp(tk.Tk):
                 relief="flat", bd=0, highlightthickness=0, anchor="w", cursor="hand2", padx=12, pady=5,
             )
             link.grid(row=1 + index, column=0, sticky="ew", pady=6)
-        ttk.Separator(frame, orient="horizontal").grid(row=3, column=0, sticky="ew", pady=(14, 10))
-        ttk.Button(frame, text="취소(C)", command=dialog.destroy, style="Dialog.TButton").grid(row=4, column=0, sticky="e")
+        ttk.Separator(frame, orient="horizontal").grid(row=len(choices) + 1, column=0, sticky="ew", pady=(10, 8))
+        ttk.Button(frame, text="취소(C)", command=dialog.destroy, style="Dialog.TButton").grid(row=len(choices) + 2, column=0, sticky="e")
         dialog.bind("<Escape>", lambda _event: dialog.destroy())
         dialog.grab_set()
 
@@ -12508,8 +12669,14 @@ def _run_design_analysis_cli(args: argparse.Namespace, base_dir: Path) -> int:
     if args.label_height_mm is not None:
         label["height_mm"] = _normalize_label_mm(args.label_height_mm, DEFAULT_LABEL_HEIGHT_MM)
     image = _open_design_image(source)
-    elements = _design_template_elements_from_image(image, label, base_dir=base_dir)
+    language = getattr(args, "ocr_language", DEFAULT_OCR_LANGUAGE)
+    token = _OCR_LANGUAGE.set(language)
+    try:
+        elements = _design_template_elements_from_image(image, label, base_dir=base_dir)
+    finally:
+        _OCR_LANGUAGE.reset(token)
     payload = {
+        "ocr_language": language,
         "source": str(source),
         "base_dir": str(base_dir),
         "label": label,
@@ -12554,6 +12721,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--ui-smoke-test", action="store_true", help="Create the Tk UI once and exit without printing")
     parser.add_argument("--workflow-smoke-test", type=Path, default=None, help=argparse.SUPPRESS)
     parser.add_argument("--analyze-design", default=None, help=argparse.SUPPRESS)
+    parser.add_argument("--ocr-language", choices=tuple(OCR_LANGUAGE_OPTIONS.values()),
+                        default=DEFAULT_OCR_LANGUAGE, help=argparse.SUPPRESS)
     parser.add_argument("--label-width-mm", type=float, default=None, help=argparse.SUPPRESS)
     parser.add_argument("--label-height-mm", type=float, default=None, help=argparse.SUPPRESS)
     parser.add_argument("--analysis-json", default=None, help=argparse.SUPPRESS)
@@ -12622,10 +12791,17 @@ def main(argv: list[str] | None = None) -> int:
             print_on_open=False,
             register_file_association=False,
         )
-        app.update_idletasks()
-        app.open_printer_settings()
-        app.update_idletasks()
-        app.destroy()
+        try:
+            app.update_idletasks()
+            if label_file is not None and app._initial_template_error:
+                raise ValueError(app._initial_template_error)
+            if label_file and label_file.suffix.lower() in DIRECT_FORMATS:
+                if not app.elements or app.template_path.resolve() != label_file.resolve():
+                    raise ValueError("편집할 도안이 열리지 않았습니다.")
+            app.open_printer_settings()
+            app.update_idletasks()
+        finally:
+            app.destroy()
         return 0
     app = LabelDesignerApp(base_dir, initial_template_path=label_file, print_on_open=args.print_on_open,
                            register_file_association=not portable)

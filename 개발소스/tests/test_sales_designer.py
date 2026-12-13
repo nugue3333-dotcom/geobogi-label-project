@@ -1,0 +1,151 @@
+"""Customer-facing controls, OCR transcription and data isolation."""
+from pathlib import Path
+from tkinter import ttk
+from types import SimpleNamespace
+
+import pytest
+from PIL import Image
+
+from barcode_label_automation import label_designer_app as designer
+
+
+def children(widget):
+    for item in widget.winfo_children():
+        yield item
+        yield from children(item)
+
+
+@pytest.fixture
+def app(tmp_path, monkeypatch):
+    monkeypatch.setattr(designer.LabelDesignerApp, "_offer_start_dialog", lambda self: None)
+    window = designer.LabelDesignerApp(tmp_path, register_file_association=False)
+    window.update()
+    try:
+        yield window
+    finally:
+        window.destroy()
+
+
+def press(dialog, text):
+    next(w for w in children(dialog) if isinstance(w, ttk.Button) and w.cget("text") == text).invoke()
+
+
+@pytest.mark.parametrize("language,words,expected", [
+    ("kor+eng", ["한글", "라벨", "인쇄"], "한글 라벨 인쇄"),
+    ("eng", ["Made", "in", "Korea"], "Made in Korea"),
+    ("eng", ["INVOICE", "O0123", "LOT", "6132HL00001"], "INVOICE O0123 LOT 6132HL00001"),
+    ("eng", ["Item:", "Red", "Box", "00123"], "Item: Red Box 00123"),
+    ("eng+rus", ["Номер", "партии", "LOT", "000123"], "Номер партии LOT 000123"),
+    ("jpn", ["日本", "語", "12345"], "日本語 12345"),
+    ("chi_sim", ["中文", "标签", "2026"], "中文标签 2026"),
+    ("chi_tra", ["商品", "名稱", "001"], "商品名稱 001"),
+])
+def test_transcription_preserves_words_identifiers_and_review(monkeypatch, language, words, expected):
+    rows = ["level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext"]
+    rows += [f"5\t1\t1\t1\t1\t{i+1}\t{10 + i*70}\t20\t60\t24\t{30 if i==1 else 95}\t{w}"
+             for i, w in enumerate(words)]
+    monkeypatch.setattr(designer, "_run_tesseract_stdout", lambda *a, **k: ("\n".join(rows), (640, 180)))
+    token = designer._OCR_LANGUAGE.set(language)
+    try:
+        label = {"width_mm": 80, "height_mm": 40}
+        result = designer._ocr_tsv_text_elements_from_image(Image.new("L", (640, 180)), label)
+        designer._mark_review_candidates(result, "ocr_estimate")
+        item, = designer.normalize_template({"label": label, "elements": result})["elements"]
+        assert item["text"] == expected
+        assert item["ocr_min_confidence"] == 30 and item["review_confirmed"] is False
+    finally:
+        designer._OCR_LANGUAGE.reset(token)
+
+
+def test_text_style_buttons_change_real_output_and_respect_locked_objects(app, monkeypatch, tmp_path):
+    app.add_element("text")
+    app.add_element("multiline_text")
+    app.elements[1]["locked"] = True
+    app._select_all_objects()
+    assert len(app._selected_elements()) == 2
+    for key, toggle in app._style_toggles.items():
+        assert not toggle.instate(["disabled"])
+        before = designer._render_text_box_image("Sample", 180, 80, app.elements[0], transparent=False)
+        toggle.invoke()
+        after = designer._render_text_box_image("Sample", 180, 80, app.elements[0], transparent=False)
+        assert before.tobytes() != after.tobytes()
+        assert app.elements[0][key] and not app.elements[1].get(key)
+        assert toggle.instate(["selected"])
+    app.undo()
+    assert not app.elements[0].get("reverse")
+    app.redo()
+    assert app.elements[0]["reverse"]
+    dest = tmp_path / "서식.cllabel"
+    monkeypatch.setattr(designer.filedialog, "asksaveasfilename", lambda **kwargs: str(dest))
+    assert app.save_template_as()
+    restored = designer.load_template_file(dest)["elements"]
+    assert all(restored[0].get(k) and not restored[1].get(k) for k in app._style_toggles)
+
+
+def test_menu_shortcuts_do_not_leak_through_modal_ocr_or_text_entry(app):
+    triggered = []
+    app.open_ocr_tools()
+    dialog = app.grab_current()
+    assert dialog.title() == "OCR 도안 인식"
+    assert next(w for w in children(dialog) if isinstance(w, ttk.Combobox)).get() == "한국어"
+    command = lambda: triggered.append("printed")
+    app._run_menu_command(command)
+    app._on_object_shortcut(SimpleNamespace(widget=dialog), command)
+    assert not triggered
+    dialog.destroy()
+    entry = next(w for w in children(app._designer_toolbar) if isinstance(w, ttk.Combobox))
+    app._on_object_shortcut(SimpleNamespace(widget=entry), command)
+    assert not triggered
+    app._run_menu_command(command)
+    assert triggered == ["printed"]
+
+
+def test_missing_ocr_language_repair_prompt_does_not_change_document_or_language(app, monkeypatch, tmp_path):
+    engine = tmp_path / "tools/ocr/tesseract.exe"
+    engine.parent.mkdir(parents=True)
+    engine.touch()
+    data = engine.parent / "tessdata"
+    data.mkdir()
+    (data / "eng.traineddata").touch()
+    monkeypatch.setattr(designer, "_resolve_tesseract_executable", lambda *a: engine)
+    monkeypatch.setattr(designer, "_tesseract_data_dir", lambda *a: data)
+    notices = []
+    monkeypatch.setattr(designer.messagebox, "showwarning", lambda title, text, **kw: notices.append(text))
+    before = app.template_payload()
+    app.open_ocr_tools()
+    dialog = app.grab_current()
+    combo = next(w for w in children(dialog) if isinstance(w, ttk.Combobox))
+    combo.set("러시아어 + 영어")
+    press(dialog, "이미지 선택 후 인식")
+    assert "rus" in notices[0] and "복구" in notices[0]
+    assert app.grab_current() is dialog and before == app.template_payload()
+    assert designer._OCR_LANGUAGE.get() == designer.DEFAULT_OCR_LANGUAGE
+
+
+def test_unreviewed_ocr_in_reopened_document_returns_to_review_before_print(app):
+    app.add_element("text")
+    element = app.elements[0]
+    element.update(text="LOT 001234", review_source="ocr_estimate", review_confirmed=False)
+    app.open_print_dialog()
+    review = app.grab_current()
+    assert review.title() == "OCR · 인쇄 전 확인"
+    press(review, "닫기")
+    assert not element["review_confirmed"] and app.grab_current() is None
+    app.open_print_dialog()
+    review = app.grab_current()
+    entry = next(w for w in children(review) if isinstance(w, ttk.Entry))
+    entry.delete(0, "end")
+    entry.insert(0, "LOT 000007")
+    press(review, "전체 확인 후 인쇄 설정")
+    assert element["text"] == "LOT 000007" and element["review_confirmed"]
+    printing = app.grab_current()
+    assert printing.title() == "인쇄"
+    press(printing, "취소")
+
+
+def test_ui_smoke_rejects_an_empty_fallback_after_bad_foreign_file(tmp_path):
+    damaged = tmp_path / "지원불가.btw"
+    damaged.write_bytes(b"not a design")
+    with pytest.raises(ValueError, match="BarTender"):
+        designer.main(["--ui-smoke-test", "--base-dir", str(tmp_path), str(damaged)])
+    assert damaged.read_bytes() == b"not a design"
