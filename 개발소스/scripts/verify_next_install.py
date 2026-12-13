@@ -79,11 +79,15 @@ def verify_edit_commands(directory: Path, previous: dict[str, str | None]) -> No
 
 
 def verify(setup: Path, directory: Path) -> None:
+    sys.path.insert(0, str(ROOT))
+    from scripts.next_customer_files import verify_installed_files
+
     defaults = default_label_handlers()
     directory.mkdir(parents=True, exist_ok=False)
     install = [setup, "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", f"/DIR={directory}"]
     run(directory, install, timeout=180)
     verify_edit_commands(directory, defaults)
+    verify_installed_files(directory)
     for name in ("라벨디자이너", "프린터설정", "라벨출력관리"):
         run(directory, [directory / (name + ".exe"), "--ui-smoke-test"])
     run(directory, [directory / "고객환경점검.exe", "--base-dir", directory, "--no-support-package",
@@ -115,8 +119,11 @@ def verify(setup: Path, directory: Path) -> None:
     obsolete.write_bytes(b"Obsolete installed font fixture")
     customer_font.write_bytes(b"Customer font fixture")
     (directory / MANUAL).write_bytes(b"Older installed manual fixture")
+    (directory / "사용안내.txt").write_bytes(b"Older quick help")
+    (directory / "tools/zint/COPYING").write_bytes(b"Outdated notice")
     run(directory, install, timeout=180)
     verify_edit_commands(directory, defaults)
+    verify_installed_files(directory)
     if any(path.read_bytes() != content for path, content in protected.items()):
         raise RuntimeError("Reinstallation changed customer data")
     if obsolete.exists() or customer_font.read_bytes() != b"Customer font fixture":

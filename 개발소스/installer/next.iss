@@ -2,7 +2,7 @@
 AppId=ChaeumLAB.LabelDesigner.Next
 AppName=채움랩 라벨디자이너 Next
 AppVersion=v1.00
-VersionInfoVersion=2026.12.14.1
+VersionInfoVersion=2026.12.14.2
 ChangesAssociations=yes
 VersionInfoProductVersion=1.0.0.0
 VersionInfoProductTextVersion=v1.00
@@ -16,12 +16,10 @@ Compression=lzma2
 Source: "..\barcode_db.xlsx"; DestDir: "{app}"; Flags: onlyifdoesntexist
 Source: "..\print_queue.xlsx"; DestDir: "{app}"; Flags: onlyifdoesntexist
 Source: "..\labels.xlsx"; DestDir: "{app}"; Flags: onlyifdoesntexist
-Source: "..\docs\고객용_매뉴얼\*.pdf"; DestDir: "{app}\docs\고객용_매뉴얼"
 
 Source: "..\assets\*"; DestDir: "{app}\assets"; Flags: recursesubdirs
 Source: "..\templates\*"; DestDir: "{app}\templates"; Flags: recursesubdirs
 Source: "..\config.example.ini"; DestDir: "{app}"; DestName: "config.ini"; Flags: onlyifdoesntexist
-Source: "..\한눈에_사용안내.pdf"; DestDir: "{app}"
 Source: "..\tools\ocr\*"; DestDir: "{app}\tools\ocr"; Excludes: "_probe\*,_download\*,*.traineddata"; Flags: recursesubdirs
 Source: "..\tools\ocr\tessdata\kor.traineddata"; DestDir: "{app}\tools\ocr\tessdata"
 Source: "..\tools\ocr\tessdata\eng.traineddata"; DestDir: "{app}\tools\ocr\tessdata"

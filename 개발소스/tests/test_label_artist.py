@@ -337,3 +337,55 @@ def test_locked_artist_text_can_be_checked_but_not_altered_via_print_review(tmp_
         assert text["review_confirmed"]
     finally:
         app.destroy()
+
+
+@pytest.mark.parametrize("dpi", [203, 300, 600])
+@pytest.mark.parametrize("symbol,group,kind,value", [
+    (16, 1, "code128", "00123456"), (7, 0, "code39", "ABC-123"),
+    (24, 4, "code93", "00765"), (13, 7, "ean13", "4006381333931"),
+    (12, 8, "ean8", "96385074"), (30, 5, "upca", "036000291452"),
+])
+def test_artist_printed_symbol_decodes_from_each_protocol(tmp_path, dpi, symbol, group, kind, value):
+    """Read the actual bitmap sent to each printer, preserving the source value."""
+    from dataclasses import replace
+    from pathlib import Path
+    import zxingcpp
+    from barcode_label_automation.config import load_config
+    from barcode_label_automation.template_output import renderer
+    from scripts.check_direct_barcodes import extract
+
+    path = tmp_path / "상품.lafx"
+    original = symbol_example(symbol, group, value)
+    path.write_bytes(original)
+    draft = designer._load_editor_document(path)
+    for item in draft["elements"]:
+        item["review_confirmed"] = True
+    target = tmp_path / "고객용.cllabel"
+    designer._atomic_write_json(target, draft)
+    saved = designer.load_template_file(target)
+    bar = saved["elements"][0]
+    assert bar["text"] == value and bar["barcode_type"] == kind
+    output = renderer(saved, tmp_path)
+    output._validate_output_row({}, row_number=1)
+    config = load_config(Path(__file__).resolve().parents[1] / "config.example.ini")
+    frames = []
+    for lang, brand in (("slcs", "bixolon"), ("tspl", "tsc"), ("zpl", "zebra")):
+        cfg = replace(config, printer=replace(config.printer, brand=brand, language=lang),
+                      label=replace(config.label, width_mm=50, height_mm=30, dpi=dpi))
+        frame = extract(lang, output.render_designer_print_command(cfg, {}, 1))
+        width = designer.mm_to_dots(bar["width"], dpi)
+        assert width <= frame.width < width + 8
+        frame = frame.crop((0, 0, width, frame.height)).convert("L")
+        frames.append(frame.tobytes())
+        hit, = zxingcpp.read_barcodes(frame)
+        # An UPC-A can be reported as its EAN-13 representation. Only accept
+        # that one specifically tagged representation, never trim leading zeros.
+        if kind == "upca" and hit.format == zxingcpp.BarcodeFormat.EAN13:
+            assert hit.text == "0" + value
+        else:
+            expected = {"code128": "Code128", "code39": "Code39", "code93": "Code93",
+                        "ean13": "EAN13", "ean8": "EAN8", "upca": "UPCA"}
+            assert hit.format == getattr(zxingcpp.BarcodeFormat, expected[kind])
+            assert hit.text == value
+    assert len(set(frames)) == 1
+    assert path.read_bytes() == original

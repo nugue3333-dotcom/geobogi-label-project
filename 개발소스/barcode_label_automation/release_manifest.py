@@ -13,6 +13,7 @@ from typing import Any
 
 
 BRAND_NAME = "채움랩"
+NEXT_PACKAGE = "채움랩 라벨디자이너 Next"
 KST = timezone(timedelta(hours=9), name="KST")
 MANIFEST_SCHEMA_VERSION = 2
 SPEC_NAMES = (
@@ -282,7 +283,8 @@ def format_version_info(*, package_name: str, generated_at: str, package_version
         "",
         "고객 첫 실행 순서",
         "1. 처음실행_점검.cmd 실행",
-        "2. 프린터설정.exe에서 장비/라벨 크기 확인",
+        ("2. 라벨디자이너 → 설정 → 프린터 설정에서 장비·DPI·용지 확인"
+         if package_name == NEXT_PACKAGE else "2. 프린터설정.exe에서 장비/라벨 크기 확인"),
         "3. 시작하기.cmd 또는 라벨출력관리.exe에서 상품과 출력 매수 확인",
         "4. 출력파일을 먼저 확인한 뒤 프린터에서 첫 장 테스트 출력",
         "5. PC 교체 시 고객데이터_백업.cmd로 만든 ZIP을 고객데이터_복원.cmd에서 선택",
@@ -326,7 +328,8 @@ def format_manifest_text(manifest: dict[str, object]) -> str:
             "사용 전 확인",
             "1. 처음실행_점검.cmd로 고객 PC 환경을 확인하세요. 시작하기.cmd는 출력 관리 화면을 바로 엽니다.",
             "2. 처음실행_점검.cmd는 실행 전 점검, 출력 파일 생성 테스트, 고객 데이터 백업을 순서대로 실행합니다.",
-            "3. 프린터설정.exe에서 실제 장비와 라벨 크기를 확인하세요.",
+            ("3. 라벨디자이너 → 설정 → 프린터 설정에서 장비·DPI·용지를 확인하세요. F1로 매뉴얼을 엽니다."
+             if manifest["package_name"] == NEXT_PACKAGE else "3. 프린터설정.exe에서 실제 장비와 라벨 크기를 확인하세요."),
             "4. 실제 출력은 02_print_labels.cmd 또는 라벨출력관리.exe의 인쇄 메뉴를 사용하세요.",
             "5. PC 교체나 재설치 후에는 고객데이터_복원.cmd로 백업 ZIP을 복원하세요.",
         ]

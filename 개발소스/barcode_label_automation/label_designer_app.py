@@ -12693,7 +12693,9 @@ def _render_ean_upc_image(code_type: str, value: str, width: int, height: int, e
     if scale < 1 or source_width*scale > available_width:
         raise ValueError(f"바코드에 필요한 최소 폭은 {source_width*max(1,configured_module)}도트입니다. 개체 폭을 늘리세요.")
     target_width = source_width*scale
-    bar_left = padding + max(0, (available_width - target_width) / 2) + (quiet_zone * scale)
+    # Resolve the odd leftover dot once. Rounding half-dot edges separately
+    # merges bars at one dot per module and distorts wider odd scales.
+    bar_left = padding + (available_width - target_width) // 2 + quiet_zone * scale
     top = padding
 
     for index, bit in enumerate(bits):
@@ -12703,7 +12705,7 @@ def _render_ean_upc_image(code_type: str, value: str, width: int, height: int, e
         x2 = bar_left + ((index + 1) * scale)
         is_guard = any(start <= index < end for start, end in guard_ranges)
         y2 = top + (guard_height if is_guard else bar_height)
-        draw.rectangle((round(x1), top, max(round(x1), round(x2) - 1), y2), fill=0)
+        draw.rectangle((x1, top, x2 - 1, y2), fill=0)
 
     if hri_enabled and text_height:
         text_y = min(height - text_height + 1, top + bar_height + 2)
