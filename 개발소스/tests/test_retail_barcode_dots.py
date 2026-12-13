@@ -31,3 +31,25 @@ def test_each_retail_bar_keeps_its_exact_dot_grid(kind, code, bits, scale, spare
         assert hit.text == "0" + code
     else:
         assert hit.text == code
+
+
+@pytest.mark.parametrize("kind,code", [
+    ("qr", "https://example.com/p?id=001"), ("code128", "00123456"),
+    ("ean8", "96385074"), ("ean13", "4006381333931"), ("upca", "036000291452"),
+])
+def test_hidden_caption_needs_no_font_but_visible_caption_does(tmp_path, kind, code):
+    from barcode_label_automation.template_output import renderer
+
+    element = editor._element("qr" if kind == "qr" else "barcode", code, 3, 3, 52, 24,
+                              barcode_type=kind, font_name="Missing-family-92842")
+    element["barcode_options"] = {"human_readable": False, "quiet_zone": 10}
+    render = editor._render_2d_barcode_image if kind == "qr" else editor._render_1d_barcode_image
+    symbol = render(kind, code, 416, 192, element)
+    hit, = zxingcpp.read_barcodes(symbol.convert("L"))
+    expected = "0" + code if kind == "upca" and hit.format == zxingcpp.BarcodeFormat.EAN13 else code
+    assert hit.text == expected
+    draft = {"label": {"width_mm": 60, "height_mm": 30}, "elements": [element]}
+    renderer(draft, tmp_path)._validate_output_row({}, row_number=1)
+    element["barcode_options"]["human_readable"] = True
+    with pytest.raises(ValueError, match="Missing-family-92842"):
+        render(kind, code, 416, 192, element)

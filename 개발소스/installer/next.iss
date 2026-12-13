@@ -2,7 +2,7 @@
 AppId=ChaeumLAB.LabelDesigner.Next
 AppName=채움랩 라벨디자이너 Next
 AppVersion=v1.00
-VersionInfoVersion=2026.12.14.2
+VersionInfoVersion=2026.12.14.3
 ChangesAssociations=yes
 VersionInfoProductVersion=1.0.0.0
 VersionInfoProductTextVersion=v1.00

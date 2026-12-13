@@ -10499,7 +10499,8 @@ class LabelDesignerApp(tk.Tk):
                         _render_1d_barcode_image(code_type,value,source_w,source_h,element)
                 except ValueError as exc:
                     raise ValueError(f"{row_number}행 · {element_index}번 바코드: {exc}") from exc
-                if element_type == "barcode" and _barcode_type(element) in BARCODE_1D_BITMAP_TYPES:
+                if (element_type == "barcode" and _barcode_type(element) in BARCODE_1D_BITMAP_TYPES
+                        and _barcode_option_bool(element, "human_readable", True)):
                     _load_font(10, str(element.get("font_name") or DEFAULT_FONT_NAME))
                 has_renderable_content = True
                 continue
@@ -11436,8 +11437,8 @@ class LabelDesignerApp(tk.Tk):
         draw = ImageDraw.Draw(image)
         padding = max(2, min(8, round(min(width, height) * 0.04)))
         hri_height = 0
-        hri_font = _load_font(max(8, min(22, round(height * 0.16))), str(element.get("font_name") or "Consolas"))
-        if height >= 36:
+        if height >= 36 and _barcode_option_bool(element, "human_readable", True):
+            hri_font = _load_font(max(8, min(22, round(height * 0.16))), str(element.get("font_name") or "Consolas"))
             bbox = draw.textbbox((0, 0), barcode, font=hri_font)
             hri_height = min(max(14, bbox[3] - bbox[1] + 6), max(14, height // 3))
         bar_width = max(1, width - (padding * 2))
@@ -12486,12 +12487,14 @@ def _render_engine_barcode_box(code_type: str, value: str, width: int, height: i
     hri_enabled = bool(options.get("human_readable", True))
     display_value = (build_gs1(parse_gs1(value)).hri if code_type in GS1_TYPES else
                      hibc_hri(resolve_hibc(value, str(options.get("hibc_input_mode", "auto"))), linear=is_linear) if code_type.startswith("hibc") else value)
-    font_size = max(8, min(22, round(height * 0.16)))
-    hri_font = _fit_font_to_box(display_value, width - 4, max(12,height//3), font_size,
-                              str(element.get("font_name") or "Consolas"))
-    probe = ImageDraw.Draw(Image.new("1",(1,1),1))
-    bbox = probe.textbbox((0,0),display_value,font=hri_font)
-    hri_height = min(max(12,bbox[3]-bbox[1]+5),max(12,height//3)) if hri_enabled else 0
+    hri_height = 0
+    if hri_enabled:
+        font_size = max(8, min(22, round(height * 0.16)))
+        hri_font = _fit_font_to_box(display_value, width - 4, max(12, height // 3), font_size,
+                                    str(element.get("font_name") or "Consolas"))
+        probe = ImageDraw.Draw(Image.new("1", (1, 1), 1))
+        bbox = probe.textbbox((0, 0), display_value, font=hri_font)
+        hri_height = min(max(12, bbox[3] - bbox[1] + 5), max(12, height // 3))
     available_height = max(1,height-hri_height)
     size_key = "module_width" if is_linear else "cell_size"
     configured = int(options.get(size_key,0))
@@ -12675,9 +12678,9 @@ def _render_ean_upc_image(code_type: str, value: str, width: int, height: int, e
     padding = max(1, min(6, round(min(width, height) * 0.035)))
     quiet_zone = _barcode_option_int(element, "quiet_zone", 10, 0, 40)
     hri_enabled = _barcode_option_bool(element, "human_readable", True)
-    font = _load_font(max(8, min(22, round(height * 0.17))), str(element.get("font_name") or "Consolas"))
     text_height = 0
     if hri_enabled and height >= 24:
+        font = _load_font(max(8, min(22, round(height * 0.17))), str(element.get("font_name") or "Consolas"))
         bbox = draw.textbbox((0, 0), display_value, font=font)
         text_height = min(max(12, bbox[3] - bbox[1] + 6), max(12, height // 3))
 
