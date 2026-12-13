@@ -193,6 +193,9 @@ def test_barcode_temp_folder_is_not_child_cwd(tmp_path, monkeypatch):
     observed = []
 
     def checked(command, **kwargs):
+        assert not kwargs.get("capture_output")
+        assert kwargs["stdout"] == subprocess.DEVNULL
+        assert kwargs["stderr"].fileno() >= 0
         cwd = Path(kwargs["cwd"])
         assert cwd == root
         args = [arg.partition("=")[2] for arg in command if arg.startswith(("--input=", "--output="))]
@@ -207,3 +210,23 @@ def test_barcode_temp_folder_is_not_child_cwd(tmp_path, monkeypatch):
     monkeypatch.setattr(engine.subprocess, "run", checked)
     assert render_barcode("code128", "000007654312").getextrema() == (0, 255)
     assert observed and all(not folder.exists() for folder in observed)
+
+
+def test_encoder_diagnostics_propagate_without_tk_reader_threads(tmp_path, monkeypatch):
+    import subprocess
+    import tempfile
+    from barcode_label_automation import barcode_engine as engine
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    value = "EXAMPLE-PRIVATE-00123"
+
+    def error(command, **kwargs):
+        assert kwargs["timeout"] == 10 and kwargs["stdout"] == subprocess.DEVNULL
+        kwargs["stderr"].write(f"Invalid check digit for {value}".encode("utf8"))
+        return subprocess.CompletedProcess(command, 7)
+
+    monkeypatch.setattr(engine.subprocess, "run", error)
+    with pytest.raises(engine.BarcodeEncodingError, match="체크디지트") as caught:
+        engine.render_barcode("code128", value)
+    assert value not in str(caught.value)
+    assert "Invalid check digit" in str(caught.value)
+    assert not list(tmp_path.iterdir())

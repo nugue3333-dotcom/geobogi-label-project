@@ -186,14 +186,21 @@ def _render_cached(symbology: str, value: str, option_items: tuple) -> Image.Ima
         # Only the generated ASCII leaf is passed to Zint, never the user path.
         command.extend([f'--input={folder.name}/input.txt', f'--output={folder.name}/barcode.bmp'])
         try:
-            result = subprocess.run(command, cwd=folder.parent, capture_output=True, timeout=10,
-                                    creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+            # PIPE capture starts Windows reader threads. A Tk variable finalized
+            # on one of those threads can block while the UI waits for Zint.
+            # The bitmap is the output; keep diagnostics on a private file handle.
+            with tempfile.TemporaryFile(dir=folder) as diagnostics:
+                result = subprocess.run(command, cwd=folder.parent, stdout=subprocess.DEVNULL,
+                                        stderr=diagnostics, timeout=10,
+                                        creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+                if result.returncode:
+                    diagnostics.seek(0)
+                    detail = diagnostics.read().decode('utf-8', errors='replace').strip()
         except subprocess.TimeoutExpired:
             raise BarcodeEncodingError('바코드 생성 시간이 초과되었습니다. 데이터와 설정을 확인해 주세요.') from None
         except OSError:
             raise BarcodeEncodingError('바코드 엔진을 실행하지 못했습니다. 배포 파일과 실행 권한을 확인해 주세요.') from None
         if result.returncode:
-            detail = result.stderr.decode('utf-8', errors='replace').strip()
             # CLI does not echo data in normal errors; still redact supplied values.
             detail = detail.replace(value, '[데이터]')
             if 'Invalid check digit' in detail:

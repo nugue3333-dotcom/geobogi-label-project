@@ -59,7 +59,7 @@ jobs:
         if: github.ref == 'refs/heads/release/chaeumlab-dual-open'
         timeout-minutes: 5
         run: |
-          python -m pytest -q tests/test_dual_open.py tests/test_label_artist.py tests/test_bartender_document.py tests/test_bartender_preview.py tests/test_barcode_engine.py
+          python -m pytest -q tests/test_dual_open.py tests/test_label_artist.py tests/test_bartender_document.py tests/test_bartender_preview.py tests/test_barcode_engine.py tests/test_label_designer_app.py::test_designer_prints_every_exposed_barcode_type_as_full_size_bitmap
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           New-Item -ItemType Directory -Path pilot
           Copy-Item ./dist/라벨디자이너.exe ./pilot/ChaeumLAB-Direct.exe
