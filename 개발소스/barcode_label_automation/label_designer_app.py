@@ -2747,6 +2747,10 @@ class LabelDesignerApp(tk.Tk):
         self._redraw_after_id: str | None = None
         self._refreshing_data_panel = False
         self.template = self._load_initial_template()
+        if self._initial_template_error and initial_template_path is not None:
+            # A blank fallback must not claim the failed file's name, save path or recovery state.
+            self.template_path = self.template_dir / "default_label.json"
+            self._untitled_recovery_id = uuid4().hex
         self.elements: list[dict[str, object]] = list(self.template["elements"])  # type: ignore[arg-type]
         self._saved_payload_signature = self._current_payload_signature()
         self._history: list[dict[str, object]] = [self._history_snapshot()]
@@ -2877,7 +2881,8 @@ class LabelDesignerApp(tk.Tk):
         self.bind_all("<Control-d>", self._on_duplicate_shortcut)
         self.protocol("WM_DELETE_WINDOW", self.request_close)
         self.redraw()
-        self.after(400, self._offer_recovery)
+        if not self._initial_template_error:
+            self.after(400, self._offer_recovery)
         if initial_template_path is None and not print_on_open and not self.elements:
             self.after(700, self._offer_start_dialog)
         if self._initial_template_error:
@@ -2888,7 +2893,7 @@ class LabelDesignerApp(tk.Tk):
             self.after(450, lambda: self.run_output_test(send_to_printer=True))
         self._initial_raise_after_id = self.after(150, self._raise_initial_window)
         self._media_poll_after_id = self.after(800, self._poll_printer_media)
-        if initial_template_path is not None and not print_on_open:
+        if initial_template_path is not None and not print_on_open and not self._initial_template_error:
             self.after(950, self._check_initial_document_media)
         if self.template.get("data_source"):
             self.after(600, self._restore_saved_data_source)
@@ -2902,6 +2907,8 @@ class LabelDesignerApp(tk.Tk):
 
     def _show_initial_template_error(self) -> None:
         if self._initial_template_error:
+            if self.initial_template_path is not None and self._offer_btw_preview(self.initial_template_path, initial=True):
+                return
             messagebox.showerror("라벨 파일 열기 실패", self._initial_template_error)
 
     def _show_initial_template_notice(self) -> None:
@@ -6107,9 +6114,12 @@ class LabelDesignerApp(tk.Tk):
         )
         if not source:
             return False
+        return self._add_design_reference(Path(source))
+
+    def _add_design_reference(self, source: Path) -> bool:
         try:
-            elements = self._editable_template_elements_from_source(Path(source))
-        except Exception as exc:
+            elements = self._editable_template_elements_from_source(source)
+        except (OSError, ValueError, Image.DecompressionBombError) as exc:
             messagebox.showerror("도안 템플릿 생성", f"도안 파일을 불러올 수 없습니다.\n{exc}")
             return False
         self.elements.extend(elements)
@@ -9436,7 +9446,7 @@ class LabelDesignerApp(tk.Tk):
             self._document_tabs[self._active_document_tab] = self._stash_document_tab()
             self._restore_document_tab(index)
 
-    def _start_document_tab(self, source: Path | None = None) -> None:
+    def _start_document_tab(self, source: Path | None = None, *, reference: Path | None = None) -> None:
         if not self._tab_switch_allowed():
             return
         if source is not None:
@@ -9453,9 +9463,10 @@ class LabelDesignerApp(tk.Tk):
         self._document_tabs.append({})
         self._untitled_recovery_id = uuid4().hex
         self._reset_document()
-        if source is not None:
+        if source is not None or reference is not None:
             try:
-                opened = self.open_template_path(source)
+                opened = (self._add_design_reference(reference) if reference is not None
+                          else self.open_template_path(source))
             except Exception:
                 self._document_tabs.pop()
                 self._restore_document_tab(previous)
@@ -9465,7 +9476,9 @@ class LabelDesignerApp(tk.Tk):
                 self._restore_document_tab(previous)
                 return
         self._draw_document_tabs()
-        if source is None:
+        if reference is not None:
+            self.open_ocr_tools()
+        elif source is None:
             self.open_paper_settings()
 
     def close_document_tab(self) -> None:
@@ -9971,7 +9984,8 @@ class LabelDesignerApp(tk.Tk):
             "글자를 두 번 클릭해 수정한 뒤 Ctrl+P로 확인하고 인쇄하세요. 저장하면 새 채움랩 파일이 됩니다.\n"
             "원본 위치만 바꾸는 시험은 파일 → 가져오기 → BarTender에서 진행하세요. "
             "BTW 위치 시험본은 원래 미리보기가 남으며 제조사 프로그램에서 확인해야 합니다.\n"
-            "다른 구조는 파일 → 가져오기 → 도안 불러오기에서 .btw를 선택하세요. "
+            "다른 버전에서 미리보기로 계속할지 묻는 경우, OCR로 추정한 값을 반드시 확인하세요. "
+            "수동으로 참고 그림을 보려면 파일 → 가져오기 → 도안 불러오기에서 .btw를 선택하세요. "
             "내장 미리보기가 지원되는 파일은 참고 그림으로 열립니다. 문서의 수식·DB 연결은 자동 이전되지 않습니다.\n\n"
             "Label Artist-II 도안은 Ctrl+O에서 .lafx를 여세요. 바코드를 두 번 클릭해 종류와 고정값을 확인합니다. 원본 엑셀은 자동 연결되지 않습니다. 지원하지 않는 도안은 원본에서 이미지로 준비하세요.\n\n"
             "용지 크기와 방향을 맞추고 도안 적용 → 인식 값 전체 확인을 누르세요. "
@@ -10048,6 +10062,27 @@ class LabelDesignerApp(tk.Tk):
             self.template_path_var.set(str(self.template_path))
         return False
 
+    def _offer_btw_preview(self, source: Path, *, initial: bool = False) -> bool:
+        from .bartender_preview import has_alternate_preview
+        if not has_alternate_preview(source):
+            return False
+        accept = messagebox.askyesno(
+            "BarTender 미리보기로 계속",
+            "이 버전은 원본 개체를 직접 열 수 없습니다. 파일에 저장된 미리보기를 새 탭에서 OCR로 읽을까요?\n\n"
+            "미리보기는 이전 내용일 수 있습니다. 참고 그림 자체는 인쇄하지 않습니다. "
+            "용지 크기와 인식 결과를 원본과 대조하고 바코드·엑셀 연결을 확인하세요.",
+            parent=self, default="no",
+        )
+        if accept:
+            if initial and not self.elements and not self._has_unsaved_changes():
+                if self._add_design_reference(source):
+                    self.open_ocr_tools()
+            else:
+                self._start_document_tab(reference=source)
+        else:
+            self.status_var.set("미리보기 열기를 취소했습니다. 원본은 변경되지 않았습니다.")
+        return True
+
     def open_template(self) -> None:
         self.template_dir.mkdir(parents=True, exist_ok=True)
         source = filedialog.askopenfilename(parent=self, initialdir=self.template_dir, filetypes=DESIGNER_OPEN_TYPES)
@@ -10056,6 +10091,8 @@ class LabelDesignerApp(tk.Tk):
         try:
             self._start_document_tab(Path(source))
         except Exception as exc:
+            if isinstance(exc, ValueError) and self._offer_btw_preview(Path(source)):
+                return
             messagebox.showerror("템플릿 불러오기 실패", str(exc))
             return
 

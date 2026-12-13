@@ -150,6 +150,10 @@ jobs:
         run: |
           python scripts/check_installed_sales.py "$env:RUNNER_TEMP/ChaeumLAB-OCR-check" pilot
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Check OCR editor cancellation, review, corrections and saved document with installed assets
+        if: github.ref == 'refs/heads/release/chaeumlab-v1.00-direct-ocr'
+        timeout-minutes: 3
+        run: python scripts/check_ocr_editor_flow.py "$env:RUNNER_TEMP/ChaeumLAB-OCR-check"
       - name: Verify installed advanced editor exits successfully
         timeout-minutes: 3
         run: |

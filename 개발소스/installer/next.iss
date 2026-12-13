@@ -2,7 +2,8 @@
 AppId=ChaeumLAB.LabelDesigner.Next
 AppName=채움랩 라벨디자이너 Next
 AppVersion=v1.00
-VersionInfoVersion=2026.12.13.1
+VersionInfoVersion=2026.12.13.2
+ChangesAssociations=yes
 VersionInfoProductVersion=1.0.0.0
 VersionInfoProductTextVersion=v1.00
 DefaultDirName={autopf}\ChaeumLAB\LabelDesigner Next
@@ -29,6 +30,16 @@ Source: "..\tools\ocr\tessdata\jpn.traineddata"; DestDir: "{app}\tools\ocr\tessd
 Source: "..\tools\ocr\tessdata\chi_sim.traineddata"; DestDir: "{app}\tools\ocr\tessdata"
 Source: "..\tools\ocr\tessdata\chi_tra.traineddata"; DestDir: "{app}\tools\ocr\tessdata"
 Source: "payload\*"; DestDir: "{app}"; Excludes: "config.ini,barcode_db.xlsx,print_queue.xlsx,labels.xlsx"; Flags: recursesubdirs
+[Registry]
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.btw\shell\ChaeumLAB.Next.Edit"; ValueType: string; ValueName: ""; ValueData: "채움랩으로 편집"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.btw\shell\ChaeumLAB.Next.Edit"; ValueType: string; ValueName: "Icon"; ValueData: """{app}\라벨디자이너.exe"",0"
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.btw\shell\ChaeumLAB.Next.Edit"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Single"
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.btw\shell\ChaeumLAB.Next.Edit\command"; ValueType: string; ValueName: ""; ValueData: """{app}\라벨디자이너.exe"" ""%1"""
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.lafx\shell\ChaeumLAB.Next.Edit"; ValueType: string; ValueName: ""; ValueData: "채움랩으로 편집"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.lafx\shell\ChaeumLAB.Next.Edit"; ValueType: string; ValueName: "Icon"; ValueData: """{app}\라벨디자이너.exe"",0"
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.lafx\shell\ChaeumLAB.Next.Edit"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Single"
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.lafx\shell\ChaeumLAB.Next.Edit\command"; ValueType: string; ValueName: ""; ValueData: """{app}\라벨디자이너.exe"" ""%1"""
+
 [Icons]
 Name: "{group}\사용설명서"; Filename: "{app}\docs\Next_고객_사용설명서.pdf"
 Name: "{group}\라벨디자이너"; Filename: "{app}\라벨디자이너.exe"

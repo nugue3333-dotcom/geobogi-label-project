@@ -51,10 +51,39 @@ def verify_help_menus(directory: Path) -> None:
             app.destroy()
 
 
+def default_label_handlers() -> dict[str, str | None]:
+    import winreg
+    result = {}
+    for extension in (".btw", ".lafx"):
+        try:
+            result[extension] = winreg.QueryValue(winreg.HKEY_CLASSES_ROOT, extension)
+        except FileNotFoundError:
+            result[extension] = None
+    return result
+
+
+def verify_edit_commands(directory: Path, previous: dict[str, str | None]) -> None:
+    import winreg
+    if default_label_handlers() != previous:
+        raise RuntimeError("Installation replaced the default BTW or LAFX application")
+    designer = directory / "라벨디자이너.exe"
+    expected = f'"{designer}" "%1"'
+    for extension in previous:
+        key = rf"SystemFileAssociations\{extension}\shell\ChaeumLAB.Next.Edit"
+        title = winreg.QueryValue(winreg.HKEY_CLASSES_ROOT, key)
+        command = winreg.QueryValue(winreg.HKEY_CLASSES_ROOT, key + r"\command")
+        if (title != "채움랩으로 편집" or not designer.is_file()
+                or command.casefold() != expected.casefold()):
+            raise RuntimeError(f"Unsafe or broken {extension} Explorer edit verb: {command}")
+        print(f"Verified {extension}: quoted edit-only Explorer command, default handler unchanged", flush=True)
+
+
 def verify(setup: Path, directory: Path) -> None:
+    defaults = default_label_handlers()
     directory.mkdir(parents=True, exist_ok=False)
     install = [setup, "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", f"/DIR={directory}"]
     run(directory, install, timeout=180)
+    verify_edit_commands(directory, defaults)
     for name in ("라벨디자이너", "프린터설정", "라벨출력관리"):
         run(directory, [directory / (name + ".exe"), "--ui-smoke-test"])
     run(directory, [directory / "고객환경점검.exe", "--base-dir", directory, "--no-support-package",
@@ -87,6 +116,7 @@ def verify(setup: Path, directory: Path) -> None:
     customer_font.write_bytes(b"Customer font fixture")
     (directory / MANUAL).write_bytes(b"Older installed manual fixture")
     run(directory, install, timeout=180)
+    verify_edit_commands(directory, defaults)
     if any(path.read_bytes() != content for path, content in protected.items()):
         raise RuntimeError("Reinstallation changed customer data")
     if obsolete.exists() or customer_font.read_bytes() != b"Customer font fixture":

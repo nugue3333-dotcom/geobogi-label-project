@@ -1,6 +1,7 @@
 """Read the length-prefixed color preview and paper mask in supported BTW files."""
 from io import BytesIO
 from pathlib import Path
+import re
 from typing import BinaryIO
 
 from PIL import Image, ImageOps
@@ -25,6 +26,34 @@ def _read_preview_png(source: BinaryIO) -> Image.Image:
         image.verify()
     with Image.open(BytesIO(data), formats=["PNG"]) as image:
         return image.copy()
+
+
+def has_alternate_preview(path: Path) -> bool:
+    """Only offer OCR for an unfamiliar archive with a matching, intact preview.
+
+    A rejected known archive can contain stale or conflicting barcode data.
+    Opening one in the editor must still report the original decoding error.
+    """
+    if path.suffix.lower() != ".btw":
+        return False
+    try:
+        with path.open("rb") as source:
+            header = source.read(4096)
+            before, separator, payload = header.partition(b"\x1a")
+            found = re.findall(rb"^Document: CompatibleVersion=[^;\r\n]+; ArchiveVersion=(\d{1,9})\r?$",
+                               before, re.MULTILINE)
+            if not separator or len(found) != 1 or len(payload) < 16:
+                return False
+            version = int(found[0])
+            if version in {0, 88734, 113002} or any(
+                int.from_bytes(payload[p:p+4], "little") != version for p in (0, 12)
+            ):
+                return False
+            source.seek(0)
+            image = read_preview_stream(source)
+            return min(image.size) >= 24 and image.convert("L").getextrema()[0] < 200
+    except (OSError, ValueError):
+        return False
 
 
 def read_bartender_preview(path: Path) -> Image.Image:
