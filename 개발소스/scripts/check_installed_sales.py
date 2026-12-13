@@ -67,15 +67,19 @@ def verify(target: Path, fixtures: Path) -> None:
         def run(*args):
             subprocess.run([exe, "--base-dir", work, *args], check=True, timeout=90, cwd=work, env=environment)
 
-        documents = ("test.btw", "test.lafx", "named.btw", "auto.lafx")
+        documents = ("test.btw", "test.lafx", "named.btw", "auto.lafx", "guide.lafx", "logo23.lafx", "logo27.lafx")
+        logo = work / "logo.bmp"
+        shutil.copyfile(fixtures / "logo.bmp", logo)
+        original_logo = logo.read_bytes()
         for filename in documents:
             source = work / ("도안 " + filename)
             shutil.copyfile(fixtures / filename, source)
             original = hashlib.sha256(source.read_bytes()).digest()
             for flag in ("--smoke-test", "--ui-smoke-test"):
                 run(flag, source)
-                if hashlib.sha256(source.read_bytes()).digest() != original:
-                    raise AssertionError(f"Source changed: {filename}")
+                if (hashlib.sha256(source.read_bytes()).digest() != original
+                        or logo.read_bytes() != original_logo or list(work.rglob("*.cllabel"))):
+                    raise AssertionError(f"Original or companion image changed, or an extra copy was created: {filename}")
             print(f"Installed edit window + source preservation verified: {filename}", flush=True)
         passed = 0
         for language, examples in CASES.items():

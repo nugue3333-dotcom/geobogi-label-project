@@ -59,13 +59,13 @@ jobs:
         if: github.ref == 'refs/heads/release/chaeumlab-dual-open' || github.ref == 'refs/heads/release/chaeumlab-v1.00-direct-ocr'
         timeout-minutes: 5
         run: |
-          python -m pytest -q tests/test_dual_open.py tests/test_label_artist.py tests/test_bartender_document.py tests/test_bartender_preview.py tests/test_barcode_engine.py tests/test_label_designer_app.py::test_designer_prints_every_exposed_barcode_type_as_full_size_bitmap
+          python -m pytest -q tests/test_dual_open.py tests/test_label_artist.py tests/test_artist_picture.py tests/test_bartender_document.py tests/test_bartender_preview.py tests/test_barcode_engine.py tests/test_label_designer_app.py::test_designer_prints_every_exposed_barcode_type_as_full_size_bitmap
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           New-Item -ItemType Directory -Path pilot
           Copy-Item ./dist/라벨디자이너.exe ./pilot/ChaeumLAB-Direct.exe
-          python -c "import runpy; from pathlib import Path; t=runpy.run_path('tests/test_bartender_document.py'); d=runpy.run_path('tests/test_dual_open.py'); Path('pilot/test.btw').write_bytes(t['archive'](t['body']())); Path('pilot/test.lafx').write_bytes(d['artist_example']()); Path('pilot/named.btw').write_bytes(d['named_example']()); Path('pilot/auto.lafx').write_bytes(runpy.run_path('tests/test_label_artist.py')['symbol_example']())"
+          python -m scripts.make_foreign_examples pilot
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          foreach ($file in @('test.btw', 'test.lafx', 'named.btw', 'auto.lafx')) {
+          foreach ($file in @('test.btw', 'test.lafx', 'named.btw', 'auto.lafx', 'guide.lafx', 'logo23.lafx', 'logo27.lafx')) {
             foreach ($mode in @('--smoke-test', '--ui-smoke-test')) {
               $check = Start-Process -FilePath ./pilot/ChaeumLAB-Direct.exe -WorkingDirectory ./pilot -ArgumentList "$mode $file" -PassThru -Wait
               if ($check.ExitCode -ne 0) { throw "Direct open failed ($mode $file)" }

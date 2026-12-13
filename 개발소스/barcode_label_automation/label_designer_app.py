@@ -65,7 +65,7 @@ from .font_assets import APP_FONT_FAMILY, bundled_font_path, font_asset_candidat
 from .ui_window import set_initial_window_size
 from .designer_icons import designer_icon
 from .dialog_body import scrolling_body
-from .ocr_review import ReviewPicture, normalized_region
+from .ocr_review import ReviewPicture, ambiguous_words, normalized_region, review_state, second_reading
 from .ui_style import DIALOG_BG, build_suite_menu_bar, classic_dialog_window, configure_suite_style
 from .label_file_types import (
     LABEL_FILE_EXTENSION, LABEL_OPEN_FILE_TYPES, LABEL_SAVE_FILE_TYPES,
@@ -903,6 +903,10 @@ def _normalize_element(element: dict[str, object]) -> dict[str, object]:
             normalized["ocr_source_region"] = region
         if element.get("ocr_language") in OCR_LANGUAGE_OPTIONS.values():
             normalized["ocr_language"] = element["ocr_language"]
+        if (element_type in TEXT_ELEMENT_TYPES and element.get("review_source") == "ocr_estimate"
+                and element.get("ocr_language") == "eng+rus"
+                and second_reading(str(element.get("text", "")), element.get("ocr_alternative"))):
+            normalized["ocr_alternative"] = element["ocr_alternative"]
     arrange = str(element.get("arrange") or ("behind" if element_type == "table" else "normal"))
     normalized["arrange"] = arrange if arrange in ARRANGE_MODES else ("behind" if element_type == "table" else "normal")
     if element_type in {"barcode", "qr"}:
@@ -931,8 +935,15 @@ def _normalize_element(element: dict[str, object]) -> dict[str, object]:
         if element.get("fill_enabled"):
             normalized["fill_enabled"] = True
             normalized["fill_color"] = str(element.get("fill_color") or "#ffffff")
+    if element.get("printable") is False:
+        normalized["printable"] = False
     if element_type == "image":
         normalized["image_path"] = str(element.get("image_path", ""))
+        if "artist_picture_png" in element:
+            from .artist_picture import decode_picture
+            decode_picture(element["artist_picture_png"])
+            normalized["artist_picture_png"] = element["artist_picture_png"]
+            normalized["image_path"] = ""
         image_fit = str(element.get("image_fit") or "contain")
         normalized["image_fit"] = image_fit if image_fit in {"contain", "stretch"} else "contain"
         normalized["printable"] = bool(element.get("printable", True))
@@ -952,7 +963,7 @@ def _load_editor_document(path: Path, *, config_path: Path | None = None) -> dic
         from .foreign_barcode import prepare_artist_symbols
 
         label = read_label(path)
-        draft = label.editable_copy()
+        draft = label.editable_copy(picture_dir=path.parent)
         if any(e.get("source_symbol") for e in draft["elements"]):
             dpi = load_config(config_path).label.dpi if config_path and config_path.is_file() else label.dpi
             prepare_artist_symbols(draft, dpi)
@@ -1666,6 +1677,8 @@ def _ocr_tsv_text_elements_from_image(
                                              "bottom": top + height, "confidence": confidence})
 
     elements: list[dict[str, object]] = []
+    # A second OCR pass is optional. Bound latency even for dense multilingual artwork.
+    russian_checks = 2 if _OCR_LANGUAGE.get() == "eng+rus" else 0
     for words in grouped.values():
         if not any(float(word["confidence"]) >= 35 for word in words):
             continue
@@ -1698,6 +1711,20 @@ def _ocr_tsv_text_elements_from_image(
             max(0, min(1, value / span)) for value, span in zip(box, (*ocr_size, *ocr_size))
         ]
         line["ocr_language"] = _OCR_LANGUAGE.get()
+        if russian_checks and any(ambiguous_words(text)):
+            russian_checks -= 1
+            a, b, c, d = _scale_pixel_box(box, ocr_size, image.size)
+            margin = max(2, round((d-b) * .2))
+            crop = image.crop((max(0, a-margin), max(0, b-margin),
+                               min(image.width, c+margin), min(image.height, d+margin)))
+            lang_token = _OCR_LANGUAGE.set("rus")
+            try:
+                solo = _run_tesseract_stdout(crop, base_dir=base_dir, args=["--psm", "7"], timeout_seconds=4)
+            finally:
+                _OCR_LANGUAGE.reset(lang_token)
+            alternative = _clean_ocr_text(solo[0]) if solo else None
+            if second_reading(text, alternative):
+                line["ocr_alternative"] = alternative
         elements.append(line)
     return elements
 
@@ -3102,6 +3129,8 @@ class LabelDesignerApp(tk.Tk):
                 (None, None),
                 ("왼쪽으로 90도 회전", lambda: self.rotate_selected(-90), "rotate_left"),
                 ("오른쪽으로 90도 회전", lambda: self.rotate_selected(90), "rotate_right"),
+                (None, None),
+                ("인쇄 제외/해제", self.toggle_selected_output),
             )),
             ("데이터베이스(D)", (
                 ("DB 연결하기(C)", self.connect_data_source_async),
@@ -3380,6 +3409,7 @@ class LabelDesignerApp(tk.Tk):
             ("편집(E)", "잠금/해제"): bool(selected),
             ("객체(O)", "왼쪽으로 90도 회전"): bool(unlocked),
             ("객체(O)", "오른쪽으로 90도 회전"): bool(unlocked),
+            ("객체(O)", "인쇄 제외/해제"): any(self._can_toggle_output(e) for e in unlocked),
             ("데이터베이스(D)", "DB 연결끊기(D)"): db_connected,
             ("데이터베이스(D)", "레코드 선택..."): db_connected,
             ("데이터베이스(D)", "스캔자동인쇄"): db_connected,
@@ -3434,12 +3464,18 @@ class LabelDesignerApp(tk.Tk):
     def open_print_dialog(self) -> None:
         """Print dialog (report R09)."""
         for element in self.__dict__.get("elements", ()):
+            if element.get("printable") is False:
+                continue
             if element.get("barcode_type") == "unconfirmed":
+                if element.get("locked"):
+                    messagebox.showwarning("바코드 확인", "잠긴 바코드의 종류나 크기를 확인해야 합니다. "
+                                           "개체를 선택하고 편집 → 잠금/해제를 먼저 누르세요.", parent=self)
+                    return
                 if self.grab_current() is None:
                     from .foreign_barcode import review_symbol
                     review_symbol(self, element, then_print=True)
                 return
-        if any(e.get("review_source") and e.get("review_confirmed") is not True
+        if any(e.get("printable", True) and e.get("review_source") and e.get("review_confirmed") is not True
                and str(e.get("type")) in TEXT_ELEMENT_TYPES | {"barcode", "qr"}
                for e in self.__dict__.get("elements", ())):
             if self.grab_current() is None:
@@ -5497,6 +5533,12 @@ class LabelDesignerApp(tk.Tk):
         stroke_width = _stroke_width_px(element, self.scale)
         tag = f"element:{element_id}"
 
+        if element_type != "image" and element.get("printable") is False:
+            self.canvas.create_rectangle(x1, y1, x2, y2, outline=SELECT_COLOR if selected else "#945c18",
+                                         width=line_width, dash=(5, 3), tags=(tag,))
+            self.canvas.create_text(x1 + 2, y1 + 2, text="인쇄 제외", fill="#945c18",
+                                    anchor="nw", font=("Malgun Gothic", 9), tags=(tag,))
+            return
         if element.get("barcode_type") == "unconfirmed":
             self._draw_barcode_message(x1, y1, x2, y2, "바코드 종류 미확인\n두 번 클릭하여 설정", tag, fill="#904c00")
             return
@@ -5623,18 +5665,17 @@ class LabelDesignerApp(tk.Tk):
             self.canvas.create_rectangle(x1, y1, x2, y2, outline=outline if str(element.get("id")) == self.selected_id else "", width=1, tags=(tag,))
 
     def _load_element_image(self, element: dict[str, object], width: int, height: int) -> Image.Image | None:
-        raw_path = str(element.get("image_path", "")).strip()
-        if not raw_path:
-            return None
-        path = Path(raw_path)
-        if not path.is_absolute():
-            path = self.base_dir / path
-        if not path.exists():
-            return None
-        try:
-            image = _open_design_image(path)
-        except Exception:
-            return None
+        if "artist_picture_png" in element:
+            from .artist_picture import decode_picture
+            image = decode_picture(element["artist_picture_png"])
+        else:
+            path = self._element_image_path(element)
+            if path is None:
+                return None
+            try:
+                image = _open_design_image(path)
+            except (OSError, ValueError, Image.DecompressionBombError):
+                return None
         if str(element.get("image_fit", "contain")) == "stretch":
             return image.resize((max(1, width), max(1, height)), Image.Resampling.LANCZOS)
         image.thumbnail((max(1, width), max(1, height)), Image.Resampling.LANCZOS)
@@ -6397,7 +6438,8 @@ class LabelDesignerApp(tk.Tk):
     def _recognition_review_candidates(self) -> list[dict[str, object]]:
         return [
             element for element in self.elements
-            if element.get("review_source") and str(element.get("type")) in TEXT_ELEMENT_TYPES | {"barcode", "qr"}
+            if element.get("printable", True) and element.get("review_source")
+            and str(element.get("type")) in TEXT_ELEMENT_TYPES | {"barcode", "qr"}
         ]
 
     def confirm_recognized_values(self, values: dict[str, str]) -> int:
@@ -6413,6 +6455,10 @@ class LabelDesignerApp(tk.Tk):
             value = raw_value if element.get("review_source") in ("btw", "lafx") else raw_value.strip()
             if not value.strip() or (element.get("review_source") == "placeholder" and value == BARCODE_FALLBACK_VALUE):
                 raise ValueError(f"'{element.get('text', '')}' 항목의 빈 값 또는 임시 값을 원본 값으로 수정하세요.")
+            if element.get("locked") and value != str(element.get("text", "")):
+                raise ValueError("잠긴 개체의 값은 편집 → 잠금/해제 후 수정하세요.")
+            if element.get("review_source") in ("btw", "lafx") and ("{{" in value or "}}" in value):
+                raise ValueError("표시할 고정값을 입력하세요. 데이터 연결은 개체 속성에서 설정하세요.")
             staged.append((element, value))
         for element, value in staged:
             element["text"] = value
@@ -6512,12 +6558,14 @@ class LabelDesignerApp(tk.Tk):
             "ocr_estimate": "문자 인식", "ocr_fallback": "영역 추정",
         }
         by_id = {str(element["id"]): element for element in candidates}
+        tree.tag_configure("attention", foreground="#96430a", background="#fff0d9")
         for element in candidates:
             key = str(element["id"])
-            tree.insert("", "end", iid=key, values=(
+            state = review_state(element)
+            tree.insert("", "end", iid=key, tags=("attention",) if state == "재확인" else (), values=(
                 source_labels.get(str(element.get("review_source")), "추정"),
                 str(element.get("text", "")),
-                "확인" if element.get("review_confirmed") else "미확인",
+                state,
             ))
         value_var = tk.StringVar()
         ttk.Label(result_frame, text="선택한 값 수정").grid(row=1, column=0, sticky="w", pady=(12, 4))
@@ -6530,6 +6578,18 @@ class LabelDesignerApp(tk.Tk):
         ttk.Label(result_frame, textvariable=scripts, wraplength=350,
                   style="DialogHint.TLabel").grid(row=3, column=0, sticky="w", pady=(3, 0))
 
+        def toggle_russian() -> None:
+            current = by_id.get(active_key)
+            if not current or current.get("locked"):
+                return
+            text, alt = str(current["text"]), current.get("ocr_alternative")
+            if second_reading(text, alt) and value_var.get() in (text, alt):
+                value_var.set(alt if value_var.get() == text else text)
+
+        suggestion = ttk.Button(result_frame, text="러시아어 후보 적용", command=toggle_russian)
+        suggestion.grid(row=4, column=0, sticky="w", pady=(5, 0))
+        suggestion.grid_remove()
+
         def update_draft(*_args) -> None:
             if active_key is None:
                 return
@@ -6537,8 +6597,9 @@ class LabelDesignerApp(tk.Tk):
             drafts[active_key] = value
             tree.set(active_key, "value", value)
             unchanged = value == str(by_id[active_key].get("text", ""))
-            state = "확인" if by_id[active_key].get("review_confirmed") is True else "미확인"
-            tree.set(active_key, "state", state if unchanged else "수정 중")
+            state = review_state(by_id[active_key]) if unchanged else "수정 중"
+            tree.set(active_key, "state", state)
+            tree.item(active_key, tags=("attention",) if state == "재확인" else ())
             # Expose the actual script of visually similar letters without changing the customer's text.
             latin = "ABCEHKMOPTXYaceopxy"
             cyrillic = "АВСЕНКМОРТХУасеорху"
@@ -6557,6 +6618,20 @@ class LabelDesignerApp(tk.Tk):
             if re.search(r"[A-Za-z][Ѐ-ԯ]|[Ѐ-ԯ][A-Za-z]", value):
                 notes.append("한 단어 안에 영문과 키릴 문자가 섞여 있습니다.")
             current = by_id[active_key]
+            alt = current.get("ocr_alternative")
+            different = second_reading(str(current["text"]), alt)
+            if different and value in (str(current["text"]), alt) and not current.get("locked"):
+                source_word, russian = different
+                notes.insert(0, f"러시아어로 다시 읽은 결과 · {source_word} → {russian}")
+                suggestion.configure(text="러시아어 후보 적용" if unchanged else "처음 판독값으로 되돌리기")
+                suggestion.grid()
+            else:
+                suggestion.grid_remove()
+                suspect = next(ambiguous_words(value), None)
+                if suspect and "rus" in str(current.get("ocr_language", "")):
+                    notes.insert(0, f"‘{suspect[0]}’에 영문이 있습니다. 원본과 대조하세요.")
+            if current.get("locked"):
+                notes.append("잠긴 개체입니다. 수정하려면 편집 → 잠금/해제를 누르세요.")
             if current.get("source_symbol") in BARCODE_TYPES:
                 original_symbol = BARCODE_TYPES[current["source_symbol"]]
                 chosen = BARCODE_TYPES.get(current.get("barcode_type"), "종류 미확인")
@@ -6574,6 +6649,7 @@ class LabelDesignerApp(tk.Tk):
             selection = tree.selection()
             if selection and selection[0] != active_key:
                 active_key = selection[0]
+                value_entry.configure(state="readonly" if by_id[active_key].get("locked") else "normal")
                 value_var.set(drafts[active_key])
                 display_selection()
 
@@ -6594,6 +6670,7 @@ class LabelDesignerApp(tk.Tk):
                 drafts[key] = str(by_id[key]["text"])
                 tree.set(key, "value", drafts[key])
                 tree.set(key, "state", "확인")
+                tree.item(key, tags=())
             if active_key in values:
                 value_var.set(drafts[active_key])
             if then_print:
@@ -6616,7 +6693,9 @@ class LabelDesignerApp(tk.Tk):
         ttk.Button(controls, text="선택 값 수정·확인", command=lambda: apply_review(all_values=False), style="Secondary.TButton").grid(row=0, column=2, padx=(0, 8))
         ttk.Button(controls, text="닫기", command=dialog.destroy, style="Secondary.TButton").grid(row=0, column=3)
         if candidates:
-            tree.selection_set(str(candidates[0]["id"]))
+            first = next((e for e in candidates if review_state(e) == "재확인"), candidates[0])
+            tree.selection_set(str(first["id"]))
+            tree.see(str(first["id"]))
             select_candidate()
 
     def _selected_or_latest_design_reference(self) -> dict[str, object] | None:
@@ -7942,7 +8021,9 @@ class LabelDesignerApp(tk.Tk):
             property_type = str(target_element.get("type", ""))
             if property_type == "image":
                 ttk.Label(frame, text="그림 파일", style="HeaderTitle.TLabel").grid(row=0, column=0, sticky="w")
-                ttk.Label(frame, text=str(element.get("image_path", "")), wraplength=500).grid(row=1, column=0, columnspan=2, sticky="w", pady=8)
+                source_name = (f"{element['text']} · 도안에 포함됨" if "artist_picture_png" in element
+                               else str(element.get("image_path", "")))
+                ttk.Label(frame, text=source_name, wraplength=500).grid(row=1, column=0, columnspan=2, sticky="w", pady=8)
             elif property_type == "table":
                 add_row(0, "행 수", ttk.Entry(frame, textvariable=table_rows_var))
                 add_row(1, "열 수", ttk.Entry(frame, textvariable=table_cols_var))
@@ -9265,6 +9346,30 @@ class LabelDesignerApp(tk.Tk):
             self.redraw()
             self.status_var.set("선택한 개체의 그룹을 해제했습니다.")
 
+    @staticmethod
+    def _can_toggle_output(element: dict) -> bool:
+        return (not element.get("locked") and element.get("template_role") != DESIGN_REFERENCE_ROLE
+                and element.get("type") in TEXT_ELEMENT_TYPES | {"barcode", "qr"})
+
+    def toggle_selected_output(self) -> None:
+        """Re-enable only an entirely excluded selection, never a background guide."""
+        items = [e for e in self._selected_elements() if self._can_toggle_output(e)]
+        if not items:
+            self.status_var.set("잠기지 않은 문자나 바코드를 선택하세요.")
+            return
+        enable = all(e.get("printable") is False for e in items)
+        self._record_history()
+        for element in items:
+            if enable:
+                element.pop("printable", None)
+            else:
+                element["printable"] = False
+            if element.get("review_source"):
+                element["review_confirmed"] = False
+        self.redraw()
+        self._record_history()
+        self.status_var.set(f"문자·바코드 {len(items)}개 " + ("인쇄 대상에 포함" if enable else "인쇄 제외"))
+
     def toggle_lock_selected(self) -> None:
         selected = self._selected_elements()
         if not selected:
@@ -10044,16 +10149,16 @@ class LabelDesignerApp(tk.Tk):
     def show_bartender_migration_help(self) -> None:
         messagebox.showinfo(
             "다른 프로그램 도안 가져오기",
-            "BarTender 도안은 파일 → 열기(Ctrl+O)에서 .btw를 선택하세요. 일부 2016 R1 문자·선·사각형과 2022 R1 이름 지정 데이터의 문자·바코드를 지원합니다. "
-            "글자를 두 번 클릭해 수정한 뒤 Ctrl+P로 확인하고 인쇄하세요. 저장하면 새 채움랩 파일이 됩니다.\n"
-            "원본 위치만 바꾸는 시험은 파일 → 가져오기 → BarTender에서 진행하세요. "
-            "BTW 위치 시험본은 원래 미리보기가 남으며 제조사 프로그램에서 확인해야 합니다.\n"
-            "다른 버전에서 미리보기로 계속할지 묻는 경우, OCR로 추정한 값을 반드시 확인하세요. "
-            "수동으로 참고 그림을 보려면 파일 → 가져오기 → 도안 불러오기에서 .btw를 선택하세요. "
-            "내장 미리보기가 지원되는 파일은 참고 그림으로 열립니다. 문서의 수식·DB 연결은 자동 이전되지 않습니다.\n\n"
-            "Label Artist-II 2.7 도안은 Ctrl+O에서 .lafx를 여세요. 확인된 규격은 자동으로 표시하고, 종류 미확인 바코드는 두 번 클릭해 규격을 정합니다. 원본 엑셀은 자동 연결되지 않습니다. 지원하지 않는 도안은 원본에서 이미지로 준비하세요.\n\n"
-            "용지 크기와 방향을 맞추고 도안 적용 → 인식 값 전체 확인을 누르세요. "
-            "텍스트·바코드·엑셀 연결을 확인한 뒤 첫 장을 출력해 실제 스캔값과 비교하세요.",
+            "파일 → 열기(Ctrl+O)에서 .btw 또는 .lafx를 선택합니다. 지원하는 도안은 새 탭에 열립니다. "
+            "개체를 두 번 클릭해 수정하고 Ctrl+S로 채움랩 사본(.cllabel)을 저장하세요.\n\n"
+            "BarTender는 일부 2016 R1 문자·선·사각형과 2022 R1 이름 지정 데이터의 문자·바코드를 읽습니다. "
+            "미리보기로 계속할지 묻는 경우에는 참고 그림과 OCR 추정값을 원본과 대조하세요.\n\n"
+            "Label Artist-II 내부 형식 2.3·2.7의 일부 도안을 읽습니다. 연결된 BMP 로고는 같은 폴더에 두세요. "
+            "종류 미확인 바코드는 두 번 클릭해 원래 규격을 지정하세요.\n\n"
+            "원본 DB·수식은 자동으로 연결되지 않습니다. 용지 크기·방향과 데이터 연결을 확인한 뒤 "
+            "Ctrl+P에서 값을 검토하고 한 장만 인쇄해 스캔값과 대조하세요.\n\n"
+            "파일 → 가져오기 → 위치 조정용 사본은 위치만 바꾸는 시험 기능입니다. "
+            "BTW의 미리보기에는 원래 위치가 남습니다. 원본 프로그램에서 사본을 확인하세요. 자세한 내용은 F1 매뉴얼 22~25쪽을 참조하세요.",
             parent=self,
         )
 

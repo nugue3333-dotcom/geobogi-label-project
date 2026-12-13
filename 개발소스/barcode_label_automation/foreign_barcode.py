@@ -96,6 +96,11 @@ def prepare_artist_symbols(template: dict, dpi: int) -> None:
             item["barcode_type"] = "unconfirmed"
             continue
         if fitted["width"] != item["width"]:
+            if item.get("printable") is False or item.get("locked"):
+                # Preserve hidden and locked source geometry. A new layout
+                # needs explicit review after unlocking / including it.
+                item["barcode_type"] = "unconfirmed"
+                continue
             fitted["source_width_mm"] = item["width"]
         item.update(fitted)
 

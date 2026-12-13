@@ -231,3 +231,109 @@ def test_verified_automatic_barcode_only_expands_into_unoccupied_space(tmp_path)
                                     tx("caption", "샘플", (101, 5, 145, 28))))
     pending = designer._load_editor_document(source)["elements"][0]
     assert pending["barcode_type"] == "unconfirmed" and pending["width"] == bar["source_width_mm"]
+
+
+def flagged_example(index, *, locked=False, excluded=False, known=True):
+    data = bytearray(symbol_example() if known else example())
+    item = artist.parse(bytes(data)).items[index]
+    pos = item.positions[0]
+    data[pos-5] = int(locked)
+    _, body = artist._string(data, pos+32)
+    body = artist._skip_strings(data, body+44, 2)
+    struct.pack_into("<I", data, body+16, int(excluded))
+    return bytes(data)
+
+
+@pytest.mark.parametrize("index", [0, 1])
+def test_native_print_exclusion_preserved_in_editor_saved_preview_and_all_three_streams(tmp_path, index):
+    from dataclasses import replace
+    from copy import deepcopy
+    import json
+    from pathlib import Path
+    from barcode_label_automation.config import load_config
+    from barcode_label_automation.template_output import renderer, validate_rows
+
+    path = tmp_path / "인쇄 제외.lafx"
+    raw = flagged_example(index, excluded=True)
+    path.write_bytes(raw)
+    assert not artist.read_label(path).items[index].printable
+    draft = designer._load_editor_document(path)
+    assert draft["elements"][index]["printable"] is False
+    draft["elements"][1-index]["review_confirmed"] = True
+    saved = tmp_path / "사본.cllabel"
+    saved.write_text(json.dumps(draft, ensure_ascii=False), encoding="utf-8")
+    reopened = designer.load_template_file(saved)
+    assert reopened["elements"][index]["printable"] is False
+    assert validate_rows(reopened, [{}], tmp_path) == []
+    expected = deepcopy(reopened)
+    del expected["elements"][index]
+    with_guide = renderer(reopened, tmp_path)
+    without_guide = renderer(expected, tmp_path)
+    assert with_guide.render_preview_image().tobytes() == without_guide.render_preview_image().tobytes()
+    cfg = load_config(Path(__file__).resolve().parents[1] / "config.example.ini")
+    for lang, brand in (("slcs", "bixolon"), ("tspl", "tsc"), ("zpl", "zebra")):
+        config = replace(cfg, printer=replace(cfg.printer, brand=brand, language=lang),
+                         label=replace(cfg.label, width_mm=50, height_mm=30, dpi=203))
+        payload = with_guide.render_designer_print_command(config, {}, 1)
+        assert payload and payload == without_guide.render_designer_print_command(config, {}, 1)
+    assert path.read_bytes() == raw
+
+
+@pytest.mark.parametrize("index", [0, 1])
+def test_lock_never_silently_changes_original_geometry_or_accepts_unknown_flags(index):
+    document = artist.parse(flagged_example(index, locked=True))
+    item = document.items[index]
+    assert item.locked and document.editable_copy()["elements"][index]["locked"]
+    with pytest.raises(ValueError, match="잠긴"):
+        document.moved(item.name, 1, 0)
+    for malformed in [flagged_example(index, locked=2), flagged_example(index, excluded=2)]:
+        with pytest.raises(ValueError):
+            artist.parse(malformed)
+
+
+def test_nonprinting_unknown_barcode_does_not_block_print_or_bypass_validation_after_enabling(tmp_path):
+    src = tmp_path / "숨은 개체.lafx"
+    raw = flagged_example(0, excluded=True, known=False)
+    src.write_bytes(raw)
+    app = designer.LabelDesignerApp(tmp_path, initial_template_path=src, register_file_association=False)
+    try:
+        app.update()
+        bar, text = app.elements
+        assert app._recognition_review_candidates() == [text]
+        app.confirm_recognized_values({str(text["id"]): text["text"]})
+        app.open_print_dialog()
+        dialog = app.grab_current()
+        assert dialog.title() == "인쇄"
+        dialog.destroy()
+        app._validate_output_row({}, row_number=1)
+        app.selected_id, app.selected_ids = bar["id"], set()
+        app.toggle_selected_output()
+        assert bar.get("printable", True) and not bar["review_confirmed"]
+        with pytest.raises(ValueError, match="종류 미확인"):
+            app._validate_output_row({}, row_number=1)
+        app.undo()
+        assert app.elements[0]["printable"] is False
+        app.redo()
+        assert app.elements[0].get("printable", True)
+        assert src.read_bytes() == raw
+    finally:
+        app.destroy()
+
+
+def test_locked_artist_text_can_be_checked_but_not_altered_via_print_review(tmp_path):
+    src = tmp_path / "잠금.lafx"
+    src.write_bytes(flagged_example(1, locked=True))
+    app = designer.LabelDesignerApp(tmp_path, initial_template_path=src, register_file_association=False)
+    try:
+        app.update()
+        text = app.elements[1]
+        app.selected_id, app.selected_ids = text["id"], set()
+        app.toggle_selected_output()
+        assert text.get("printable", True)
+        with pytest.raises(ValueError, match="잠긴"):
+            app.confirm_recognized_values({text["id"]: "수정"})
+        assert text["text"] == "샘플" and not text["review_confirmed"]
+        app.confirm_recognized_values({text["id"]: "샘플"})
+        assert text["review_confirmed"]
+    finally:
+        app.destroy()

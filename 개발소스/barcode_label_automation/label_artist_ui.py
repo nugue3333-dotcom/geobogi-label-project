@@ -168,6 +168,10 @@ class ArtistEditor(ttk.Frame):
             c.create_rectangle(*box, fill="#d7edff" if active else "#edf2f7",
                                outline="#006fc6" if active else "#677d96", width=2, tags=tag)
             title = "바코드" if obj.kind == "barcode" else obj.value[:12]
+            if not obj.printable:
+                title = "인쇄 제외"
+            elif obj.locked:
+                title = "잠금 · " + title
             if w * scale > 20 and h * scale > 14:
                 c.create_text((box[0] + box[2])/2, (box[1] + box[3])/2,
                               text=title[:max(1, int(w * scale / 14))], tags=tag, fill="#153956")

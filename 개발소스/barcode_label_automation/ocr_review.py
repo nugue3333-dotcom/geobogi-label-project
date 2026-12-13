@@ -2,10 +2,58 @@
 from __future__ import annotations
 
 import math
+import re
 import tkinter as tk
 from tkinter import ttk
 
 from PIL import Image, ImageDraw, ImageTk
+
+
+_CYRILLIC = re.compile(r"[А-Яа-яЁё]")
+_MIXED_WORD = re.compile(r"[a-zA-Z][А-Яа-яЁё]|[А-Яа-яЁё][a-zA-Z]")
+_WORD = re.compile(r"(?<![\w-])[A-Za-zА-Яа-яЁё]{3,40}(?![\w-])")
+_LOOKALIKE = dict(zip("ABCEHKMOPTXYaceopxy", "АВСЕНКМОРТХУасеорху"))
+
+
+def ambiguous_words(text: str):
+    """Limit the second reading to suspect words, never a part number."""
+    if not _CYRILLIC.search(text):
+        return
+    for word in _WORD.finditer(text):
+        token = word[0]
+        if (any(c in _LOOKALIKE for c in token)
+                and all(c in _LOOKALIKE or _CYRILLIC.match(c) for c in token)):
+            yield word
+
+
+def second_reading(text: str, alternative: object):
+    """Trust a suggestion only if a single word differs in its alphabet.
+
+    Use the alternate engine result verbatim. Never generate a spelling,
+    change an ambiguous character by default, or modify a code or quantity.
+    """
+    if not isinstance(alternative, str) or len(text) != len(alternative) or text == alternative:
+        return None
+    for word in ambiguous_words(text):
+        a, b = word.span()
+        if text[:a] != alternative[:a] or text[b:] != alternative[b:]:
+            continue
+        candidate = alternative[a:b]
+        if all(_CYRILLIC.match(c) and (c == old or _LOOKALIKE.get(old, "").lower() == c.lower())
+               for old, c in zip(word[0], candidate)):
+            return word[0], candidate
+    return None
+
+
+def review_state(item: dict) -> str:
+    if item.get("review_confirmed") is True:
+        return "확인"
+    if item.get("review_source") == "ocr_estimate":
+        value = str(item.get("text", ""))
+        if (item.get("ocr_min_confidence", 100) < 70 or _MIXED_WORD.search(value)
+                or ("rus" in str(item.get("ocr_language", "")) and any(ambiguous_words(value)))):
+            return "재확인"
+    return "미확인"
 
 
 def normalized_region(value) -> list[float] | None:

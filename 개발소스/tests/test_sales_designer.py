@@ -313,3 +313,87 @@ def test_comparison_shows_original_but_does_not_print_it_on_cancel(app, tmp_path
     assert len(checked) == 2 and checked[0] == (0, 0) and checked[1][0] < 128
     assert app.elements == [guide] and guide["printable"] is False
     assert app.render_preview_image().convert("L").getextrema() == (255, 255)
+
+
+@pytest.mark.parametrize("alternative", [
+    "Объём Масса 250 г",     # quantity changed
+    "Объём Масса 025 г",     # significant leading zero
+    "Объём Мясса 125 г",     # spelling changed
+    "Объём масса 125г",      # spacing changed
+    "Вес Масса 125 г",       # context changed
+    "Объём Macca 125 г",     # identical first pass
+    None,
+])
+def test_second_reading_never_substitutes_different_copy_or_quantities(alternative):
+    assert designer.second_reading("Объём Macca 125 г", alternative) is None
+
+
+def test_suspect_language_retry_is_scoped_conservative_and_reversible(app, monkeypatch, tmp_path):
+    first, second = "Пример Macca 0012 г", "Пример масса 0012 г"
+    runs = []
+    rows = ["level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext"]
+    for i, word in enumerate(first.split()):
+        rows.append(f"5\t1\t1\t1\t1\t{i+1}\t{30 + 80*i}\t10\t70\t26\t97\t{word}")
+
+    def read(image, **opts):
+        runs.append((designer._OCR_LANGUAGE.get(), opts["args"]))
+        return ("\n".join(rows) if len(runs) == 1 else second, image.size)
+
+    monkeypatch.setattr(designer, "_run_tesseract_stdout", read)
+    token = designer._OCR_LANGUAGE.set("eng+rus")
+    try:
+        result = designer._ocr_tsv_text_elements_from_image(Image.new("L", (600, 160)), app.template["label"])
+        assert designer._OCR_LANGUAGE.get() == "eng+rus"
+    finally:
+        designer._OCR_LANGUAGE.reset(token)
+    assert runs == [("eng+rus", ["--psm", "6", "tsv"]), ("rus", ["--psm", "7"])]
+    designer._mark_review_candidates(result, "ocr_estimate")
+    item, = designer.normalize_template({"label": app.template["label"], "elements": result})["elements"]
+    assert item["text"] == first and item["ocr_alternative"] == second
+    assert item["ocr_min_confidence"] == 97 and designer.review_state(item) == "재확인"
+    app.elements[:] = [item]
+    app.open_ocr_review_dialog()
+    review = app.grab_current()
+    app.update()
+    entry = next(w for w in children(review) if isinstance(w, ttk.Entry))
+    assert entry.get() == first
+    press(review, "러시아어 후보 적용")
+    assert entry.get() == second and item["text"] == first
+    press(review, "처음 판독값으로 되돌리기")
+    assert entry.get() == first
+    press(review, "러시아어 후보 적용")
+    press(review, "닫기")
+    assert item["text"] == first and not item["review_confirmed"]
+    app.open_print_dialog()
+    review = app.grab_current()
+    press(review, "러시아어 후보 적용")
+    press(review, "선택 값 수정·확인")
+    press(review, "닫기")
+    assert item["text"] == second and item["review_confirmed"]
+    dest = tmp_path / "다국어.cllabel"
+    monkeypatch.setattr(designer.filedialog, "asksaveasfilename", lambda **kw: str(dest))
+    assert app.save_template_as()
+    restored, = designer.load_template_file(dest)["elements"]
+    assert restored["text"] == second and "ocr_alternative" not in restored
+
+
+def test_secondary_russian_read_has_bounded_budget_and_leaves_first_read_on_timeout(monkeypatch):
+    rows = ["level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext"]
+    for n in range(1, 6):
+        for i, text in enumerate(["Пример", "Macca"]):
+            rows.append(f"5\t1\t1\t1\t{n}\t{i+1}\t{20+i*80}\t{12+n*30}\t70\t20\t94\t{text}")
+    runs = []
+
+    def read(image, **kwargs):
+        runs.append(designer._OCR_LANGUAGE.get())
+        return ("\n".join(rows), image.size) if len(runs) == 1 else None
+
+    monkeypatch.setattr(designer, "_run_tesseract_stdout", read)
+    token = designer._OCR_LANGUAGE.set("eng+rus")
+    try:
+        lines = designer._ocr_tsv_text_elements_from_image(Image.new("L", (620, 240)), {"width_mm": 60, "height_mm": 40})
+        assert designer._OCR_LANGUAGE.get() == "eng+rus"
+    finally:
+        designer._OCR_LANGUAGE.reset(token)
+    assert runs == ["eng+rus", "rus", "rus"]
+    assert len(lines) == 5 and all(line["text"] == "Пример Macca" and "ocr_alternative" not in line for line in lines)
