@@ -302,3 +302,36 @@ def test_drop_btw_preserves_previous_work_on_error_and_disallows_automatic_print
         assert src.read_bytes() == archive(body())
     finally:
         app.destroy()
+
+
+def test_2016_object_font_size_and_horizontal_scaling_are_preserved():
+    item = bt.parse(archive(body())).editable_template()["elements"][0]
+    assert (item["font_size"], item["text_scale_x"]) == (15, .9)
+    assert not item.get("fit_source_ink")
+
+
+@pytest.mark.parametrize("issue", ["", "missing-rule", "stale", "multiple", "paper-ratio"])
+def test_only_fit_single_text_inside_matching_preview_cell(monkeypatch, issue):
+    from PIL import ImageDraw
+    from barcode_label_automation import bartender_preview
+
+    frame = bt.Item("frame", "box", 100, 100, 800, 800, stroke=4)
+    text = bt.Item("text", "text", 220, 700, 160, 400, value="17")
+    items = (frame, text)
+    if issue == "multiple":
+        items += (bt.Item("other", "text", 520, 600, 140, 300, value="X"),)
+    doc = bt.Document(b"", b"", 1000, 1000, items)
+    mask = Image.new("L", (500, 520 if issue == "paper-ratio" else 500), 255)
+    draw = ImageDraw.Draw(mask)
+    draw.rectangle((50, 50, 450, 450), outline=0, width=2)
+    if issue == "missing-rule":
+        draw.line((50, 50, 450, 50), fill=255, width=6)
+    start = 315 if issue == "stale" else 121
+    draw.rectangle((start, 184, start+59, 346), fill=0)
+    monkeypatch.setattr(bartender_preview, "read_preview_stream", lambda stream: mask)
+    item = doc.editable_template()["elements"][1]
+    if issue:
+        assert item == doc.template()["elements"][1]
+    else:
+        assert item["text"] == "17" and item["fit_source_ink"]
+        assert item["width"] == pytest.approx(120*bt.MM, abs=.001)

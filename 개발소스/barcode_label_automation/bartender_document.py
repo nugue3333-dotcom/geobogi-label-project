@@ -83,6 +83,8 @@ class Item:
     value: str = ''
     bold: bool = False
     coords: tuple[int, ...] = ()
+    font_points: float = 12
+    scale_x: float = 1
 
     def rect(self):
         # Only the observed counterclockwise text orientation is supported.
@@ -93,7 +95,8 @@ class Item:
         d = dict(id=self.name, type=self.kind)
         if self.kind == 'text':
             d.update(text=self.value, field='', review_source='btw', review_confirmed=False,
-                     rotation=270, font_name='Noto Sans CJK KR', font_size=12,
+                     rotation=270, font_name='Noto Sans CJK KR', font_size=self.font_points,
+                     text_scale_x=self.scale_x,
                      align='left', fit_text_to_box=True, bold=self.bold)
         else:
             # A frame may follow text in the archive. Its transparent interior
@@ -142,7 +145,7 @@ def _read_text(data, pos, start, x, y):
     advance = sum(1 if ord(ch) >= 256 else 0.56 if ch != ' ' else 0.32 for ch in value)
     width, height = round(em), max(40, round(advance * em * scale / 1000))
     return Item(name, 'text', x, y, width, height, value=value, bold=weight >= 600,
-                coords=(start, frame)), p+8
+                coords=(start, frame), font_points=-size / 20, scale_x=scale / 1000), p+8
 
 
 def _read_item(data, start, cls):
@@ -247,6 +250,94 @@ class Document:
     def template(self):
         return dict(version=1, label=dict(width_mm=round(self.width*MM, 3), height_mm=round(self.height*MM, 3)),
                     elements=[self._element(it) for it in self.items])
+
+    def editable_template(self):
+        """Use the thumbnail only to locate a single text run inside a ruled cell.
+
+        Never read text from the thumbnail. It may be stale, especially after
+        positioning-only edits. Without compatible paper and ruled bounds
+        keep the positions calculated from the object records.
+        """
+        from io import BytesIO
+        from PIL import ImageOps
+        from .bartender_preview import read_preview_stream
+
+        result = self.template()
+        if not any(it.kind == "box" for it in self.items):
+            return result
+        try:
+            paper = read_preview_stream(BytesIO(self.prefix)).convert("L")
+        except ValueError:
+            # A paper mask is optional for geometry, unlike the object data.
+            return result
+        sx, sy = paper.width / self.width, paper.height / self.height
+        if min(paper.size) < 120 or abs(sx / sy - 1) > 0.025:
+            return result
+        ink = ImageOps.invert(paper).point(lambda v: 255 if v >= 120 else 0)
+        cells = {}
+        for i, item in enumerate(self.items):
+            if item.kind != "text":
+                continue
+            cell = self._enclosing_cell(item)
+            if cell:
+                cells.setdefault(cell, []).append(i)
+        for (l, t, r, b), members in cells.items():
+            if len(members) != 1:
+                continue
+            obj = result["elements"][members[0]]
+            x1, y1, x2, y2 = round(l*sx)+1, round(t*sy)+1, round(r*sx)-1, round(b*sy)-1
+            if x2-x1 < 8 or y2-y1 < 8:
+                continue
+            # A thumbnail from an earlier revision must agree with all four
+            # rules. A small allowance on each side covers raster rounding.
+            rules = (
+                ((x1-4, y1, x1+1, y2), 1), ((x2, y1, x2+5, y2), 1),
+                ((x1, y1-4, x2, y1+1), 0), ((x1, y2, x2, y2+5), 0),
+            )
+            if any(sum(line) < .9 * len(line)
+                   for box, axis in rules for line in (ink.crop(box).getprojection()[axis],)):
+                continue
+            bounds = ink.crop((x1, y1, x2, y2)).getbbox()
+            if bounds is None:
+                continue
+            a, c, d, e = bounds
+            if min(a, c, x2-x1-d, y2-y1-e) < 1:
+                continue
+            x, y = (x1+a)*MM/sx, (y1+c)*MM/sy
+            w, h = (d-a)*MM/sx, (e-c)*MM/sy
+            # Reject a moved record, overlapping thumbnail or unrelated mark.
+            if (min(w, h) < 1 or not 0.45 <= w/obj["width"] <= 1.4
+                    or not 0.5 <= h/obj["height"] <= 1.65
+                    or abs(x+w/2 - obj["x"]-obj["width"]/2) > obj["width"]*.3
+                    or abs(y+h - obj["y"]-obj["height"]) > max(1, obj["height"]*.16)):
+                continue
+            obj.update(x=round(x, 3), y=round(y, 3), width=round(w, 3), height=round(h, 3),
+                       fit_source_ink=True)
+        return result
+
+    def _enclosing_cell(self, item):
+        x, y, w, h = item.rect()
+        cx, cy = x+w/2, y+h/2
+        left, top, right, bottom = [], [], [], []
+        for edge in self.items:
+            if edge.kind == "text":
+                continue
+            gap = edge.stroke / 2
+            if edge.x < cx < edge.x+edge.w:
+                for v in (edge.y, edge.y+edge.h):
+                    if v < cy:
+                        top.append(v+gap)
+                    else:
+                        bottom.append(v-gap)
+            if edge.y < cy < edge.y+edge.h:
+                for u in (edge.x, edge.x+edge.w):
+                    if u < cx:
+                        left.append(u+gap)
+                    else:
+                        right.append(u-gap)
+        if left and top and right and bottom:
+            return max(left), max(top), min(right), min(bottom)
+        return None
 
     def move(self, name, x_mm, y_mm):
         it = next((i for i in self.items if i.name == name and i.kind == 'text'), None)

@@ -30,19 +30,23 @@ def _read_preview_png(source: BinaryIO) -> Image.Image:
 def read_bartender_preview(path: Path) -> Image.Image:
     """Return paper pixels only. Never load commands, fields or external data."""
     with path.open("rb") as source:
-        header = source.read(4096)
-        end = header.find(b"\x1a")
-        if not header.startswith(b"\r\nBar Tender Format File\r\n") or end < 0:
-            raise ValueError(_ERROR)
-        # Supported prefix has two embedded images and an empty UTF-16 name.
-        if header[end+5:end+9] != b"\x02\x00\x00\x00" or header[end+25:end+29] != b"\xff\xfe\xff\x00":
-            raise ValueError(_ERROR)
-        source.seek(end + 33)
-        try:
-            picture = _read_preview_png(source)
-            mask = _read_preview_png(source)
-        except (OSError, SyntaxError, Image.DecompressionBombError) as exc:
-            raise ValueError(_ERROR) from exc
+        return read_preview_stream(source)
+
+
+def read_preview_stream(source: BinaryIO) -> Image.Image:
+    header = source.read(4096)
+    end = header.find(b"\x1a")
+    if not header.startswith(b"\r\nBar Tender Format File\r\n") or end < 0:
+        raise ValueError(_ERROR)
+    # Supported prefix has two embedded images and an empty UTF-16 name.
+    if header[end+5:end+9] != b"\x02\x00\x00\x00" or header[end+25:end+29] != b"\xff\xfe\xff\x00":
+        raise ValueError(_ERROR)
+    source.seek(end + 33)
+    try:
+        picture = _read_preview_png(source)
+        mask = _read_preview_png(source)
+    except (OSError, SyntaxError, Image.DecompressionBombError) as exc:
+        raise ValueError(_ERROR) from exc
     if picture.mode not in ("RGB", "RGBA") or mask.mode not in ("P", "L", "1") or picture.size != mask.size:
         raise ValueError(_ERROR)
     colors = mask.convert("RGB").getcolors(2)

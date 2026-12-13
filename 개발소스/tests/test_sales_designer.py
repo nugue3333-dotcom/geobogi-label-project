@@ -149,3 +149,82 @@ def test_ui_smoke_rejects_an_empty_fallback_after_bad_foreign_file(tmp_path):
     with pytest.raises(ValueError, match="BarTender"):
         designer.main(["--ui-smoke-test", "--base-dir", str(tmp_path), str(damaged)])
     assert damaged.read_bytes() == b"not a design"
+
+
+@pytest.mark.parametrize("gap,ink_gap,expected", [(4, 12, "랩 바"), (7, 3, "랩바")])
+def test_hangul_word_boundaries_follow_ink_when_tsv_spacing_is_inaccurate(gap, ink_gap, expected):
+    image = Image.new("L", (96, 36), 255)
+    image.paste(0, (10, 4, 42 - ink_gap // 2, 28))
+    image.paste(0, (42 + ink_gap // 2, 4, 75, 28))
+    words = [dict(text="랩", left=10, right=40, top=4, bottom=28),
+             dict(text="바", left=40 + gap, right=75, top=4, bottom=28)]
+    assert designer._join_ocr_words(words, image=image, ocr_size=image.size) == expected
+
+
+def test_sized_import_roundtrip_and_explicit_format_change(app, tmp_path, monkeypatch):
+    app.add_element("text")
+    e = app.elements[0]
+    e.update(font_size=8.75, text_scale_x=.78, fit_source_ink=True, review_source="btw",
+             review_confirmed=False, text="10EA")
+    app.load_selected_properties()
+    app.open_element_editor(e)
+    dialog = app.grab_current()
+    content = next(w for w in children(dialog) if isinstance(w, ttk.Entry) and w.get() == "10EA")
+    content.delete(0, "end")
+    content.insert(0, "12EA")
+    press(dialog, "확인")
+    dest = tmp_path / "수량.cllabel"
+    monkeypatch.setattr(designer.filedialog, "asksaveasfilename", lambda **kwargs: str(dest))
+    assert app.save_template_as()
+    item, = designer.load_template_file(dest)["elements"]
+    assert item["text"] == "12EA" and item["fit_source_ink"]
+    assert (item["font_size"], item["text_scale_x"]) == (8.75, .78)
+    app.open_element_editor(e)
+    dialog = app.grab_current()
+    scale = next(w for w in children(dialog) if isinstance(w, ttk.Spinbox) and w.get() == "78")
+    scale.set("85")
+    press(dialog, "확인")
+    assert not e.get("fit_source_ink") and e["text_scale_x"] == .85
+    app.font_var.set("12.5")
+    app.apply_toolbar_text_format(change="size")
+    assert e["font_size"] == 12.5 and not e["fit_text_to_box"]
+
+
+def test_aligning_selected_text_keeps_individual_sizes_and_fonts(app):
+    app.add_element("text")
+    app.add_element("text")
+    app.elements[0].update(font_size=9.25, font_name="First")
+    app.elements[1].update(font_size=14.5, font_name="Second")
+    app._select_all_objects()
+    app.apply_toolbar_text_format(align="center", change="align")
+    assert [(e["align"], e["font_name"], e["font_size"]) for e in app.elements] == [
+        ("center", "First", 9.25), ("center", "Second", 14.5)]
+
+
+@pytest.mark.parametrize("kind,commands", [
+    ("text", ["확인", "취소"]),
+    ("barcode", ["고급 바코드 편집 (GS1 / UDI)", "확인", "취소"]),
+    ("print", ["미리보기", "인쇄", "취소"]),
+])
+def test_short_display_keeps_commands_visible_when_form_scrolls(app, kind, commands):
+    app.add_element("text" if kind == "print" else kind)
+    if kind == "print":
+        app.open_print_dialog()
+    else:
+        app.open_element_editor(app.elements[0])
+    dialog = app.grab_current()
+    dialog.minsize(500, 300)
+    dialog.geometry("650x380+0+0")
+    dialog.update()
+    view = next(w for w in dialog.winfo_children() if isinstance(w, designer.tk.Canvas))
+    assert view.yview()[1] < 1
+    for fraction in (0, 1):
+        view.yview_moveto(fraction)
+        dialog.update()
+        for text in commands:
+            button = next(w for w in children(dialog) if isinstance(w, ttk.Button) and w.cget("text") == text)
+            assert button.winfo_ismapped()
+            assert 0 <= button.winfo_rooty() - dialog.winfo_rooty() <= dialog.winfo_height() - button.winfo_height()
+            assert 0 <= button.winfo_rootx() - dialog.winfo_rootx() <= dialog.winfo_width() - button.winfo_width()
+    press(dialog, "취소")
+    assert not app.grab_current()

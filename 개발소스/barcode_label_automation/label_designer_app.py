@@ -64,6 +64,7 @@ from .bartender_preview import read_bartender_preview
 from .font_assets import APP_FONT_FAMILY, bundled_font_path, font_asset_candidates
 from .ui_window import set_initial_window_size
 from .designer_icons import designer_icon
+from .dialog_body import scrolling_body
 from .ui_style import DIALOG_BG, build_suite_menu_bar, classic_dialog_window, configure_suite_style
 from .label_file_types import (
     LABEL_FILE_EXTENSION, LABEL_OPEN_FILE_TYPES, LABEL_SAVE_FILE_TYPES,
@@ -823,6 +824,16 @@ def normalize_template(template: dict[str, object]) -> dict[str, object]:
     return normalized
 
 
+def _font_points(value: object, kind: str, fallback: float = 10) -> float | int:
+    points = _float_value(value, fallback)
+    if not math.isfinite(points):
+        points = fallback
+    if kind not in TEXT_ELEMENT_TYPES:
+        return max(6, min(48, int(points)))
+    points = max(4, min(144, points))
+    return int(points) if points == int(points) else points
+
+
 def _normalize_element(element: dict[str, object]) -> dict[str, object]:
     element_type = str(element.get("type", "text"))
     if element_type not in ELEMENT_TYPES:
@@ -839,7 +850,7 @@ def _normalize_element(element: dict[str, object]) -> dict[str, object]:
         "y": _float_value(element.get("y"), 5),
         "width": max(1.0, _float_value(element.get("width"), 20)),
         "height": max(1.0, _float_value(element.get("height"), 5)),
-        "font_size": max(6, min(48, int(_float_value(element.get("font_size"), 10)))),
+        "font_size": _font_points(element.get("font_size"), element_type),
         "font_name": str(element.get("font_name") or DEFAULT_FONT_NAME),
         "align": align,
         "reverse": bool(element.get("reverse", False)),
@@ -853,6 +864,11 @@ def _normalize_element(element: dict[str, object]) -> dict[str, object]:
         normalized["group_id"] = str(element["group_id"])
     if element_type in TEXT_ELEMENT_TYPES:
         normalized["fit_text_to_box"] = bool(element.get("fit_text_to_box", True))
+        if element.get("fit_source_ink") is True and element.get("review_source") == "btw":
+            normalized["fit_source_ink"] = True
+        scale = _float_value(element.get("text_scale_x"), 1.0)
+        if 0.01 <= scale <= 5 and scale != 1:
+            normalized["text_scale_x"] = scale
         normalized["required"] = bool(element.get("required", False))
     if element_type in TEXT_ELEMENT_TYPES | {"barcode", "qr"}:
         for style_key in ("bold", "italic", "underline", "strikethrough"):
@@ -931,7 +947,7 @@ def _load_editor_document(path: Path) -> dict:
         if b"ArchiveVersion=113002" in header:
             from .bartender_named import read_named
             return normalize_template(read_named(path))
-        return normalize_template(read_document(path).template())
+        return normalize_template(read_document(path).editable_template())
     except (OSError, ValueError) as exc:
         raise ValueError(f"BarTender 도안(.btw)을 열지 못했습니다.\n{exc}") from exc
 
@@ -1644,7 +1660,7 @@ def _ocr_tsv_text_elements_from_image(
         box = (x1, y1, x2, y2)
         if any(_boxes_overlap(box, excluded, pad=4) for excluded in scaled_excludes):
             continue
-        text = _join_ocr_words(words)
+        text = _join_ocr_words(words, image=image, ocr_size=ocr_size)
         if not text:
             continue
         # Never apply a barcode spelling heuristic (O -> 0, 6 -> G, taking
@@ -1663,7 +1679,28 @@ def _ocr_tsv_text_elements_from_image(
     return elements
 
 
-def _join_ocr_words(words: list[dict[str, object]]) -> str:
+def _visible_word_space(image: Image.Image | None, ocr_size: tuple[int, int] | None,
+                        previous: dict[str, object], word: dict[str, object], height: int) -> bool | None:
+    """Check ink near a CJK boundary instead of trusting overlapping TSV rectangles."""
+    if image is None or not ocr_size:
+        return None
+    sx, sy = image.width / ocr_size[0], image.height / ocr_size[1]
+    midpoint = (int(previous["right"]) + int(word["left"])) * sx / 2
+    radius = max(3, round(height * sx * .54))
+    x1, x2 = max(0, round(midpoint)-radius), min(image.width, round(midpoint)+radius+1)
+    top = max(0, round(min(int(previous["top"]), int(word["top"])) * sy))
+    bottom = min(image.height, round(max(int(previous["bottom"]), int(word["bottom"])) * sy))
+    if x2 - x1 < 8 or bottom - top < 8:
+        return None
+    ink = image.crop((x1, top, x2, bottom)).convert("L").point(lambda p: 255 if p < 170 else 0)
+    columns = bytes(ink.getprojection()[0]).strip(b"\0")
+    if not columns or b"\0" not in columns:
+        return None
+    return max(len(gap) for gap in columns.split(b"\1")) >= height * sx * 0.30
+
+
+def _join_ocr_words(words: list[dict[str, object]], *, image: Image.Image | None = None,
+                    ocr_size: tuple[int, int] | None = None) -> str:
     parts: list[str] = []
     previous: dict[str, object] | None = None
     for word in words:
@@ -1680,9 +1717,15 @@ def _join_ocr_words(words: list[dict[str, object]]) -> str:
             prev_end, next_start = previous_text[-1], text[0]
             mixed_cjk = _has_cjk(prev_end) != _has_cjk(next_start)
             if _has_cjk(prev_end) or _has_cjk(next_start):
-                separate = gap > height * 0.65 or (mixed_cjk and prev_end.isalnum() and next_start.isalnum())
+                separate = gap > height * 0.65
+                if mixed_cjk and prev_end.isalnum() and next_start.isalnum() and not separate:
+                    separate = _visible_word_space(image, ocr_size, previous, word, height) is not False
             elif _contains_hangul(prev_end) or _contains_hangul(next_start):
                 separate = gap >= height * 0.24
+                if 0 <= gap < height * 0.45:
+                    visible = _visible_word_space(image, ocr_size, previous, word, height)
+                    if visible is not None:
+                        separate = visible
             else:
                 separate = gap >= height * 0.13 or (_has_cyrillic(previous_text + text) and gap > 0)
             if separate and next_start not in ",.;:!?%)]}、。！？，：" and prev_end not in "([{":
@@ -3378,9 +3421,7 @@ class LabelDesignerApp(tk.Tk):
         classic_dialog_window(dialog)
         set_initial_window_size(dialog, preferred_width=620, preferred_height=700, minimum_width=520, minimum_height=600)
         dialog.transient(self)
-        dialog.resizable(False, False)
-        body = ttk.Frame(dialog, style="Dialog.TFrame", padding=16)
-        body.pack(fill="both", expand=True)
+        body = scrolling_body(dialog)
         body.columnconfigure(0, weight=1)
         db_connected = self.data_source_path is not None
         has_rules = bool(self.template.get("value_rules"))
@@ -3503,8 +3544,7 @@ class LabelDesignerApp(tk.Tk):
                 return
             self.show_label_preview(parent=dialog, image=image, caption=f"첫 라벨 · 레코드 {len(rows)}건 · 총 {sum(quantities)}장")
 
-        buttons = ttk.Frame(body, style="Dialog.TFrame")
-        buttons.grid(row=4, column=0, sticky="ew")
+        buttons = dialog._fixed_actions
         ttk.Checkbutton(buttons, text="파일로 인쇄", variable=file_var).pack(side="left")
         ttk.Button(buttons, text="취소", command=dialog.destroy, style="Dialog.TButton").pack(side="right")
         ttk.Button(buttons, text="인쇄", command=print_request, style="DialogPrimary.TButton").pack(side="right", padx=(0, 8))
@@ -3603,7 +3643,7 @@ class LabelDesignerApp(tk.Tk):
         self.load_selected_properties()
         self.redraw()
 
-    def apply_toolbar_text_format(self, *, align: str | None = None) -> None:
+    def apply_toolbar_text_format(self, *, align: str | None = None, change: str = "all") -> None:
         selected = [
             element for element in self._selected_elements()
             if not element.get("locked")
@@ -3614,15 +3654,19 @@ class LabelDesignerApp(tk.Tk):
             self.load_selected_properties()
             return
         font_name = self.font_name_var.get().strip() or DEFAULT_FONT_NAME
-        try:
-            font_size = max(6, min(48, int(float(self.font_var.get()))))
-        except (TypeError, ValueError, OverflowError):
-            font_size = int(selected[0].get("font_size", 10))
         for element in selected:
-            element["font_name"] = font_name
-            element["font_size"] = font_size
+            previous = (element.get("font_name"), element.get("font_size"), element.get("align"))
+            if change in {"name", "all"}:
+                element["font_name"] = font_name
+            if change in {"size", "all"}:
+                element["font_size"] = _font_points(self.font_var.get(), str(element.get("type")),
+                                                   float(element.get("font_size", 10)))
             if align in ALIGNMENTS:
                 element["align"] = align
+            if previous != (element.get("font_name"), element.get("font_size"), element.get("align")):
+                element.pop("fit_source_ink", None)
+                if change == "size" and element.get("review_source") == "btw":
+                    element["fit_text_to_box"] = False
         self.load_selected_properties()
         self.redraw()
         self.status_var.set(f"개체 {len(selected)}개의 글꼴 서식을 적용했습니다.")
@@ -3723,15 +3767,22 @@ class LabelDesignerApp(tk.Tk):
             state="readonly", width=18,
         )
         font_combo.pack(side="left", padx=(0, 4))
-        font_combo.bind("<<ComboboxSelected>>", lambda _event: self.apply_toolbar_text_format())
+        font_combo.bind("<<ComboboxSelected>>", lambda _event: self.apply_toolbar_text_format(change="name"))
         size_combo = ttk.Combobox(
             format_row, textvariable=self.font_var,
             values=tuple(str(size) for size in range(6, 49)), width=5,
         )
         size_combo.pack(side="left", padx=(0, 8))
-        size_combo.bind("<<ComboboxSelected>>", lambda _event: self.apply_toolbar_text_format())
-        size_combo.bind("<Return>", lambda _event: self.apply_toolbar_text_format())
-        size_combo.bind("<FocusOut>", lambda _event: self.apply_toolbar_text_format())
+        size_combo.bind("<FocusIn>", lambda _event: setattr(size_combo, "_before_edit", self.font_var.get()))
+
+        def set_size(event):
+            if event.type != tk.EventType.FocusOut or self.font_var.get() != getattr(size_combo, "_before_edit", ""):
+                self.apply_toolbar_text_format(change="size")
+                size_combo._before_edit = self.font_var.get()
+
+        size_combo.bind("<<ComboboxSelected>>", set_size)
+        size_combo.bind("<Return>", set_size)
+        size_combo.bind("<FocusOut>", set_size)
         ttk.Separator(format_row, orient="vertical").pack(side="left", fill="y", padx=6, pady=2)
         self._style_toggles = {}
         for style_key, tip in (
@@ -3751,7 +3802,7 @@ class LabelDesignerApp(tk.Tk):
         for align, label in ALIGNMENTS.items():
             button = self._icon_button(
                 format_row, f"textalign_{align}", f"텍스트 {label} 맞춤",
-                lambda align=align: self.apply_toolbar_text_format(align=align),
+                lambda align=align: self.apply_toolbar_text_format(align=align, change="align"),
             )
             button.pack(side="left", padx=(2, 0))
             self._align_buttons.append(button)
@@ -6784,17 +6835,17 @@ class LabelDesignerApp(tk.Tk):
         set_initial_window_size(dialog, preferred_width=width, preferred_height=height,
                                 minimum_width=min(width, 480), minimum_height=min(height, 420))
         dialog.transient(self)
-        dialog.resizable(False, False)
-        body = ttk.Frame(dialog, style="Dialog.TFrame", padding=16)
-        body.pack(fill="both", expand=True)
+        body = scrolling_body(dialog)
         body.columnconfigure(1, weight=1)
         dialog.bind("<Escape>", lambda _event: dialog.destroy())
         return dialog, body
 
     @staticmethod
     def _dialog_buttons(body: ttk.Frame, row: int, dialog: tk.Toplevel, apply: Callable[[], None]) -> None:
-        buttons = ttk.Frame(body, style="Dialog.TFrame")
-        buttons.grid(row=row, column=0, columnspan=4, sticky="e", pady=(16, 0))
+        buttons = getattr(dialog, "_fixed_actions", None)
+        if buttons is None:
+            buttons = ttk.Frame(body, style="Dialog.TFrame")
+            buttons.grid(row=row, column=0, columnspan=4, sticky="e", pady=(16, 0))
         ttk.Button(buttons, text="취소", command=dialog.destroy, style="Dialog.TButton", width=14).pack(side="right")
         ttk.Button(buttons, text="확인", command=apply, style="DialogPrimary.TButton", width=14).pack(side="right", padx=(0, 8))
 
@@ -6936,8 +6987,16 @@ class LabelDesignerApp(tk.Tk):
         size_var = tk.StringVar(value=f"{float(element.get('font_size', 12)):.2f}")
         ttk.Spinbox(body, textvariable=size_var, from_=4, to=144, increment=0.5, width=12).grid(
             row=2, column=1, sticky="w", pady=6)
+        scale_var = tk.StringVar(value=f"{float(element.get('text_scale_x', 1)) * 100:g}")
+        ttk.Label(body, text="장평 (%)", style="Dialog.TLabel").grid(row=2, column=2, sticky="e", padx=(8, 4))
+        ttk.Spinbox(body, textvariable=scale_var, from_=1, to=500, increment=1, width=8).grid(
+            row=2, column=3, sticky="w", pady=6)
+        fit_ink = tk.BooleanVar(master=dialog, value=bool(element.get("fit_source_ink")))
         style_group = ttk.Labelframe(body, text="글꼴 스타일", style="Dialog.TLabelframe", padding=12)
         style_group.grid(row=3, column=0, columnspan=4, sticky="ew", pady=(10, 0))
+        if element.get("review_source") == "btw":
+            ttk.Checkbutton(style_group, text="원본 글자 영역에 맞춤", variable=fit_ink).grid(
+                row=1, column=0, columnspan=4, sticky="w", pady=(4, 0))
         style_vars = {}
         for column, (key, label) in enumerate((("bold", "굵게"), ("italic", "기울임"),
                                                ("underline", "밑줄"), ("strikethrough", "취소선"))):
@@ -6959,6 +7018,9 @@ class LabelDesignerApp(tk.Tk):
         color_button.configure(command=pick_color)
         align_labels = {"left": "왼쪽 정렬", "center": "가운데 정렬", "right": "오른쪽 정렬"}
         align_var = tk.StringVar(value=align_labels.get(str(element.get("align", "left")), "왼쪽 정렬"))
+        if element.get("review_source") == "btw":
+            for setting in (size_var, font_var, scale_var, align_var):
+                setting.trace_add("write", lambda *_args: fit_ink.set(False))
         ttk.Combobox(body, textvariable=align_var, values=tuple(align_labels.values()), state="readonly").grid(
             row=4, column=2, columnspan=2, sticky="ew", padx=(16, 0), pady=(14, 6))
         state: dict[str, object] = {}
@@ -6975,7 +7037,21 @@ class LabelDesignerApp(tk.Tk):
             if not 4 <= font_size <= 144:
                 messagebox.showerror("텍스트 속성", "크기는 4~144pt 범위여야 합니다.", parent=dialog)
                 return
+            scale = _float_value(scale_var.get(), 0)
+            if not 1 <= scale <= 500:
+                messagebox.showerror("텍스트 속성", "장평은 1~500% 범위의 숫자로 입력하세요.", parent=dialog)
+                return
             draft = copy.deepcopy(element)
+            if fit_ink.get() and element.get("review_source") == "btw":
+                draft["fit_source_ink"] = True
+            else:
+                draft.pop("fit_source_ink", None)
+                if element.get("review_source") == "btw" and font_size != element.get("font_size"):
+                    draft["fit_text_to_box"] = False
+            if scale == 100:
+                draft.pop("text_scale_x", None)
+            else:
+                draft["text_scale_x"] = round(scale / 100, 5)
             self._apply_db_transform(draft, state, get_content())
             draft["font_name"] = font_var.get()
             draft["font_size"] = int(font_size) if font_size == int(font_size) else font_size
@@ -7116,8 +7192,8 @@ class LabelDesignerApp(tk.Tk):
             self.redraw()
             self.status_var.set("바코드 속성을 적용했습니다.")
 
-        ttk.Button(body, text="고급 바코드 편집 (GS1 / UDI)", command=lambda: apply(page="data"),
-                   style="Dialog.TButton").grid(row=next_row, column=0, sticky="w", pady=(10, 0))
+        ttk.Button(dialog._fixed_actions, text="고급 바코드 편집 (GS1 / UDI)",
+                   command=lambda: apply(page="data"), style="Dialog.TButton").pack(side="left")
         self._dialog_buttons(body, next_row + 1, dialog, apply)
         dialog.grab_set()
 
@@ -8204,7 +8280,7 @@ class LabelDesignerApp(tk.Tk):
                 element["y"] = _float_value(y_var.get(), float(element.get("y", 0)))
                 element["width"] = max(1.0, _float_value(w_var.get(), float(element.get("width", 1))))
                 element["height"] = max(0.5, _float_value(h_var.get(), float(element.get("height", 1))))
-                element["font_size"] = max(6, min(48, int(_float_value(font_var.get(), float(element.get("font_size", 10))))))
+                element["font_size"] = _font_points(font_var.get(), str(element.get("type")), float(element.get("font_size", 10)))
                 element["font_name"] = font_name_var.get() or DEFAULT_FONT_NAME
                 element["reverse"] = bool(reverse_var.get())
                 if element_type in TEXT_ELEMENT_TYPES:
@@ -9041,7 +9117,7 @@ class LabelDesignerApp(tk.Tk):
         element["y"] = _float_value(self.y_var.get(), float(element.get("y", 0)))
         element["width"] = max(1.0, _float_value(self.w_var.get(), float(element.get("width", 1))))
         element["height"] = max(0.5, _float_value(self.h_var.get(), float(element.get("height", 1))))
-        element["font_size"] = max(6, min(48, int(_float_value(self.font_var.get(), float(element.get("font_size", 10))))))
+        element["font_size"] = _font_points(self.font_var.get(), str(element.get("type")), float(element.get("font_size", 10)))
         element["font_name"] = self.font_name_var.get() or DEFAULT_FONT_NAME
         element["reverse"] = bool(self.reverse_var.get())
         if element_type == "table":
@@ -10248,7 +10324,7 @@ class LabelDesignerApp(tk.Tk):
                         continue
                     requested = _text_requested_font_size(element, source_height)
                     font = _fit_font_to_box(
-                        text, source_width - 4, source_height - 4, requested,
+                        text, _logical_text_width(element, source_width, source_height) - 4, source_height - 4, requested,
                         str(element.get("font_name") or DEFAULT_FONT_NAME),
                     )
                     if getattr(font, "size", requested) < max(8, int(requested * 0.7)):
@@ -11838,7 +11914,19 @@ def _multiline_text_metrics(
     return metrics, max_width, total_height, spacing
 
 
+def _logical_text_width(element: dict[str, object], width: int, height: int) -> int:
+    """Width before horizontal type scaling. Share it with output preflight."""
+    scale = _float_value(element.get("text_scale_x"), 1)
+    if not 0.01 <= scale <= 5 or scale == 1:
+        return width
+    # A tiny scale in an imported file must not cause an unbounded allocation.
+    ceiling = max(width, min(32768, 16_000_000 // max(1, height)))
+    return min(ceiling, max(1, round(width / scale)))
+
+
 def _render_text_box_image(text: str, width: int, height: int, element: dict[str, object], *, transparent: bool) -> Image.Image:
+    output_width = width
+    width = _logical_text_width(element, width, height)
     image: Image.Image
     reverse = bool(element.get("reverse", False))
     if transparent:
@@ -11886,13 +11974,31 @@ def _render_text_box_image(text: str, width: int, height: int, element: dict[str
             (width, height), Image.Transform.AFFINE,
             (1, shear, -shear * height, 0, 1, 0), resample=Image.Resampling.BILINEAR,
         )
+    if element.get("fit_source_ink") and text.strip():
+        if transparent and not reverse:
+            mask = image.getchannel("A")
+        else:
+            foreground = image.convert("L")
+            mask = foreground if reverse else ImageOps.invert(foreground)
+            mask = mask.point(lambda v: 255 if v >= 120 else 0)
+        bounds = mask.getbbox()
+        if bounds:
+            image = image.crop(bounds)
+    if image.size != (output_width, height):
+        size = (max(1, output_width), max(1, height))
+        if transparent:
+            return image.resize(size, Image.Resampling.LANCZOS)
+        # Resample coverage before thresholding to preserve narrow strokes.
+        gray = image.convert("L").resize(size, Image.Resampling.LANCZOS)
+        return gray.point(lambda p: 255 if p >= 160 else 0, mode="1")
     return image
 
 
 def _text_requested_font_size(element: dict[str, object], box_height_px: int) -> int:
     base_size = max(8, int(float(element.get("font_size", 10)) * 1.5))
     if bool(element.get("fit_text_to_box", True)):
-        return max(base_size, int(box_height_px * 0.72))
+        proportion = 0.88 if element.get("review_source") == "btw" and "text_scale_x" in element else 0.72
+        return max(base_size, int(box_height_px * proportion))
     return base_size
 
 
