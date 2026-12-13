@@ -94,6 +94,12 @@ def exercise(installed: Path, capture=None) -> None:
         def handle_candidates():
             for window in app.winfo_children():
                 if isinstance(window, tk.Toplevel) and window.title() == "도안 후보 확인":
+                    panes = [p for p in widgets(window) if isinstance(p, designer.ReviewPicture)]
+                    if len(panes) != 2 or any(
+                            p.image is None or p.image.convert("L").getextrema()[0] >= 128 for p in panes):
+                        raise AssertionError("Blank artwork source or recognition preview")
+                    if app.elements[0].get("printable") is not False:
+                        raise AssertionError("The comparison made the reference printable")
                     snap(window, "ocr-candidates")
                     press(window, "적용")
                     applied.append(True)
@@ -118,6 +124,11 @@ def exercise(installed: Path, capture=None) -> None:
         item = app.elements[0]
         if item["text"] != expected or item.get("review_confirmed") is not False:
             raise AssertionError(f"Unsafe or incorrect recognized text: {item['text']!r}")
+        app.update()
+        picture = next(w for w in widgets(review) if isinstance(w, designer.ReviewPicture))
+        if (not picture.detail.winfo_ismapped() or picture.image is None
+                or not picture.region or picture.region != item.get("ocr_source_region")):
+            raise AssertionError("The recognized line has no visible source comparison")
         snap(review, "ocr-review")
         press(review, "닫기")
         app.open_print_dialog()
@@ -139,11 +150,13 @@ def exercise(installed: Path, capture=None) -> None:
         restored, = designer.load_template_file(saved)["elements"]
         if restored["text"] != "상품명 한글 000007" or not restored.get("review_confirmed"):
             raise AssertionError("Correction or confirmation lost after reopen")
+        if restored.get("ocr_source_region") != picture.region:
+            raise AssertionError("The original line could not be located after reopen")
         if hashlib.sha256(original.read_bytes()).digest() != digest or list(root.rglob("designer_label_*")):
             raise AssertionError("Cancel wrote a print job or modified the input")
         if errors:
             raise errors[0]
-        print("OCR_EDITOR_VERIFIED cancellation, recognition, review gate, correction, save and reopen", flush=True)
+        print("OCR_EDITOR_VERIFIED cancellation, recognition, source magnifier, review gate, correction, save and reopen", flush=True)
 
 
 if __name__ == "__main__":

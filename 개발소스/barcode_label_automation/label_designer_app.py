@@ -65,6 +65,7 @@ from .font_assets import APP_FONT_FAMILY, bundled_font_path, font_asset_candidat
 from .ui_window import set_initial_window_size
 from .designer_icons import designer_icon
 from .dialog_body import scrolling_body
+from .ocr_review import ReviewPicture, normalized_region
 from .ui_style import DIALOG_BG, build_suite_menu_bar, classic_dialog_window, configure_suite_style
 from .label_file_types import (
     LABEL_FILE_EXTENSION, LABEL_OPEN_FILE_TYPES, LABEL_SAVE_FILE_TYPES,
@@ -181,7 +182,7 @@ DESIGNER_OPEN_TYPES = [
     *LABEL_FILE_TYPES,
 ]
 DIRECT_FORMATS = {".btw": "BarTender", ".lafx": "Label Artist-II"}
-ARTIST_EDIT_NOTICE = "Label Artist-II 편집용 사본 · 바코드를 두 번 클릭해 종류와 값을 확인하세요. Ctrl+P 인쇄 · Ctrl+S 새 도안 저장"
+ARTIST_EDIT_NOTICE = "Label Artist-II 편집용 사본 · 엑셀 미연결 · 바코드 규격과 값을 확인하세요. Ctrl+P 인쇄 · Ctrl+S 새 도안 저장"
 BTW_EDIT_NOTICE = "BarTender 편집용 사본 · 글꼴과 위치를 확인하세요. Ctrl+P로 인쇄하고 Ctrl+S로 새 도안을 저장하세요."
 IMAGE_FILE_TYPES = [
     ("Photoshop/사진 파일", "*.psd *.png *.jpg *.jpeg *.bmp *.gif *.tif *.tiff *.webp"),
@@ -887,10 +888,21 @@ def _normalize_element(element: dict[str, object]) -> dict[str, object]:
         normalized["review_confirmed"] = element.get("review_confirmed") is True
         if element.get("source_field_hint"):
             normalized["source_field_hint"] = str(element["source_field_hint"])
+        if (element_type == "barcode" and element["review_source"] == "lafx"
+                and str(element.get("source_symbol", "")) in BARCODE_TYPES):
+            normalized["source_symbol"] = str(element["source_symbol"])
+            original_width = _float_value(element.get("source_width_mm"), 0)
+            if 0 < original_width < 10000:
+                normalized["source_width_mm"] = original_width
         if element.get("ocr_analysis_rotation") in {0, 90, 180, 270}:
             normalized["ocr_analysis_rotation"] = int(element["ocr_analysis_rotation"])
         if element.get("review_image_path"):
             normalized["review_image_path"] = str(element["review_image_path"])
+        region = normalized_region(element.get("ocr_source_region"))
+        if region and element.get("review_source") == "ocr_estimate":
+            normalized["ocr_source_region"] = region
+        if element.get("ocr_language") in OCR_LANGUAGE_OPTIONS.values():
+            normalized["ocr_language"] = element["ocr_language"]
     arrange = str(element.get("arrange") or ("behind" if element_type == "table" else "normal"))
     normalized["arrange"] = arrange if arrange in ARRANGE_MODES else ("behind" if element_type == "table" else "normal")
     if element_type in {"barcode", "qr"}:
@@ -933,11 +945,18 @@ def _normalize_element(element: dict[str, object]) -> dict[str, object]:
     return normalized
 
 
-def _load_editor_document(path: Path) -> dict:
+def _load_editor_document(path: Path, *, config_path: Path | None = None) -> dict:
     """Keep the read-only import in memory. Do not treat BTW as a JSON save format."""
     if path.suffix.lower() == ".lafx":
         from .label_artist import read_label
-        return normalize_template(read_label(path).editable_copy())
+        from .foreign_barcode import prepare_artist_symbols
+
+        label = read_label(path)
+        draft = label.editable_copy()
+        if any(e.get("source_symbol") for e in draft["elements"]):
+            dpi = load_config(config_path).label.dpi if config_path and config_path.is_file() else label.dpi
+            prepare_artist_symbols(draft, dpi)
+        return normalize_template(draft)
     if path.suffix.lower() != ".btw":
         return load_template_file(path)
     from .bartender_document import read_document
@@ -1675,6 +1694,10 @@ def _ocr_tsv_text_elements_from_image(
         font_size = max(6, min(48, round(h_mm * 1.75)))
         line = _element("text", text, x_mm, y_mm, w_mm, h_mm, font_size=font_size, align="left")
         line["ocr_min_confidence"] = int(min(float(word["confidence"]) for word in words))
+        line["ocr_source_region"] = [
+            max(0, min(1, value / span)) for value, span in zip(box, (*ocr_size, *ocr_size))
+        ]
+        line["ocr_language"] = _OCR_LANGUAGE.get()
         elements.append(line)
     return elements
 
@@ -4028,7 +4051,7 @@ class LabelDesignerApp(tk.Tk):
                     if recovery_path is not None:
                         self._initial_template_notice = f"기존 기본 템플릿 디자인을 복구 파일로 보존했습니다.\n\n{recovery_path}"
                     return template
-                template = _load_editor_document(self.template_path)
+                template = _load_editor_document(self.template_path, config_path=self.__dict__.get("config_path"))
                 if self.initial_template_path is None:
                     template = apply_configured_label_size(template, self.config_path)
                     return template
@@ -6265,16 +6288,46 @@ class LabelDesignerApp(tk.Tk):
         self._start_background_job("도안 분석", analyze, apply_generated)
 
     def _confirm_artwork_candidates(self, label, reference, candidates) -> bool:
+        # The guide is intentionally excluded from print rendering. Use the
+        # stored pixels for comparison, never change the guide's print flag.
+        path = self._element_image_path(reference)
+        if path is None:
+            messagebox.showerror("도안 후보 확인", "원본 이미지를 찾을 수 없습니다.", parent=self)
+            return False
+        try:
+            original = _design_image_on_white(_open_design_image(path))
+            output = _render_elements_preview(label, candidates, self.base_dir)
+        except (OSError, ValueError, Image.DecompressionBombError) as exc:
+            messagebox.showerror("도안 후보 확인", f"비교 화면을 만들 수 없습니다.\n{exc}", parent=self)
+            return False
         dialog = tk.Toplevel(self)
         dialog.title("도안 후보 확인")
+        classic_dialog_window(dialog)
         dialog.transient(self)
-        images = []
-        for column, (title, elements) in enumerate((("원본", [reference]), ("분석 결과", candidates))):
-            image = _render_elements_preview(label, elements, self.base_dir)
-            image.thumbnail((360, 360))
-            photo = ImageTk.PhotoImage(image, master=dialog)
-            images.append(photo)
-            ttk.Label(dialog, text=title, image=photo, compound="top").grid(row=0, column=column, padx=12, pady=12)
+        dialog.columnconfigure((0, 1), weight=1, uniform="art")
+        dialog.rowconfigure(1, weight=1)
+        margin = 18
+        panel_width = max(240, min(480, (dialog.winfo_screenwidth() - 100) // 2))
+        panel_height = max(100, min(350, dialog.winfo_screenheight() - 240))
+        ttk.Label(dialog, text="원본과 분석 결과를 비교하세요.", style="Title.TLabel").grid(
+            row=0, column=0, columnspan=2, padx=margin, pady=(14, 4), sticky="w")
+        for column, (title, image) in enumerate((("원본 이미지 · 인쇄 제외", original),
+                                                   ("분석 결과 · 편집할 개체", output))):
+            frame = ttk.Frame(dialog)
+            frame.grid(row=1, column=column, sticky="nsew", padx=(margin if not column else 6,
+                       6 if not column else margin), pady=8)
+            frame.columnconfigure(0, weight=1)
+            frame.rowconfigure(1, weight=1)
+            ttk.Label(frame, text=title, style="PanelTitle.TLabel").grid(row=0, column=0, sticky="w", pady=(0, 5))
+            picture = ReviewPicture(frame)
+            picture.page.configure(width=panel_width, height=panel_height)
+            picture.grid(row=1, column=0, sticky="nsew")
+            picture.display(image)
+        buttons = ttk.Frame(dialog)
+        buttons.grid(row=2, column=0, columnspan=2, sticky="ew", padx=margin, pady=(5, 14))
+        buttons.columnconfigure(0, weight=1)
+        ttk.Label(buttons, text="적용한 뒤 글자와 바코드 값을 확인하세요.",
+                  wraplength=max(140, panel_width*2-280)).grid(row=0, column=0, sticky="w")
         accepted = False
 
         def accept() -> None:
@@ -6282,9 +6335,11 @@ class LabelDesignerApp(tk.Tk):
             accepted = True
             dialog.destroy()
 
-        ttk.Button(dialog, text="취소", command=dialog.destroy).grid(row=1, column=0, pady=12)
-        ttk.Button(dialog, text="적용", command=accept).grid(row=1, column=1, pady=12)
+        ttk.Button(buttons, text="적용", command=accept, style="Primary.TButton").grid(row=0, column=1, padx=(8, 6))
+        ttk.Button(buttons, text="취소", command=dialog.destroy, style="Secondary.TButton").grid(row=0, column=2)
         dialog.bind("<Escape>", lambda _event: dialog.destroy())
+        set_initial_window_size(dialog, preferred_width=panel_width*2 + 50, preferred_height=panel_height + 156,
+                                minimum_width=540, minimum_height=330)
         dialog.grab_set()
         self.wait_window(dialog)
         return accepted
@@ -6396,44 +6451,48 @@ class LabelDesignerApp(tk.Tk):
         body.columnconfigure(0, weight=1)
         body.columnconfigure(1, weight=1)
         body.rowconfigure(1, weight=1)
-        ttk.Label(body, text="편집 중인 도안" if then_print else "원본 도안", style="PanelTitle.TLabel").grid(row=0, column=0, sticky="w", pady=(0, 6))
-        ttk.Label(body, text="인쇄할 값 확인" if then_print else "추정 결과 · 미확인 표시", style="PanelTitle.TLabel").grid(row=0, column=1, sticky="w", padx=(14, 0), pady=(0, 6))
-        image_frame = ttk.Frame(body)
-        image_frame.grid(row=1, column=0, sticky="nsew")
-        image_frame.columnconfigure(0, weight=1)
-        image_frame.rowconfigure(0, weight=1)
-        image_label = ttk.Label(image_frame, text="원본 이미지를 찾을 수 없습니다.", anchor="center")
-        image_label.grid(row=0, column=0, sticky="nsew")
-        shown_path = None
+        top_left = ttk.Frame(body)
+        top_left.grid(row=0, column=0, sticky="ew", pady=(0, 6))
+        heading = tk.StringVar(master=dialog)
+        ttk.Label(top_left, textvariable=heading, style="PanelTitle.TLabel").pack(side="left")
+        ttk.Label(body, text="인쇄할 값 확인" if then_print else "추정 결과 · 미확인 표시",
+                  style="PanelTitle.TLabel").grid(row=0, column=1, sticky="w", padx=(14, 0), pady=(0, 6))
+        picture = ReviewPicture(body)
+        picture.grid(row=1, column=0, sticky="nsew")
+        show_original = tk.BooleanVar(master=dialog, value=not then_print)
+        cache_key = None
+        page = None
 
-        def show_current_design() -> None:
-            try:
-                preview = ImageOps.contain(self.render_preview_image(), (455, 440), Image.Resampling.LANCZOS)
-                dialog._review_image = ImageTk.PhotoImage(preview, master=dialog)
-                image_label.configure(image=dialog._review_image, text="")
-            except (OSError, ValueError) as exc:
-                image_label.configure(image="", text=f"도안 미리보기 실패\n{exc}", wraplength=360)
-
-        if then_print:
-            show_current_design()
-
-        def show_source(raw_path: str) -> None:
-            nonlocal shown_path
-            if raw_path == shown_path:
+        def display_selection() -> None:
+            nonlocal cache_key, page
+            if active_key is None:
                 return
-            shown_path = raw_path
-            image_label.configure(image="", text="원본 이미지를 찾을 수 없습니다.")
-            dialog._review_image = None
-            if not raw_path:
+            item = by_id[active_key]
+            path = str(item.get("review_image_path", ""))
+            if not show_original.get() or item.get("review_source") in ("btw", "lafx"):
+                heading.set("편집 중인 도안")
+                try:
+                    picture.display(self.render_preview_image())
+                except (OSError, ValueError) as exc:
+                    picture.display(None, notice=f"도안 미리보기 실패\n{exc}")
                 return
-            image_path = self.base_dir / Path(raw_path)
+            heading.set("원본 도안")
+            if not path:
+                picture.display(None)
+                return
+            angle = item.get("ocr_analysis_rotation", 0)
             try:
-                original = _open_design_image(image_path)
-                preview = ImageOps.contain(_design_image_on_white(original), (460, 500), Image.Resampling.LANCZOS)
-                dialog._review_image = ImageTk.PhotoImage(preview, master=dialog)
-                image_label.configure(image=dialog._review_image, text="")
-            except (OSError, ValueError):
-                pass
+                if cache_key != (path, angle):
+                    original = _design_image_on_white(_open_design_image(self.base_dir / Path(path)))
+                    page = original.rotate(angle, expand=True) if angle else original
+                    cache_key = (path, angle)
+                picture.display(page, item.get("ocr_source_region"))
+            except (OSError, ValueError, Image.DecompressionBombError) as exc:
+                picture.display(None, notice=f"원본을 열 수 없습니다.\n{exc}")
+
+        if any(item.get("review_image_path") for item in candidates):
+            ttk.Checkbutton(top_left, text="원본 대조", variable=show_original,
+                            command=display_selection).pack(side="right")
 
         result_frame = ttk.Frame(body)
         result_frame.grid(row=1, column=1, sticky="nsew", padx=(14, 0))
@@ -6491,10 +6550,19 @@ class LabelDesignerApp(tk.Tk):
             notes = []
             if by_id[active_key].get("ocr_min_confidence", 100) < 70:
                 notes.append("확신도가 낮은 단어가 있습니다. 원본과 대조하세요.")
-            if hint and _has_cyrillic(value):
+            if hint and (_has_cyrillic(value) or "rus" in str(by_id[active_key].get("ocr_language", ""))):
                 notes.append("닮은 문자 구분 · " + " / ".join(hint))
+                if not _has_cyrillic(value) and re.search("[A-Za-z]{3,}", value):
+                    notes.append("영문으로만 읽었습니다. 러시아어 문구인지 확인하세요.")
             if re.search(r"[A-Za-z][Ѐ-ԯ]|[Ѐ-ԯ][A-Za-z]", value):
                 notes.append("한 단어 안에 영문과 키릴 문자가 섞여 있습니다.")
+            current = by_id[active_key]
+            if current.get("source_symbol") in BARCODE_TYPES:
+                original_symbol = BARCODE_TYPES[current["source_symbol"]]
+                chosen = BARCODE_TYPES.get(current.get("barcode_type"), "종류 미확인")
+                notes.append(f"원본 규격 {original_symbol} · 현재 {chosen}")
+            if current.get("source_width_mm"):
+                notes.append(f"바코드 여백 포함 폭 {current['source_width_mm']:g} → {current['width']:g} mm · 배치를 확인하세요.")
             if by_id[active_key].get("source_field_hint") and not by_id[active_key].get("field"):
                 notes.append(f"원본 필드 {by_id[active_key]['source_field_hint']} 미연결 · 표시된 고정값을 확인하세요.")
             scripts.set("\n".join(notes))
@@ -6507,11 +6575,7 @@ class LabelDesignerApp(tk.Tk):
             if selection and selection[0] != active_key:
                 active_key = selection[0]
                 value_var.set(drafts[active_key])
-                row = by_id[active_key]
-                if not then_print and row.get("review_source") in ("lafx", "btw"):
-                    show_current_design()
-                elif not then_print:
-                    show_source(str(row.get("review_image_path", "")))
+                display_selection()
 
         tree.bind("<<TreeviewSelect>>", select_candidate)
 
@@ -6537,7 +6601,7 @@ class LabelDesignerApp(tk.Tk):
                     dialog.destroy()
                     self.open_print_dialog()
                     return
-                show_current_design()
+                display_selection()
             remaining = [item for item in candidates if not item.get("review_confirmed")]
             if remaining:
                 tree.selection_set(str(remaining[0]["id"]))
@@ -9987,7 +10051,7 @@ class LabelDesignerApp(tk.Tk):
             "다른 버전에서 미리보기로 계속할지 묻는 경우, OCR로 추정한 값을 반드시 확인하세요. "
             "수동으로 참고 그림을 보려면 파일 → 가져오기 → 도안 불러오기에서 .btw를 선택하세요. "
             "내장 미리보기가 지원되는 파일은 참고 그림으로 열립니다. 문서의 수식·DB 연결은 자동 이전되지 않습니다.\n\n"
-            "Label Artist-II 도안은 Ctrl+O에서 .lafx를 여세요. 바코드를 두 번 클릭해 종류와 고정값을 확인합니다. 원본 엑셀은 자동 연결되지 않습니다. 지원하지 않는 도안은 원본에서 이미지로 준비하세요.\n\n"
+            "Label Artist-II 2.7 도안은 Ctrl+O에서 .lafx를 여세요. 확인된 규격은 자동으로 표시하고, 종류 미확인 바코드는 두 번 클릭해 규격을 정합니다. 원본 엑셀은 자동 연결되지 않습니다. 지원하지 않는 도안은 원본에서 이미지로 준비하세요.\n\n"
             "용지 크기와 방향을 맞추고 도안 적용 → 인식 값 전체 확인을 누르세요. "
             "텍스트·바코드·엑셀 연결을 확인한 뒤 첫 장을 출력해 실제 스캔값과 비교하세요.",
             parent=self,
@@ -10102,7 +10166,7 @@ class LabelDesignerApp(tk.Tk):
         if source_path == default_path:
             template, recovery_path = ensure_blank_default_template(source_path, self.config_path)
         else:
-            template = _load_editor_document(source_path)
+            template = _load_editor_document(source_path, config_path=self.__dict__.get("config_path"))
             recovery_path = None
         original_template = copy.deepcopy(template)
         template = self._resolve_document_media(template)

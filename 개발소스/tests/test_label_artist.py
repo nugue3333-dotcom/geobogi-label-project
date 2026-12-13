@@ -172,3 +172,62 @@ def test_designer_opens_converted_copy_in_own_tab(tmp_path, monkeypatch):
         assert src.read_bytes() == example()
     finally:
         app.destroy()
+
+def symbol_example(symbol_id=16, symbol_class=1, value="00123456"):
+    """Two independently located codes with variable-length strings between them."""
+    data = bytearray(example())
+    prefix = record(7, "code", "00123", (10, 4, 100, 20), "SKU")
+    start = data.index(prefix) + len(prefix)
+    struct.pack_into("<I", data, start + 40, symbol_id)
+    start += 93 + 3 * len(string()) + 28 + len(string("Arial"))
+    data[start + 18] = symbol_class
+    return bytes(data).replace(string("00123"), string(value))
+
+
+@pytest.mark.parametrize("symbol_id,group,kind,value", [
+    (16, 1, "code128", "00123456"), (7, 0, "code39", "ABC-123"),
+    (24, 4, "code93", "00765"), (13, 7, "ean13", "4006381333931"),
+    (12, 8, "ean8", "96385074"), (30, 5, "upca", "036000291452"),
+])
+def test_both_artist_markers_identify_symbol_without_reconnecting_database(tmp_path, symbol_id, group, kind, value):
+    source = tmp_path / "제품.lafx"
+    data = symbol_example(symbol_id, group, value).replace(string("Arial"), string("가변 글꼴 이름"))
+    source.write_bytes(data)
+    draft = designer._load_editor_document(source)
+    bar, caption = draft["elements"]
+    assert bar["source_symbol"] == bar["barcode_type"] == kind
+    assert bar["text"] == value and caption["text"] == "샘플"
+    assert bar["source_field_hint"] == "SKU" and not bar["field"]
+    assert not bar["review_confirmed"] and not caption["review_confirmed"]
+    assert source.read_bytes() == data
+    assert "path.xlsx" not in str(draft)
+
+
+@pytest.mark.parametrize("symbol_id,group,value", [
+    (16, 0, "00123456"), (7, 1, "AB"), (17, 1, "AB"), (18, 1, "ABC"), (19, 1, "0012"),
+    (89, 255, "0012345678901"), (13, 7, "400638133393"), (13, 7, "4006381333932"),
+    (12, 8, "96385075"), (30, 5, "036000291453"), (7, 0, "abcd"), (16, 1, " 012"),
+    (16, 1, "１２０"), (16, 1, ""), (16, 1, "A" * 80),
+])
+def test_uncertain_or_nonfitting_artist_barcode_remains_blocked(tmp_path, symbol_id, group, value):
+    source = tmp_path / "수동확인.lafx"
+    source.write_bytes(symbol_example(symbol_id, group, value))
+    bar = designer._load_editor_document(source)["elements"][0]
+    assert bar["barcode_type"] == "unconfirmed"
+    assert not bar["review_confirmed"] and not bar["field"]
+
+
+def test_verified_automatic_barcode_only_expands_into_unoccupied_space(tmp_path):
+    source = tmp_path / "확장.lafx"
+    data = symbol_example(value="WIDGET 00000015")
+    source.write_bytes(data)
+    draft = designer._load_editor_document(source)
+    bar = draft["elements"][0]
+    assert bar["barcode_type"] == "code128"
+    assert 0 < bar["source_width_mm"] < bar["width"] <= 50
+    assert bar["x"] >= 0 and bar["x"] + bar["width"] <= 50
+    assert not bar["review_confirmed"]
+    source.write_bytes(data.replace(tx("caption", "샘플", (10, 30, 100, 55)),
+                                    tx("caption", "샘플", (101, 5, 145, 28))))
+    pending = designer._load_editor_document(source)["elements"][0]
+    assert pending["barcode_type"] == "unconfirmed" and pending["width"] == bar["source_width_mm"]

@@ -41,7 +41,9 @@ def verify_analysis(path: Path, preview: Path, engine: Path, language: str, expe
     elements = data["elements"]
     if (len(elements) != 1 or elements[0]["type"] != "text"
             or elements[0]["text"] != expected or elements[0]["review_source"] != "ocr_estimate"
-            or elements[0]["review_confirmed"] is not False):
+            or elements[0]["review_confirmed"] is not False
+            or elements[0].get("ocr_language") != language
+            or len(elements[0].get("ocr_source_region", ())) != 4):
         raise AssertionError(f"Incorrect transcription or unsafe review state: {expected!r} -> {elements!r}")
     with Image.open(preview) as rendered:
         if rendered.convert("L").getextrema()[0] >= 128:
@@ -65,7 +67,8 @@ def verify(target: Path, fixtures: Path) -> None:
         def run(*args):
             subprocess.run([exe, "--base-dir", work, *args], check=True, timeout=90, cwd=work, env=environment)
 
-        for filename in ("test.btw", "test.lafx", "named.btw"):
+        documents = ("test.btw", "test.lafx", "named.btw", "auto.lafx")
+        for filename in documents:
             source = work / ("도안 " + filename)
             shutil.copyfile(fixtures / filename, source)
             original = hashlib.sha256(source.read_bytes()).digest()
@@ -87,7 +90,7 @@ def verify(target: Path, fixtures: Path) -> None:
                 verify_analysis(result, preview, engine, language, expected)
                 passed += 1
             print(f"Installed OCR text + safety + preview verified: {language} ({len(examples)})", flush=True)
-        print(f"INSTALLED_SALES_VERIFIED direct=3 ocr={passed}", flush=True)
+        print(f"INSTALLED_SALES_VERIFIED direct={len(documents)} ocr={passed}", flush=True)
 
 
 if __name__ == "__main__":

@@ -50,6 +50,56 @@ def fit_imported_symbol(draft, label, others, dpi):
     return dict(draft, x=x, y=y, width=new_w, height=new_h)
 
 
+def _complete_gtin(value: str, digits: int) -> bool:
+    if len(value) != digits or not value.isascii() or not value.isdigit():
+        return False
+    # Rightmost digit is the supplied check digit. Do not silently append,
+    # replace or remove it when adapting the original to the encoder.
+    return sum(int(d) * (1 if i % 2 == 0 else 3)
+               for i, d in enumerate(reversed(value))) % 10 == 0
+
+
+def prepare_artist_symbols(template: dict, dpi: int) -> None:
+    """Preserve the stored value. Expand only for validated encoder margins in free space."""
+    from .barcode_engine import BarcodeEncodingError
+
+    for item in template["elements"]:
+        kind = item.get("source_symbol")
+        if not kind:
+            continue
+        value = item["text"]
+        # A missing check digit, an implicit character conversion, and an
+        # empty linked value must be resolved before making a scannable mark.
+        digits = {"ean13": 13, "ean8": 8, "upca": 12, "itf14": 14}.get(kind)
+        invalid = (
+            not value.strip() or not value.isascii() or not value.isprintable()
+            or value.strip() != value
+            or (digits and not _complete_gtin(value, digits))
+            or (kind == "code39" and any(c not in "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ-. $/+%" for c in value))
+        )
+        if invalid:
+            item["barcode_type"] = "unconfirmed"
+            continue
+        try:
+            draft = resolved_symbol(item, kind, value)
+        except BarcodeEncodingError:
+            # Keep the object editable and require an explicit correction;
+            # the print and file-output paths reject unresolved types.
+            item["barcode_type"] = "unconfirmed"
+            continue
+        others = (other for other in template["elements"] if other is not item)
+        try:
+            fitted = fit_imported_symbol(draft, template["label"], others, dpi)
+        except ValueError:
+            # A neighbouring object or paper edge prevents a safe fit. The
+            # manual dialog can revalidate after the layout has been changed.
+            item["barcode_type"] = "unconfirmed"
+            continue
+        if fitted["width"] != item["width"]:
+            fitted["source_width_mm"] = item["width"]
+        item.update(fitted)
+
+
 def review_symbol(app, element, *, then_print=False):
     window = tk.Toplevel(app)
     source = "Label Artist-II" if element.get("review_source") == "lafx" else "BarTender"
@@ -60,13 +110,19 @@ def review_symbol(app, element, *, then_print=False):
     panel = ttk.Frame(window, padding=22)
     panel.pack(fill="both", expand=True)
     hint = element.get("source_field_hint")
-    ttk.Label(panel, text="원본과 같은 바코드 종류를 선택하세요", style="Title.TLabel").pack(anchor="w")
+    known = BARCODE_TYPES.get(element.get("source_symbol"))
+    ttk.Label(panel, text="바코드 종류와 값을 확인하세요" if known else "원본과 같은 바코드 종류를 선택하세요",
+              style="Title.TLabel").pack(anchor="w")
+    reason = (f"원본은 {known}입니다. 값·여백·인쇄 크기를 확인하세요. " if known
+              else "값만으로 종류를 판단할 수 없습니다. ")
     ttk.Label(panel, text=(f"원본 필드 {hint}은 연결되지 않았습니다. " if hint else "")
-              + "값만으로 종류를 판단할 수 없습니다. DB 연결은 확인 후 개체 속성에서 설정하세요.",
+              + reason + "DB 연결은 확인 후 개체 속성에서 설정하세요.",
               wraplength=410).pack(anchor="w", pady=(8, 16))
     choices = {label: key for key, label in BARCODE_TYPES.items()}
     box = ttk.Combobox(panel, values=tuple(choices), state="readonly", width=48, height=14)
     box.pack(fill="x", pady=(0, 12))
+    if known:
+        box.set(known)
     ttk.Label(panel, text="인쇄할 바코드 값").pack(anchor="w")
     val = ttk.Entry(panel)
     val.insert(0, element["text"])

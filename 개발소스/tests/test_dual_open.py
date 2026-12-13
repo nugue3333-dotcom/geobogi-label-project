@@ -230,3 +230,39 @@ def test_encoder_diagnostics_propagate_without_tk_reader_threads(tmp_path, monke
     assert value not in str(caught.value)
     assert "Invalid check digit" in str(caught.value)
     assert not list(tmp_path.iterdir())
+
+
+def test_verified_artist_can_edit_in_normal_dialog_but_not_skip_print_review(tmp_path, monkeypatch):
+    path = tmp_path / "코드 128.LAFX"
+    sample = runpy.run_path(str(Path(__file__).with_name("test_label_artist.py")))["symbol_example"]
+    original = sample(value="WIDGET 00000015")
+    path.write_bytes(original)
+    with pytest.raises(ValueError, match="확인"):
+        designer._resolve_initial_document(path, tmp_path, print_requested=True)
+    app = designer.LabelDesignerApp(tmp_path, initial_template_path=path, register_file_association=False)
+    try:
+        app.update()
+        e = app.elements[0]
+        assert e["barcode_type"] == e["source_symbol"] == "code128"
+        assert not e["review_confirmed"] and not e["field"] and not app.data_source_path
+        app.open_element_editor(e)
+        dialog = app.grab_current()
+        assert dialog.title() == "바코드 속성"
+        button(dialog, "취소").invoke()
+        app.open_print_dialog()
+        review = app.grab_current()
+        app.update()
+        assert review.title() == "Label Artist-II · 인쇄 전 확인"
+        notices = " ".join(str(w.cget("text")) for w in widgets(review) if isinstance(w, ttk.Label))
+        assert "원본 규격" in notices and "바코드 여백 포함 폭" in notices and "SKU 미연결" in notices
+        button(review, "닫기").invoke()
+        assert not e["review_confirmed"] and app.grab_current() is None
+        dest = tmp_path / "편집본.cllabel"
+        monkeypatch.setattr(designer.filedialog, "asksaveasfilename", lambda **kw: str(dest))
+        assert app.save_template_as()
+        saved = designer._load_editor_document(dest)["elements"][0]
+        for key in ("text", "source_symbol", "source_width_mm", "source_field_hint", "review_confirmed"):
+            assert e[key] == saved[key]
+        assert path.read_bytes() == original
+    finally:
+        app.destroy()

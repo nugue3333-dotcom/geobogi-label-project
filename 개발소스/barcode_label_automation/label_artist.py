@@ -19,6 +19,17 @@ TYPES = {4: b"CEntityText", 7: b"CEntityBarcode"}
 CLASS_PREFIX = b"\xff\xff\x01\x00"
 PX_MM = 25.4 / 96
 FORMAT_ERROR = "지원 범위 밖의 LAFX 구조이거나 파일이 손상되었습니다. 원본 파일은 변경되지 않습니다."
+# Two independent fields from Label Artist-II 2.7 records saved with different
+# choices in Barcode Properties. In particular Code128A/B/C are not plain Code128.
+# Only combinations verified against the author's UI are eligible for automatic use.
+SYMBOL_PAIRS = {
+    (16, 1): "code128",
+    (7, 0): "code39",
+    (24, 4): "code93",
+    (13, 7): "ean13",
+    (12, 8): "ean8",
+    (30, 5): "upca",
+}
 CODE_TYPES = {"Code 128": "code128", "Code 39": "code39", "Code 93": "code93",
               "EAN-13": "ean13", "EAN-8": "ean8", "UPC-A": "upca", "ITF-14": "itf14"}
 
@@ -55,6 +66,7 @@ class Item:
     bars_offset: int | None = None
     font: str = ""
     points: float = 10
+    symbol: str = ""
 
     def geometry(self) -> tuple[float, float, float, float]:
         left, top, right, bottom = self.rect
@@ -80,8 +92,12 @@ def _body(data: bytes, pos: int, tag: int) -> tuple[Item, int]:
         return Item(name, "text", value, field, tuple(map(int, rect)), (coords,),
                     font=font, points=points), pos + 16
 
+    # Measure relative to each variable-length record, never to the file.
+    symbol_id, = struct.unpack_from("<I", data, pos + 40)
     pos = _skip_strings(data, pos + 93, 3)
     _, pos = _string(data, pos + 28)
+    symbol_class, = struct.unpack_from("<B", data, pos + 18)
+    symbol = SYMBOL_PAIRS.get((symbol_id, symbol_class), "")
     pos = _skip_strings(data, pos + 59, 2)
     bars = pos + 4
     x1, y1, x2, y2 = struct.unpack_from("<4i", data, bars)
@@ -94,7 +110,7 @@ def _body(data: bytes, pos: int, tag: int) -> tuple[Item, int]:
         caption, pos = _body(data, pos, 4)
         _require(not caption.name)
         offsets.extend(caption.positions)
-    return Item(name, "barcode", value, field, tuple(map(int, rect)), tuple(offsets), bars), pos + 52
+    return Item(name, "barcode", value, field, tuple(map(int, rect)), tuple(offsets), bars, symbol=symbol), pos + 52
 
 
 @dataclass(frozen=True)
@@ -159,7 +175,9 @@ class Label:
                 obj["source_field_hint"] = item.field
                 obj["font_name"] = "Noto Sans CJK KR"
                 if item.kind == "barcode":
-                    obj.update(barcode_type="unconfirmed", align="center")
+                    obj.update(barcode_type=item.symbol or "unconfirmed", align="center")
+                    if item.symbol:
+                        obj["source_symbol"] = item.symbol
             elif item.kind == "barcode":
                 code = symbologies.get(item.name)
                 if code not in CODE_TYPES.values():
@@ -172,7 +190,7 @@ class Label:
 
 def parse(data: bytes) -> Label:
     if not data.startswith(VERSION) or len(data) > MAX_SIZE:
-        raise ValueError("현재는 내부 형식 2.7의 일부 Label Artist-II 문자·바코드 도안만 시험 지원합니다.")
+        raise ValueError("Label Artist-II 내부 형식 2.7의 지원되는 문자·바코드 구조만 열 수 있습니다.")
     try:
         printer, pos = _string(data, 8)
         dpi, = struct.unpack_from("<I", data, pos + 5)

@@ -228,3 +228,88 @@ def test_short_display_keeps_commands_visible_when_form_scrolls(app, kind, comma
             assert 0 <= button.winfo_rootx() - dialog.winfo_rootx() <= dialog.winfo_width() - button.winfo_width()
     press(dialog, "취소")
     assert not app.grab_current()
+
+
+@pytest.mark.parametrize("invalid", [
+    None, {}, (0, .5, 1), (.7, .2, .1, 1), (0, 0, 1, 0), (-.1, 0, .2, 1),
+    (0, 0, 1.2, .9), (0, 0, 1, float("nan")), (True, 0, 1, 1), ("0", 0, 1, 1),
+])
+def test_ocr_never_uses_malformed_source_coordinates(invalid):
+    assert designer.normalized_region(invalid) is None
+
+
+def test_ocr_line_magnifier_uses_original_rotation_not_moved_label_and_survives_save(app, tmp_path, monkeypatch):
+    source = tmp_path / "스캔.png"
+    Image.new("RGB", (180, 900), "white").save(source)
+    region = [.01, .05, .98, .12]
+    for value, area in [("Macca", region), ("LOT 00123", [.1, .7, .4, .87])]:
+        app.add_element("text")
+        app.elements[-1].update(
+            text=value, x=24, y=19, review_source="ocr_estimate", review_confirmed=False,
+            review_image_path=str(source), ocr_analysis_rotation=90,
+            ocr_source_region=area, ocr_language="eng+rus",
+        )
+    dest = tmp_path / "편집.cllabel"
+    monkeypatch.setattr(designer.filedialog, "asksaveasfilename", lambda **kw: str(dest))
+    assert app.save_template_as()
+    saved = designer.load_template_file(dest)["elements"]
+    first, second = saved
+    assert first["ocr_source_region"] == region and first["ocr_analysis_rotation"] == 90
+    assert first["ocr_language"] == "eng+rus"
+    app.open_ocr_review_dialog()
+    dialog = app.grab_current()
+    app.update()
+    picture = next(w for w in children(dialog) if isinstance(w, designer.ReviewPicture))
+    assert picture.image.size == (900, 180) and picture.region == region
+    assert picture.detail.winfo_ismapped() and picture.strip.xview()[1] < 1.0
+    assert any("영문으로만" in str(w.cget("text")) for w in children(dialog) if isinstance(w, ttk.Label))
+    tree = next(w for w in children(dialog) if isinstance(w, ttk.Treeview))
+    tree.selection_set(str(second["id"]))
+    app.update()
+    assert picture.region == second["ocr_source_region"]
+    compare = next(w for w in children(dialog) if isinstance(w, ttk.Checkbutton) and w.cget("text") == "원본 대조")
+    compare.invoke()
+    app.update()
+    assert not picture.detail.winfo_ismapped() and picture.region is None and picture.image is not None
+    compare.invoke()
+    app.update()
+    assert picture.detail.winfo_ismapped() and picture.region == second["ocr_source_region"]
+    press(dialog, "닫기")
+    assert all(not e["review_confirmed"] for e in app.elements)
+
+
+def test_ocr_missing_original_clears_highlight_and_does_not_approve(app, tmp_path):
+    app.add_element("text")
+    app.elements[0].update(review_source="ocr_estimate", review_confirmed=False,
+                           review_image_path=str(tmp_path / "없음.png"), ocr_source_region=[0, 0, 1, 1])
+    app.open_ocr_review_dialog()
+    dialog = app.grab_current()
+    app.update()
+    picture = next(w for w in children(dialog) if isinstance(w, designer.ReviewPicture))
+    assert picture.image is None and picture.region is None and not picture.detail.winfo_ismapped()
+    assert "원본을 열 수 없습니다" in picture.notice
+    press(dialog, "닫기")
+    assert not app.elements[0]["review_confirmed"]
+
+
+def test_comparison_shows_original_but_does_not_print_it_on_cancel(app, tmp_path):
+    source = tmp_path / "검은 그림.png"
+    Image.new("RGB", (128, 64), "black").save(source)
+    assert app._add_design_reference(source)
+    guide, = app.elements
+    output = designer._element("text", "00123", 2, 2, 35, 10)
+    checked = []
+
+    def inspect():
+        window = app.grab_current()
+        try:
+            panes = [child for child in children(window) if isinstance(child, designer.ReviewPicture)]
+            checked.extend([pane.image.convert("L").getextrema() for pane in panes])
+        finally:
+            window.destroy()
+
+    app.after(100, inspect)
+    assert app._confirm_artwork_candidates(app.template["label"], guide, [output]) is False
+    assert len(checked) == 2 and checked[0] == (0, 0) and checked[1][0] < 128
+    assert app.elements == [guide] and guide["printable"] is False
+    assert app.render_preview_image().convert("L").getextrema() == (255, 255)
