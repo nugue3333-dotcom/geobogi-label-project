@@ -148,7 +148,7 @@ def test_structural_import_checks_complete_layout_and_requires_symbol_review(tmp
     assert source.read_bytes() == data
 
 
-def test_intermediate_text_document_opens_without_header_conversion(tmp_path):
+def text24_example():
     version = struct.pack("<II", 2, 4)
     data = version + string("Demo") + bytes(5) + struct.pack("<I", 203) + bytes(3)
     data += string() + string("50.00") + string("40.00") + struct.pack("<4I", 96, 189, 151, 1)
@@ -156,6 +156,11 @@ def test_intermediate_text_document_opens_without_header_conversion(tmp_path):
     data += string("title") + string("ABC007") + bytes(9) + struct.pack("<4d", 19, 20, 130, 60)
     data += string() + bytes(44) + string()*2 + bytes(48) + string("Arial")
     data += struct.pack("<f", 24) + bytes(61) + string("title") + bytes(4) + b"\xff"*4
+    return data
+
+
+def test_intermediate_text_document_opens_without_header_conversion(tmp_path):
+    data = text24_example()
     source = tmp_path / "example.lafx"
     source.write_bytes(data)
     doc = designer._load_editor_document(source)

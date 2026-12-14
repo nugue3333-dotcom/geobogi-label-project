@@ -19,6 +19,7 @@ def generate(target: Path):
         "auto.lafx": artist["symbol_example"](),
         "guide.lafx": artist["flagged_example"](1, excluded=True),
         "logo23.lafx": pictures["picture_example"](3),
+        "text24.lafx": pictures["text24_example"](),
         "logo27.lafx": pictures["picture_example"](7),
     }
     pictures["make_bitmap"](target / "logo.bmp")

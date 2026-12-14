@@ -67,7 +67,7 @@ def verify(target: Path, fixtures: Path) -> None:
         def run(*args):
             subprocess.run([exe, "--base-dir", work, *args], check=True, timeout=90, cwd=work, env=environment)
 
-        documents = ("test.btw", "test.lafx", "named.btw", "auto.lafx", "guide.lafx", "logo23.lafx", "logo27.lafx")
+        documents = ("test.btw", "test.lafx", "named.btw", "auto.lafx", "guide.lafx", "logo23.lafx", "text24.lafx", "logo27.lafx")
         logo = work / "logo.bmp"
         shutil.copyfile(fixtures / "logo.bmp", logo)
         original_logo = logo.read_bytes()

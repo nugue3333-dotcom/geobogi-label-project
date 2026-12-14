@@ -56,7 +56,7 @@ jobs:
           if-no-files-found: error
           compression-level: 0
       - name: Check direct editing on synthetic LAFX and BTW archives
-        if: github.ref == 'refs/heads/release/chaeumlab-dual-open' || github.ref == 'refs/heads/release/chaeumlab-v1.00-direct-ocr'
+        if: github.ref == 'refs/heads/release/chaeumlab-dual-open' || github.ref == 'refs/heads/release/chaeumlab-v1.00-direct-ocr' || github.ref == 'refs/heads/release/chaeumlab-v1.00-lafx'
         timeout-minutes: 5
         run: |
           python -m pytest -q tests/test_dual_open.py tests/test_label_artist.py tests/test_artist_picture.py tests/test_bartender_document.py tests/test_bartender_preview.py tests/test_barcode_engine.py tests/test_label_designer_app.py::test_designer_prints_every_exposed_barcode_type_as_full_size_bitmap
@@ -65,7 +65,7 @@ jobs:
           Copy-Item ./dist/라벨디자이너.exe ./pilot/ChaeumLAB-Direct.exe
           python -m scripts.make_foreign_examples pilot
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          foreach ($file in @('test.btw', 'test.lafx', 'named.btw', 'auto.lafx', 'guide.lafx', 'logo23.lafx', 'logo27.lafx')) {
+          foreach ($file in @('test.btw', 'test.lafx', 'named.btw', 'auto.lafx', 'guide.lafx', 'logo23.lafx', 'text24.lafx', 'logo27.lafx')) {
             foreach ($mode in @('--smoke-test', '--ui-smoke-test')) {
               $check = Start-Process -FilePath ./pilot/ChaeumLAB-Direct.exe -WorkingDirectory ./pilot -ArgumentList "$mode $file" -PassThru -Wait
               if ($check.ExitCode -ne 0) { throw "Direct open failed ($mode $file)" }
@@ -74,7 +74,7 @@ jobs:
           python -m scripts.check_direct_barcodes pilot/barcodes.json
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v4
-        if: github.ref == 'refs/heads/release/chaeumlab-dual-open' || github.ref == 'refs/heads/release/chaeumlab-v1.00-direct-ocr'
+        if: github.ref == 'refs/heads/release/chaeumlab-dual-open' || github.ref == 'refs/heads/release/chaeumlab-v1.00-direct-ocr' || github.ref == 'refs/heads/release/chaeumlab-v1.00-lafx'
         with:
           name: ChaeumLAB-Direct-Designer
           path: |
@@ -126,7 +126,7 @@ jobs:
             Pop-Location
           }
       - name: Assemble isolated installer acceptance files
-        if: github.ref == 'refs/heads/release/chaeumlab-v1.00-direct-ocr'
+        if: github.ref == 'refs/heads/release/chaeumlab-v1.00-direct-ocr' || github.ref == 'refs/heads/release/chaeumlab-v1.00-lafx'
         run: |
           $target = Join-Path $env:RUNNER_TEMP "ChaeumLAB-OCR-check"
           $qa = New-Item -ItemType Directory -Path installer/acceptance
@@ -139,19 +139,19 @@ jobs:
             throw "Installed EXE changed"
           }
       - uses: actions/upload-artifact@v4
-        if: github.ref == 'refs/heads/release/chaeumlab-v1.00-direct-ocr'
+        if: github.ref == 'refs/heads/release/chaeumlab-v1.00-direct-ocr' || github.ref == 'refs/heads/release/chaeumlab-v1.00-lafx'
         with:
           name: Installed-OCR-acceptance
           path: 개발소스/installer/acceptance/
           if-no-files-found: error
       - name: Read original files and verify 21 OCR transcriptions in installed EXE
-        if: github.ref == 'refs/heads/release/chaeumlab-v1.00-direct-ocr'
+        if: github.ref == 'refs/heads/release/chaeumlab-v1.00-direct-ocr' || github.ref == 'refs/heads/release/chaeumlab-v1.00-lafx'
         timeout-minutes: 10
         run: |
           python scripts/check_installed_sales.py "$env:RUNNER_TEMP/ChaeumLAB-OCR-check" pilot
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Check OCR editor cancellation, review, corrections and saved document with installed assets
-        if: github.ref == 'refs/heads/release/chaeumlab-v1.00-direct-ocr'
+        if: github.ref == 'refs/heads/release/chaeumlab-v1.00-direct-ocr' || github.ref == 'refs/heads/release/chaeumlab-v1.00-lafx'
         timeout-minutes: 3
         run: python scripts/check_ocr_editor_flow.py "$env:RUNNER_TEMP/ChaeumLAB-OCR-check"
       - name: Verify installed advanced editor exits successfully
@@ -192,7 +192,7 @@ jobs:
             Set-Content -Encoding utf8 (Join-Path $bundle 'SHA256.txt')
           "CHAEUM_TEST_INSTALL_DIR=$target" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
       - name: Check all six baseline, customer and installed executables
-        if: github.ref == 'refs/heads/release/chaeumlab-v1.00-direct-ocr'
+        if: github.ref == 'refs/heads/release/chaeumlab-v1.00-direct-ocr' || github.ref == 'refs/heads/release/chaeumlab-v1.00-lafx'
         run: |
           $target = Join-Path $env:RUNNER_TEMP "ChaeumLAB-OCR-check"
           $deployment = New-Item -ItemType Directory -Path "../고객배포_v1.00_$env:GITHUB_RUN_ID"
@@ -246,6 +246,12 @@ jobs:
           python -m pip install pytest-timeout pypdf
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python scripts/verify_release_tests.py --output-dir "$env:RUNNER_TEMP/next-regression" --test-timeout 40
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Windows-summary
+          path: ${{ runner.temp }}/next-regression/result.json
+          if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         if: always()
         with:
