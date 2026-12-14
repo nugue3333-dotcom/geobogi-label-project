@@ -122,3 +122,62 @@ def test_corrupt_external_or_saved_artwork_cannot_print(tmp_path, bad):
         designer._load_editor_document(label)
     with pytest.raises(ValueError):
         decode_picture(bad.decode("ascii"))
+
+
+def variant(minor, layout):
+    # Synthetic fallback probes, not vendor-authored evidence for these releases.
+    return picture_example(layout).replace(struct.pack("<II", 2, layout), struct.pack("<II", 2, minor))
+
+
+@pytest.mark.parametrize("minor", [1, 2, 4, 5, 6, 8, 10])
+@pytest.mark.parametrize("layout", [3, 7])
+def test_structural_import_checks_complete_layout_and_requires_symbol_review(tmp_path, minor, layout):
+    source = tmp_path / "원본.lafx"
+    data = variant(minor, layout)
+    source.write_bytes(data)
+    make_bitmap(tmp_path / "logo.bmp")
+    doc = artist.read_label(source)
+    text, code, picture = designer._load_editor_document(source)["elements"]
+    assert text["text"] == "유기농 비누" and not text["review_confirmed"]
+    assert code["text"] == "00012345" and code["barcode_type"] == "unconfirmed"
+    assert not code["review_confirmed"] and "source_symbol" not in code
+    assert picture["artist_picture_png"]
+    with pytest.raises(ValueError, match="cllabel"):
+        artist.save_copy(doc, tmp_path / "copy.lafx")
+    assert not (tmp_path / "copy.lafx").exists()
+    assert source.read_bytes() == data
+
+
+def test_intermediate_text_document_opens_without_header_conversion(tmp_path):
+    version = struct.pack("<II", 2, 4)
+    data = version + string("Demo") + bytes(5) + struct.pack("<I", 203) + bytes(3)
+    data += string() + string("50.00") + string("40.00") + struct.pack("<4I", 96, 189, 151, 1)
+    data += struct.pack("<IHHH", 4, 65535, 1, 11) + b"CEntityText" + struct.pack("<I", 4) + version
+    data += string("title") + string("ABC007") + bytes(9) + struct.pack("<4d", 19, 20, 130, 60)
+    data += string() + bytes(44) + string()*2 + bytes(48) + string("Arial")
+    data += struct.pack("<f", 24) + bytes(61) + string("title") + bytes(4) + b"\xff"*4
+    source = tmp_path / "example.lafx"
+    source.write_bytes(data)
+    doc = designer._load_editor_document(source)
+    item, = doc["elements"]
+    assert doc["label"]["width_mm"] == 50 and doc["label"]["height_mm"] == 40
+    assert item["text"] == "ABC007" and item["font_size"] == 24
+    assert item["x"] == round(19 * 25.4 / 96, 2)
+    assert source.read_bytes() == data
+
+
+@pytest.mark.parametrize("change", [
+    lambda b: b[:-1], lambda b: b + b"X", lambda b: b[:4] + struct.pack("<I", 5) + b[8:],
+    lambda b: b.replace(struct.pack("<II", 2, 4), struct.pack("<II", 3, 4)),
+    lambda b: b[:b.index(b"CEntityBarcode")] + variant(4, 7)[variant(4, 7).index(b"CEntityBarcode"):],
+])
+def test_structure_detection_never_returns_partial_or_mixed_document(change):
+    with pytest.raises(ValueError):
+        artist.parse(change(variant(4, 3)))
+
+
+def test_ambiguous_layout_is_rejected(monkeypatch):
+    label = artist.parse(picture_example(3))
+    monkeypatch.setattr(artist, "_parse_layout", lambda data, legacy: label)
+    with pytest.raises(ValueError, match="두 가지"):
+        artist.parse(variant(4, 3))

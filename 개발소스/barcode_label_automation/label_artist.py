@@ -1,6 +1,6 @@
 """Limited offline import of Label Artist-II documents.
 
-The structural parser handles a subset of 2.3/2.7 labels. It never executes
+Two bounded record layouts are supported. New 2.x variants must match exactly one. It never executes
 vendor code or reconnects a database. A directly opened document can include
 one verified bitmap supplied alongside the label. Stored directories are ignored.
 Native edits translate known coordinate fields in an immutable source image.
@@ -78,9 +78,8 @@ class Item:
         return tuple(round(v * PX_MM, 2) for v in (left, top, right - left, bottom - top))
 
 
-def _body(data: bytes, pos: int, tag: int, *, caption: bool = False) -> tuple[Item, int]:
+def _body(data: bytes, pos: int, tag: int, *, legacy: bool, caption: bool = False) -> tuple[Item, int]:
     version = data[:8]
-    legacy = version == LEGACY
     _require(data[pos:pos + 12] == struct.pack("<I", tag) + version)
     name, pos = _string(data, pos + 12)
     value, pos = _string(data, pos)
@@ -126,7 +125,7 @@ def _body(data: bytes, pos: int, tag: int, *, caption: bool = False) -> tuple[It
     _, pos = _string(data, pos + 28)
     symbol_class, = struct.unpack_from("<B", data, pos + 18)
     symbol = SYMBOL_PAIRS.get((symbol_id, symbol_class), "")
-    if legacy and symbol != "code128":
+    if version not in (VERSION, LEGACY) or (legacy and symbol != "code128"):
         symbol = ""
     pos = _skip_strings(data, pos + 59, 2)
     bars = pos + 4
@@ -137,7 +136,7 @@ def _body(data: bytes, pos: int, tag: int, *, caption: bool = False) -> tuple[It
     pos = bars + 20
     offsets = [coords]
     for _ in range(2):
-        child, pos = _body(data, pos, 4, caption=True)
+        child, pos = _body(data, pos, 4, legacy=legacy, caption=True)
         _require(not child.name)
         if child.rect[:2] != (-1, -1):
             offsets.extend(child.positions)
@@ -233,54 +232,81 @@ class Label:
 
 
 def parse(data: bytes) -> Label:
-    if data[:8] not in (VERSION, LEGACY) or len(data) > MAX_SIZE:
-        raise ValueError("Label Artist-II 내부 형식 2.3·2.7의 지원되는 문자·바코드·BMP 구조만 열 수 있습니다.")
-    try:
-        printer, pos = _string(data, 8)
-        dpi, = struct.unpack_from("<I", data, pos + 5)
-        _require(bool(printer) and 100 <= dpi <= 1200)
-        _, pos = _string(data, pos + 12)
-        width, pos = _string(data, pos)
-        height, pos = _string(data, pos)
-        for size in (width, height):
-            _require(bool(re.fullmatch(r"[0-9]{1,4}(?:[.][0-9]{1,3})?", size)) and 1 <= float(size) <= 1000)
-        # The database section is opaque and never executed. Its suffix stores
-        # the design resolution and label extents followed by the object count.
-        # Earlier headers can contain the same four bytes in printer settings.
-        marker = re.search(rb"\xff\xff\x01\x00..CEntity", data[pos:], flags=re.S)
-        _require(marker is not None)
-        first = pos + marker.start()
-        _require(first >= pos + 20)
-        scale, w, h, count = struct.unpack_from("<4I", data, first - 20)
-        _require(scale == 96 and w == round(float(width) / PX_MM)
-                 and h == round(float(height) / PX_MM) and 1 <= count <= 128)
-        pos = first - 4
-        items: list[Item] = []
-        classes: dict[int, int] = {}
-        for i in range(count):
-            tag, = struct.unpack_from("<I", data, pos)
-            _require(tag in TYPES)
-            pos += 4
-            if data[pos:pos + 4] == CLASS_PREFIX:
-                length, = struct.unpack_from("<H", data, pos + 4)
-                _require(data[pos + 6:pos + 6 + length] == TYPES[tag])
-                classes[0x8001 + i + len(classes)] = tag
-                pos += 6 + length
-            else:
-                ref, = struct.unpack_from("<H", data, pos)
-                _require(classes.get(ref) == tag)
-                pos += 2
-            item, pos = _body(data, pos, tag)
-            _require(bool(item.name.strip()) and not any(old.name == item.name for old in items))
-            items.append(item)
-        _require(pos == len(data))
-        _require(sum(bool(i.picture) for i in items) <= 1)
-        _require(any(i.kind in ("text", "barcode") for i in items))
-        label = Label(data, printer, dpi, float(width), float(height), tuple(items))
-        _require(all(label._inside(o.rect) for o in items))
-        return label
-    except (UnicodeError, struct.error, IndexError, ValueError) as exc:
-        raise ValueError(FORMAT_ERROR) from exc
+    if len(data) > MAX_SIZE:
+        raise ValueError("LAFX 파일이 2 MiB 제한을 초과합니다.")
+    if len(data) < 8:
+        raise ValueError("LAFX 머리글이 잘렸습니다. 원본 파일을 확인하세요.")
+    major, minor = struct.unpack_from("<II", data)
+    if major != 2:
+        raise ValueError(f"지원하지 않는 LAFX 머리글입니다 ({major}.{minor}). Label Artist-II 2.x 파일을 확인하세요.")
+    # A byte offset is never chosen independently for each object. The entire
+    # document, including nested barcode captions, must agree on a layout.
+    layouts = {LEGACY: (True,), VERSION: (False,)}.get(data[:8], (True, False))
+    matches = []
+    errors = []
+    for legacy in layouts:
+        try:
+            matches.append(_parse_layout(data, legacy))
+        except (ValueError, struct.error, IndexError) as exc:
+            errors.append(exc)
+    if not matches:
+        reason = next((str(e) for e in errors if isinstance(e, _UnsupportedObject)), None)
+        raise ValueError(f"LAFX 2.{minor} · {reason or FORMAT_ERROR} "
+                         "원본 앱에서 개체 종류를 확인하거나 이미지로 내보내 OCR을 이용하세요.") from errors[0]
+    if len(matches) != 1:
+        raise ValueError(f"LAFX 2.{minor} · 두 가지 구조로 읽혀 개체 위치를 확정할 수 없습니다.")
+    return matches[0]
+
+
+class _UnsupportedObject(ValueError):
+    pass
+
+
+def _parse_layout(data: bytes, legacy: bool) -> Label:
+    printer, pos = _string(data, 8)
+    dpi, = struct.unpack_from("<I", data, pos + 5)
+    _require(bool(printer) and 100 <= dpi <= 1200)
+    _, pos = _string(data, pos + 12)
+    width, pos = _string(data, pos)
+    height, pos = _string(data, pos)
+    for size in (width, height):
+        _require(bool(re.fullmatch(r"[0-9]{1,4}(?:[.][0-9]{1,3})?", size)) and 1 <= float(size) <= 1000)
+    # The database section is opaque and never executed. Its suffix stores
+    # the design resolution and label extents followed by the object count.
+    # Earlier headers can contain the same four bytes in printer settings.
+    marker = re.search(rb"\xff\xff\x01\x00..CEntity", data[pos:], flags=re.S)
+    _require(marker is not None)
+    first = pos + marker.start()
+    _require(first >= pos + 20)
+    scale, w, h, count = struct.unpack_from("<4I", data, first - 20)
+    _require(scale == 96 and w == round(float(width) / PX_MM)
+             and h == round(float(height) / PX_MM) and 1 <= count <= 128)
+    pos = first - 4
+    items: list[Item] = []
+    classes: dict[int, int] = {}
+    for i in range(count):
+        tag, = struct.unpack_from("<I", data, pos)
+        if tag not in TYPES:
+            raise _UnsupportedObject(f"{i+1}번째 개체 종류({tag})를 지원하지 않습니다.")
+        pos += 4
+        if data[pos:pos + 4] == CLASS_PREFIX:
+            length, = struct.unpack_from("<H", data, pos + 4)
+            _require(data[pos + 6:pos + 6 + length] == TYPES[tag])
+            classes[0x8001 + i + len(classes)] = tag
+            pos += 6 + length
+        else:
+            ref, = struct.unpack_from("<H", data, pos)
+            _require(classes.get(ref) == tag)
+            pos += 2
+        item, pos = _body(data, pos, tag, legacy=legacy)
+        _require(bool(item.name.strip()) and not any(old.name == item.name for old in items))
+        items.append(item)
+    _require(pos == len(data))
+    _require(sum(bool(i.picture) for i in items) <= 1)
+    _require(any(i.kind in ("text", "barcode") for i in items))
+    label = Label(data, printer, dpi, float(width), float(height), tuple(items))
+    _require(all(label._inside(o.rect) for o in items))
+    return label
 
 
 def read_label(path: Path) -> Label:
@@ -296,6 +322,8 @@ def save_copy(label: Label, destination: Path, *, codes: dict[str, str] | None =
     if destination.suffix.lower() != extension:
         raise ValueError(f"{extension} 확장자로 저장하세요.")
     if native:
+        if label.data[:8] not in (VERSION, LEGACY):
+            raise ValueError("구조 판별로 연 도안은 채움랩 사본(.cllabel)으로 저장하세요.")
         _require(parse(label.data) == label)
         payload = label.data
     else:
