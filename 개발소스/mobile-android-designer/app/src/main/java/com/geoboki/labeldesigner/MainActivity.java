@@ -36,6 +36,7 @@ import java.util.List;
 import java.util.Map;
 
 public class MainActivity extends Activity {
+    private static final int OPEN_OCR = 1005;
     private static final int OPEN_TEMPLATE = 1001;
     private static final int SAVE_TEMPLATE = 1002;
     private static final int OPEN_XLSX = 1004;
@@ -116,7 +117,16 @@ public class MainActivity extends Activity {
         hero.setBackground(gradient(COLOR_PRIMARY, Color.rgb(45, 91, 72), dp(10)));
         if (Build.VERSION.SDK_INT >= 21) hero.setElevation(dp(2));
         TextView title = text("채움LAB 모바일 라벨", 20, Color.WHITE, true);
-        hero.addView(title);
+        Intent ocr = new Intent().setClassName(this, "com.geoboki.labeldesigner.OcrActivity");
+        if (ocr.resolveActivityInfo(getPackageManager(), 0) != null) {
+            LinearLayout header = new LinearLayout(this);
+            header.setGravity(Gravity.CENTER_VERTICAL);
+            header.addView(title, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+            header.addView(actionButton("사진 OCR", false, v -> startActivityForResult(ocr, OPEN_OCR)));
+            hero.addView(header);
+        } else {
+            hero.addView(title);
+        }
         statusText = text("빈 템플릿입니다. 객체를 추가하거나 파일을 불러오세요.", 11, Color.rgb(226, 245, 232), false);
         statusText.setPadding(0, dp(5), 0, 0);
         hero.addView(statusText);
@@ -436,6 +446,12 @@ public class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == OPEN_OCR) {
+            if (resultCode == RESULT_OK && data != null && data.getStringExtra("line") != null) {
+                showInputDialog("원본과 글자·숫자를 확인하세요", data.getStringExtra("line"), canvasView::addText);
+            }
+            return;
+        }
         if (resultCode != RESULT_OK || data == null || data.getData() == null) return;
         Uri uri = data.getData();
         try {

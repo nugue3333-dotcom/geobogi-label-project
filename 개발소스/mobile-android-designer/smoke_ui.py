@@ -24,3 +24,19 @@ for label in ["객체 추가", "텍스트", "취소", "객체 추가", "박스",
     tap(label)
 assert any(n.get("text") == "객체 추가" for n in ui().iter("node"))
 print("EDITOR_CANCEL_OK")
+
+tap("사진 OCR")
+tap("예제 인식")
+for attempt in range(10):
+    tree = ui()
+    lines = [n.get("text") for n in tree.iter("node") if "00123" in n.get("text", "")]
+    if lines:
+        break
+else:
+    raise AssertionError("OCR digits missing")
+tap(lines[0])
+assert any("00123" in n.get("text", "") and n.get("class") == "android.widget.EditText" for n in ui().iter("node"))
+tap("추가")
+tap("DB / CSV")
+assert any("엑셀 가져오기" in n.get("text", "") for n in ui().iter("node"))
+print("OCR_TO_EDITOR_OK")

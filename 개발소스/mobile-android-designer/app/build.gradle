@@ -27,3 +27,8 @@ android {
         targetCompatibility JavaVersion.VERSION_17
     }
 }
+
+dependencies {
+    debugImplementation "androidx.core:core:1.13.1"
+    debugImplementation "com.google.mlkit:text-recognition-korean:16.0.1"
+}
