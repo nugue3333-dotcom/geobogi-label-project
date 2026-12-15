@@ -53,11 +53,18 @@ final class TemplateJson {
         template.widthMm = (float) (label == null ? root.optDouble("width_mm", 58) : label.optDouble("width_mm", 58));
         template.heightMm = (float) (label == null ? root.optDouble("height_mm", 40) : label.optDouble("height_mm", 40));
         JSONArray elements = root.optJSONArray("elements");
+        if (elements == null || elements.length() > 500 || root.optInt("version",1) != 1)
+            throw new JSONException("버전 1의 라벨 파일을 선택하세요. 객체는 최대 500개입니다.");
+        if (!(template.widthMm >= 10 && template.widthMm <= 300 && template.heightMm >= 10 && template.heightMm <= 300))
+            throw new JSONException("라벨 크기는 10~300mm 범위여야 합니다.");
         if (elements != null) {
             for (int i = 0; i < elements.length(); i++) {
                 JSONObject item = elements.getJSONObject(i);
                 String sourceType = item.optString("type", "text");
                 String type = normalizeType(sourceType, item.optString("barcode_type"));
+                if (LabelElement.TYPE_BARCODE.equals(type) && !item.optString("barcode_type","code128").equalsIgnoreCase("code128"))
+                    throw new JSONException("지원하지 않는 바코드입니다. Code128과 QR만 지원합니다.");
+                if (item.optBoolean("reverse",false)) throw new JSONException("반전 객체는 PC에서 확인하세요.");
                 String text = item.has("text") ? item.optString("text") : item.optString("value");
                 String field = item.optString("field");
                 if (text.isEmpty() && !field.isEmpty()) text = "{{" + field + "}}";
@@ -114,6 +121,6 @@ final class TemplateJson {
         if (LabelElement.TYPE_TEXT.equals(type) || LabelElement.TYPE_BARCODE.equals(type)
                 || LabelElement.TYPE_QR.equals(type) || LabelElement.TYPE_BOX.equals(type)
                 || LabelElement.TYPE_LINE.equals(type)) return type;
-        return LabelElement.TYPE_TEXT;
+        throw new IllegalArgumentException("모바일에서 지원하지 않는 객체입니다: " + type);
     }
 }

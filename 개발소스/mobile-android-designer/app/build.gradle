@@ -29,6 +29,7 @@ android {
 }
 
 dependencies {
+    debugImplementation platform("org.jetbrains.kotlin:kotlin-bom:1.9.24")
     debugImplementation "androidx.core:core:1.13.1"
     debugImplementation "com.google.mlkit:text-recognition-korean:16.0.1"
 }

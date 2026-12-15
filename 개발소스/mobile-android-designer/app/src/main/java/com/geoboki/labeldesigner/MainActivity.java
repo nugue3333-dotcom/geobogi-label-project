@@ -176,12 +176,18 @@ public class MainActivity extends Activity {
     }
 
     private void showFileMenu() {
-        String[] items = {"새 빈 템플릿", "JSON 템플릿 저장", "JSON 템플릿 불러오기"};
+        String[] items = {"새 빈 템플릿", "JSON 템플릿 저장", "PC 도안 열기 (.cllabel / .json)", "PC 예제 열기"};
         new AlertDialog.Builder(this).setTitle("파일")
                 .setItems(items, (d, which) -> {
                     if (which == 0) confirmNewTemplate();
                     else if (which == 1) createDocument("application/json", "chaeumlab-label.json", SAVE_TEMPLATE);
-                    else openDocument("application/json", OPEN_TEMPLATE);
+                    else if (which == 2) openDocument("*/*", OPEN_TEMPLATE);
+                    else {
+                        try (InputStream sample = getResources().openRawResource(
+                                getResources().getIdentifier("pc_sample", "raw", getPackageName()))) {
+                            previewImport(TemplateJson.decode(readStream(sample)));
+                        } catch (Exception ex) { showError("예제 불러오기 실패: " + safeMessage(ex)); }
+                    }
                 }).show();
     }
 
@@ -459,8 +465,7 @@ public class MainActivity extends Activity {
                 writeText(uri, TemplateJson.encode(canvasView.template()));
                 setStatus("JSON 템플릿을 저장했습니다.", false);
             } else if (requestCode == OPEN_TEMPLATE) {
-                canvasView.loadTemplate(TemplateJson.decode(readText(uri)));
-                setStatus("JSON 템플릿을 불러왔습니다.", false);
+                previewImport(TemplateJson.decode(readText(uri)));
             } else if (requestCode == OPEN_XLSX) {
                 openWorkbook(uri);
             } else if (requestCode == OPEN_CSV) {
@@ -472,6 +477,19 @@ public class MainActivity extends Activity {
                 showRowPicker();
             }
         } catch (Exception ex) { showError("파일 처리 실패: " + safeMessage(ex)); }
+    }
+
+    private void previewImport(LabelTemplate imported) {
+        String summary = format(imported.widthMm) + " × " + format(imported.heightMm) + " mm · 객체 "
+                + imported.elements.size() + "개";
+        new AlertDialog.Builder(this).setTitle("도안 불러오기")
+                .setMessage(summary + "\n현재 편집 내용과 선택 행이 초기화됩니다. PC 글꼴·정렬은 달라질 수 있습니다. 원본은 유지됩니다.")
+                .setNegativeButton("취소", null).setPositiveButton("불러오기", (d,w) -> {
+                    canvasView.loadTemplate(imported);
+                    selectedRow.clear();
+                    dataStatus.setText(csvTable == null ? "DB 연결 안 됨" : sourceName + " 연결됨 | 출력 행 미선택");
+                    setStatus("도안을 불러왔습니다. " + summary, false);
+                }).show();
     }
 
     private void openWorkbook(Uri uri) {
@@ -511,13 +529,22 @@ public class MainActivity extends Activity {
     }
 
     private String readText(Uri uri) throws IOException {
-        try (InputStream stream = getContentResolver().openInputStream(uri);
-             BufferedReader reader = new BufferedReader(new InputStreamReader(stream, StandardCharsets.UTF_8))) {
-            StringBuilder result = new StringBuilder();
-            String line;
-            while ((line = reader.readLine()) != null) result.append(line).append('\n');
-            return result.toString();
+        try (InputStream stream = getContentResolver().openInputStream(uri)) {
+            return readStream(stream);
         }
+    }
+
+    private String readStream(InputStream stream) throws IOException {
+        if (stream == null) throw new IOException("파일을 열 수 없습니다.");
+        InputStreamReader reader = new InputStreamReader(stream, StandardCharsets.UTF_8.newDecoder());
+        char[] chunk = new char[4096];
+        int count;
+        StringBuilder result = new StringBuilder();
+        while ((count = reader.read(chunk)) != -1) {
+            if (result.length() + count > 1024 * 1024) throw new IOException("100만 자 이내의 파일을 선택하세요.");
+            result.append(chunk, 0, count);
+        }
+        return result.toString();
     }
 
     private void writeText(Uri uri, String content) throws IOException {
