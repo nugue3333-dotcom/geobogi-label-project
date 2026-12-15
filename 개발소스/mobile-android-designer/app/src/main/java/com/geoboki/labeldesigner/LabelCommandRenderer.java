@@ -32,6 +32,7 @@ final class LabelCommandRenderer {
             if (LabelElement.TYPE_BOX.equals(item.type) || LabelElement.TYPE_LINE.equals(item.type)) continue;
             String value = item.value;
             if (value == null || value.trim().isEmpty()) throw new IllegalArgumentException("출력할 값이 비어 있습니다.");
+            rejectUnresolvedField(value, "라벨 객체");
             if (!value.equals(value.trim()) || value.matches("(?s).*\\p{Cc}.*"))
                 throw new IllegalArgumentException("줄바꿈, 제어 문자와 앞뒤 공백을 제거하세요.");
             if ((PrinterSettings.BRAND_TSC.equals(settings.brand) && value.contains("\""))
