@@ -26,8 +26,31 @@ jobs:
           app=/tmp/build/Build/Products/Debug-iphonesimulator/GeobogiLabelMobile.app
           xcrun simctl install "$device" "$app"
           xcrun simctl launch "$device" kr.chaeumlab.labelmobile -AppleLanguages '(ko)' -AppleLocale ko_KR
-          sleep 8
-          xcrun simctl io "$device" screenshot iphone.png
+          # The launcher may still show a blank launch screen after simctl returns.
+          cat >/tmp/ready.swift <<'SWIFT'
+          import AppKit
+          guard let picture = NSImage(contentsOfFile:"iphone.png"),
+                let buffer = picture.tiffRepresentation,
+                let pixels = NSBitmapImageRep(data:buffer) else { exit(2) }
+          var blue = 0, ink = 0
+          for j in 10..<90 {
+              for i in 1..<99 {
+                  if let color = pixels.colorAt(x:i*pixels.pixelsWide/100,y:j*pixels.pixelsHigh/100)?.usingColorSpace(.sRGB) {
+                      if color.blueComponent - color.redComponent > 0.08 { blue += 1 }
+                      if color.blueComponent < 0.55 { ink += 1 }
+                  }
+              }
+          }
+          print("Workspace samples",blue,"ink",ink)
+          exit(blue > 350 && ink > 5 ? 0 : 1)
+          SWIFT
+          swiftc /tmp/ready.swift -o /tmp/ready
+          for attempt in {1..15}; do
+            sleep 4
+            xcrun simctl io "$device" screenshot iphone.png
+            if /tmp/ready; then break; fi
+          done
+          /tmp/ready
           xcrun simctl terminate "$device" kr.chaeumlab.labelmobile
           ditto -c -k --keepParent "$app" Simulator.zip
       - uses: actions/upload-artifact@v4
