@@ -124,7 +124,8 @@ public final class OcrActivity extends Activity {
                     Bitmap bitmap = image.getBitmapInternal();
                     if (bitmap == null) throw new java.io.IOException("사진 오류");
                     String text = RussianOcr.read(getApplicationContext(), bitmap, language == 4);
-                    runOnUiThread(() -> showLines(text));
+                    String alternative = language == 4 ? RussianOcr.read(getApplicationContext(), bitmap, false) : null;
+                    runOnUiThread(() -> showLines(text, alternative));
                 } catch (Exception | LinkageError ex) {
                     runOnUiThread(() -> fail("러시아어 인식에 실패했습니다. 기기 저장 공간과 사진을 확인하세요."));
                 }
@@ -139,22 +140,24 @@ public final class OcrActivity extends Activity {
             client.close();
             if (isFinishing() || isDestroyed()) return;
             if (!task.isSuccessful()) { fail("문자 인식에 실패했습니다. 더 선명한 사진으로 시도하세요."); return; }
-            showLines(task.getResult().getText());
+            showLines(task.getResult().getText(), null);
         });
     }
 
-    private void showLines(String result) {
-            if (isFinishing() || isDestroyed()) return;
-            if (result == null) { fail("글자를 찾지 못했습니다."); return; }
-            ArrayList<String> lines = new ArrayList<>();
-            for (String line : result.split("\\r?\\n"))
-                if (!line.trim().isEmpty()) lines.add(line.trim());
-            if (lines.isEmpty()) { fail("글자를 찾지 못했습니다. 글자에 가까이 다가가 다시 촬영하세요."); return; }
-            new AlertDialog.Builder(this).setTitle("라벨에 넣을 한 줄 선택")
-                    .setItems(lines.toArray(new String[0]), (d,i) -> {
-                        setResult(RESULT_OK,new Intent().putExtra("line",lines.get(i)));
-                        finish();
-                    }).setNegativeButton("취소",(d,w) -> finish()).setOnCancelListener(d -> finish()).show();
+    private void showLines(String result, String alternative) {
+        if (isFinishing() || isDestroyed()) return;
+        java.util.LinkedHashMap<String,String> choices = OcrChoices.build(result, alternative);
+        if (choices.isEmpty()) { fail("글자를 찾지 못했습니다. 가까이에서 다시 촬영하세요."); return; }
+        String[] values = choices.keySet().toArray(new String[0]);
+        String[] labels = new String[values.length];
+        for (int i=0; i<values.length; i++) {
+            labels[i] = (language == 4 ? choices.get(values[i]) + "\n" : "") + values[i];
+        }
+        new AlertDialog.Builder(this).setTitle("라벨에 넣을 한 줄 선택")
+                .setItems(labels, (d,i) -> {
+                    setResult(RESULT_OK,new Intent().putExtra("line",values[i]));
+                    finish();
+                }).setNegativeButton("취소",(d,w) -> finish()).setOnCancelListener(d -> finish()).show();
     }
 
     private void fail(String message) {

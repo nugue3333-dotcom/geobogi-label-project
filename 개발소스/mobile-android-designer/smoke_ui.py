@@ -69,5 +69,9 @@ for language, expected in [("일본어","東京"), ("중국어","北京"), ("러
     actual = "".join(texts).replace(" ", "")
     print("OCR sample", language, actual[:120])
     assert expected in actual and "00123" in actual, language
+    if language == "러시아어 / 영어":
+        chosen = next(t for t in texts if "МассаLAB00123" in t.replace(" ", ""))
+        tap(chosen)
+        assert any(n.get("class") == "android.widget.EditText" and n.get("text","").replace(" ", "") == "МассаLAB00123" for n in ui().iter("node"))
     tap("취소")
 print("MULTILINGUAL_OCR_OK")
