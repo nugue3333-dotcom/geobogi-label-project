@@ -1,0 +1,42 @@
+name: Mobile PC receiver
+on:
+  push:
+    branches: [feature/mobile-android-preview]
+    paths: ["개발소스/mobile-bridge/**","개발소스/mobile-android-designer/**/PcTransfer.java",".github/workflows/mobile-bridge.yml"]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: windows-2022
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - working-directory: 개발소스/mobile-bridge
+        run: |
+          python -m pip install cryptography pyinstaller
+          if ($LASTEXITCODE) { exit 1 }
+          python -m unittest -v test_transfer
+          if ($LASTEXITCODE) { exit 1 }
+          python -m PyInstaller --onefile --windowed --name ChaeumReceiver receiver.py
+          if ($LASTEXITCODE) { exit 1 }
+          $p = Start-Process dist/ChaeumReceiver.exe -PassThru
+          Start-Sleep 12
+          if ($p.HasExited) { throw 'Receiver exited early' }
+          $window = Get-Process ChaeumReceiver | Where-Object { $_.MainWindowTitle -like '*모바일 도안 받기*' }
+          if (!$window) { throw 'Receiver did not open' }
+          $window.CloseMainWindow()
+          Get-FileHash dist/ChaeumReceiver.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ChaeumReceiver
+          path: 개발소스/mobile-bridge/dist/ChaeumReceiver.exe
+          if-no-files-found: error
