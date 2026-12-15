@@ -41,7 +41,7 @@ try {
     if ($LASTEXITCODE -ne 0) {
         throw "APK manifest verification failed."
     }
-    if ($Badging -notmatch "package: name='kr\.chaeumlab\.mobilelabel' versionCode='4' versionName='0\.3\.1'") {
+    if ($Badging -notmatch "package: name='kr\.chaeumlab\.mobilelabel' versionCode='5' versionName='0\.4\.0'") {
         throw "Unexpected package ID or version."
     }
     if ($Badging -notmatch "sdkVersion:'23'") {
@@ -52,7 +52,7 @@ try {
     }
 
     Write-Output "APK_INSTALL_CONTRACT_OK"
-    Write-Output "package=kr.chaeumlab.mobilelabel version=0.3.1 minSdk=23"
+    Write-Output "package=kr.chaeumlab.mobilelabel version=0.4.0 minSdk=23"
 }
 finally {
     Remove-Item -LiteralPath "$Drive\mobile-android-designer\dist\install-verification.apk" -Force -ErrorAction SilentlyContinue

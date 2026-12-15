@@ -28,6 +28,22 @@ final class LabelCommandRenderer {
 
     private static void validate(PrinterSettings settings, LabelTemplate template) {
         if (template.elements.isEmpty()) throw new IllegalArgumentException("라벨에 객체를 먼저 추가하세요.");
+        for (LabelElement item : template.elements) {
+            if (LabelElement.TYPE_BOX.equals(item.type) || LabelElement.TYPE_LINE.equals(item.type)) continue;
+            String value = item.value;
+            if (value == null || value.trim().isEmpty()) throw new IllegalArgumentException("출력할 값이 비어 있습니다.");
+            if (!value.equals(value.trim()) || value.matches("(?s).*\\p{Cc}.*"))
+                throw new IllegalArgumentException("줄바꿈, 제어 문자와 앞뒤 공백을 제거하세요.");
+            if ((PrinterSettings.BRAND_TSC.equals(settings.brand) && value.contains("\""))
+                    || (PrinterSettings.BRAND_ZEBRA.equals(settings.brand) && (value.contains("^") || value.contains("~")))
+                    || (PrinterSettings.BRAND_BIXOLON.equals(settings.brand) && value.contains("'")))
+                throw new IllegalArgumentException("이 프린터에서 사용할 수 없는 특수 문자가 있습니다.");
+            if (LabelElement.TYPE_BARCODE.equals(item.type) && !value.matches("[ -~]+"))
+                throw new IllegalArgumentException("1D 바코드에는 영문, 숫자 또는 ASCII 기호를 입력하세요.");
+            if (PrinterSettings.BRAND_BIXOLON.equals(settings.brand)
+                    && !java.nio.charset.Charset.forName("MS949").newEncoder().canEncode(value))
+                throw new IllegalArgumentException("빅솔론 문자 인코딩으로 표시할 수 없는 값입니다.");
+        }
         if (settings.dpi != 203 && settings.dpi != 300 && settings.dpi != 600) {
             throw new IllegalArgumentException("DPI는 203, 300, 600 중 하나여야 합니다.");
         }

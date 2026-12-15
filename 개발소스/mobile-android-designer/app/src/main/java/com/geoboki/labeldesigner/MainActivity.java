@@ -401,7 +401,7 @@ public class MainActivity extends Activity {
             } catch (Exception ex) {
                 runOnUiThread(() -> {
                     setBusy(false, "연결 확인");
-                    showError("출력 전송 실패: " + safeMessage(ex) + "\n중복 출력을 막기 위해 실제 배출 여부를 먼저 확인하세요.");
+                    showError("출력 전송 실패: " + safeMessage(ex) + "\n중복 출력을 막기 위해 실제 배출 여부를 먼저 확인하세요. 미출력 시 다시 시도할 수 있습니다.");
                 });
             }
         }).start();

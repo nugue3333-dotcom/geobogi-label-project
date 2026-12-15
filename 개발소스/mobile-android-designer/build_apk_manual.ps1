@@ -104,8 +104,8 @@ Assert-ExitCode "aapt2 compile"
     --custom-package com.geoboki.labeldesigner `
     --min-sdk-version 23 `
     --target-sdk-version 35 `
-    --version-code 4 `
-    --version-name 0.3.1 `
+    --version-code 5 `
+    --version-name 0.4.0 `
     --auto-add-overlay `
     $ResZip
 Assert-ExitCode "aapt2 link"

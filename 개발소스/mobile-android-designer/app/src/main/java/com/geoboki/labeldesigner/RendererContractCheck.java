@@ -29,6 +29,16 @@ final class RendererContractCheck {
         require(csv.search("00999").size() == 1, "CSV all-column value search");
         require(csv.search("품목명").size() == 2, "CSV header search");
         expectUnresolvedFieldFailure();
+        for (String value : new String[]{"123한", "00\n99", "ABC\"DEF", " 123", ""}) {
+            LabelTemplate invalid = new LabelTemplate();
+            invalid.addBarcode(value);
+            try {
+                LabelCommandRenderer.render(new PrinterSettings("tsc", "127.0.0.1", 9100, 203, 1), invalid);
+                throw new AssertionError("invalid barcode accepted");
+            } catch (IllegalArgumentException expected) {
+                require(!expected.getMessage().isEmpty(), "invalid barcode feedback");
+            }
+        }
         System.out.println("RENDERER_CONTRACT_OK");
     }
 
