@@ -36,6 +36,7 @@ import java.util.List;
 import java.util.Map;
 
 public class MainActivity extends Activity {
+    private static final int OPEN_FOREIGN = 1006;
     private static final int OPEN_OCR = 1005;
     private static final int OPEN_TEMPLATE = 1001;
     private static final int SAVE_TEMPLATE = 1002;
@@ -177,11 +178,17 @@ public class MainActivity extends Activity {
 
     private void showFileMenu() {
         String[] items = {"새 빈 템플릿", "JSON 템플릿 저장", "PC 도안 열기 (.cllabel / .json)", "PC 예제 열기"};
+        if (getPackageName().endsWith(".preview")) {
+            items = new String[]{items[0], items[1], items[2], items[3],
+                    "BarTender / Label Artist 열기", "BTW 예제", "LAFX 예제"};
+        }
         new AlertDialog.Builder(this).setTitle("파일")
                 .setItems(items, (d, which) -> {
                     if (which == 0) confirmNewTemplate();
                     else if (which == 1) createDocument("application/json", "chaeumlab-label.json", SAVE_TEMPLATE);
                     else if (which == 2) openDocument("*/*", OPEN_TEMPLATE);
+                    else if (which == 4) openDocument("*/*", OPEN_FOREIGN);
+                    else if (which >= 5) openForeign(null, which - 4);
                     else {
                         try (InputStream sample = getResources().openRawResource(
                                 getResources().getIdentifier("pc_sample", "raw", getPackageName()))) {
@@ -464,6 +471,8 @@ public class MainActivity extends Activity {
             if (requestCode == SAVE_TEMPLATE) {
                 writeText(uri, TemplateJson.encode(canvasView.template()));
                 setStatus("JSON 템플릿을 저장했습니다.", false);
+            } else if (requestCode == OPEN_FOREIGN) {
+                openForeign(uri, 0);
             } else if (requestCode == OPEN_TEMPLATE) {
                 previewImport(TemplateJson.decode(readText(uri)));
             } else if (requestCode == OPEN_XLSX) {
@@ -479,11 +488,51 @@ public class MainActivity extends Activity {
         } catch (Exception ex) { showError("파일 처리 실패: " + safeMessage(ex)); }
     }
 
-    private void previewImport(LabelTemplate imported) {
+    private void openForeign(Uri uri, int sample) {
+        AlertDialog loading = new AlertDialog.Builder(this).setMessage("도안 구조 확인 중…").setCancelable(false).show();
+        new Thread(() -> {
+            try {
+                java.io.ByteArrayOutputStream buffer = new java.io.ByteArrayOutputStream();
+                if (sample == 0) {
+                    try (InputStream input = getContentResolver().openInputStream(uri)) {
+                        if (input == null) throw new IOException("파일을 열 수 없습니다.");
+                        byte[] block = new byte[8192];
+                        int n;
+                        while ((n = input.read(block)) != -1) {
+                            if (buffer.size() + n > 16 * 1024 * 1024) throw new IOException("16MB를 초과했습니다.");
+                            buffer.write(block, 0, n);
+                        }
+                    }
+                }
+                Class<?> reader = Class.forName("com.geoboki.labeldesigner.DocumentReader");
+                String json = (String) reader.getMethod("decode", android.content.Context.class, byte[].class, int.class)
+                        .invoke(null, this, buffer.toByteArray(), sample);
+                LabelTemplate imported = TemplateJson.decode(json);
+                runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    loading.dismiss();
+                    previewImport(imported, true);
+                });
+            } catch (Exception ex) {
+                runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    loading.dismiss();
+                    Throwable cause = ex.getCause();
+                    String msg = cause == null ? ex.getMessage() : cause.getMessage();
+                    if (msg == null || !msg.startsWith("ValueError: ")) msg = "지원 범위와 파일 상태를 확인하세요.";
+                    showError("도안을 열지 못했습니다. 기존 작업을 유지합니다.\\n" + msg.replace("ValueError: ", ""));
+                });
+            }
+        }).start();
+    }
+
+    private void previewImport(LabelTemplate imported) { previewImport(imported, false); }
+
+    private void previewImport(LabelTemplate imported, boolean foreign) {
         String summary = format(imported.widthMm) + " × " + format(imported.heightMm) + " mm · 객체 "
                 + imported.elements.size() + "개";
         new AlertDialog.Builder(this).setTitle("도안 불러오기")
-                .setMessage(summary + "\n현재 편집 내용과 선택 행이 초기화됩니다. PC 글꼴·정렬은 달라질 수 있습니다. 원본은 유지됩니다.")
+                .setMessage(summary + (foreign ? "\n편집용 사본입니다. DB 연결은 옮겨지지 않습니다. 인쇄 전 값과 위치를 확인하세요." : "") + "\n현재 편집 내용과 선택 행이 초기화됩니다. PC 글꼴·정렬은 달라질 수 있습니다. 원본은 유지됩니다.")
                 .setNegativeButton("취소", null).setPositiveButton("불러오기", (d,w) -> {
                     canvasView.loadTemplate(imported);
                     selectedRow.clear();

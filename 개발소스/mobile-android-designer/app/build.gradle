@@ -1,5 +1,6 @@
 plugins {
     id "com.android.application"
+    id "com.chaquo.python"
 }
 
 android {
@@ -8,7 +9,8 @@ android {
 
     defaultConfig {
         applicationId "kr.chaeumlab.mobilelabel"
-        minSdk 23
+        minSdk 24
+        ndk { abiFilters "arm64-v8a", "x86_64" }
         targetSdk 35
         versionCode 5
         versionName "0.4.0"
@@ -17,7 +19,7 @@ android {
     buildTypes {
         debug {
             applicationIdSuffix ".preview"
-            versionNameSuffix "-preview"
+            versionNameSuffix "-preview.2"
             resValue "string", "preview_name", "채움LAB 라벨 시험판"
         }
     }
@@ -28,7 +30,23 @@ android {
     }
 }
 
+chaquopy {
+    defaultConfig { version = "3.11" }
+    sourceSets { main { srcDir "build/mobilePython" } }
+}
+def stageReaders = tasks.register("stageReaders", Sync) {
+    from("../../barcode_label_automation") {
+        include "label_artist.py", "bartender_document.py"
+    }
+    into layout.buildDirectory.dir("mobilePython")
+}
+tasks.configureEach {
+    if (name.startsWith("merge") && name.endsWith("PythonSources")) dependsOn stageReaders
+    if (name == "preBuild") dependsOn stageReaders
+}
 dependencies {
+    debugImplementation "com.google.mlkit:text-recognition-chinese:16.0.1"
+    debugImplementation "com.google.mlkit:text-recognition-japanese:16.0.1"
     debugImplementation platform("org.jetbrains.kotlin:kotlin-bom:1.9.24")
     debugImplementation "androidx.core:core:1.13.1"
     debugImplementation "com.google.mlkit:text-recognition-korean:16.0.1"

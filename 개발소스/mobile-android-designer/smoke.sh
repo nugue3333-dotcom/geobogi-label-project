@@ -8,6 +8,18 @@ sudo apt-get install -y python3-tk python3-pytest
 src=app/src/main/java/com/geoboki/labeldesigner
 javac -encoding UTF-8 -d /tmp/check "$src"/{CsvTable,XlsxTable}.java XlsxCheck.java
 java -cp /tmp/check com.geoboki.labeldesigner.XlsxCheck
+PYTHONPATH=app/src/main/python:../barcode_label_automation python3 - <<'PY'
+import json, mobile_examples as e, mobile_reader as r
+assert json.loads(e.sample(1))['elements'][1]['text'] == '0017'
+assert json.loads(e.sample(2))['elements'][0]['text'] == '00123456'
+for bad in [b'', e.archive(e.body())[:-2], e.example(), e.symbol_example(7, 0)]:
+    try:
+        r.convert(bad)
+    except ValueError:
+        continue
+    raise AssertionError('Unsafe import')
+print('FOREIGN_CHECK_OK')
+PY
 adb install -r Mobile.apk
 adb shell am start -W -n "$pkg/com.geoboki.labeldesigner.MainActivity"
 sleep 3

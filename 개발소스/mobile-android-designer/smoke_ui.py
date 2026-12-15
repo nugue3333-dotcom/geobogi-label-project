@@ -25,6 +25,16 @@ tap("PC 예제 열기")
 tap("불러오기")
 assert any("60 × 40 mm · 객체 2개" in n.get("text", "") for n in ui().iter("node"))
 print("PC_TEMPLATE_OK")
+for kind, count in [("BTW", 4), ("LAFX", 2)]:
+    tap("파일")
+    tap(kind + " 예제")
+    for _ in range(6):
+        if any(n.get("text") == "불러오기" for n in ui().iter("node")):
+            break
+    tap("불러오기")
+    assert any(f"객체 {count}개" in n.get("text","") for n in ui().iter("node"))
+    print(kind + "_OPEN_OK")
+
 for label in ["객체 추가", "텍스트", "취소", "객체 추가", "박스", "출력", "취소", "프린터 설정", "취소"]:
     tap(label)
 assert any(n.get("text") == "객체 추가" for n in ui().iter("node"))

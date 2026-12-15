@@ -21,6 +21,9 @@ import java.util.ArrayList;
 
 /** Local recognition. Return one line for user correction. No printer or template access. */
 public final class OcrActivity extends Activity {
+    private static final String[] LANGS = {"한국어 / 영어", "일본어", "중국어"};
+    private static final String[] EXAMPLES = {"채움 LAB 00123", "商品 東京 00123", "商品 北京 00123"};
+    private int language;
     private TextView status;
     private Uri photo;
     private File capture;
@@ -30,21 +33,33 @@ public final class OcrActivity extends Activity {
         super.onCreate(state);
         status = new TextView(this);
         status.setGravity(android.view.Gravity.CENTER);
-        status.setText("한글·영문 인식 준비 중…");
+        status.setText("문자 인식 준비 중…");
         setContentView(status);
+        language = state == null ? 0 : state.getInt("language");
         if (state != null && state.containsKey("request")) {
             if (state.containsKey("capture")) prepareCapture(new File(state.getString("capture")));
             waiting = true;
             return;
         }
-        new AlertDialog.Builder(this).setTitle("문자 인식 · 한국어 / 영어")
-                .setItems(new String[]{"카메라로 촬영", "사진 선택", "예제 인식"}, (d, index) -> begin(index))
+        pickSource();
+    }
+
+    private void pickSource() {
+        new AlertDialog.Builder(this).setTitle("문자 인식 · " + LANGS[language])
+                .setItems(new String[]{"카메라로 촬영", "사진 선택", "예제 인식", "언어 변경"}, (d, index) -> {
+                    if (index < 3) { begin(index); return; }
+                    new AlertDialog.Builder(this).setTitle("인식 언어").setItems(LANGS, (dialog, choice) -> {
+                        language = choice;
+                        pickSource();
+                    }).setOnCancelListener(dialog -> pickSource()).show();
+                })
                 .setNegativeButton("취소", (d,w) -> finish()).setOnCancelListener(d -> finish()).show();
     }
 
     private boolean waiting;
     @Override protected void onSaveInstanceState(Bundle out) {
         super.onSaveInstanceState(out);
+        out.putInt("language", language);
         if (waiting) {
             out.putBoolean("request", true);
             if (capture != null) out.putString("capture", capture.getAbsolutePath());
@@ -78,7 +93,7 @@ public final class OcrActivity extends Activity {
                 canvas.drawColor(Color.WHITE);
                 Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
                 paint.setTextSize(84);
-                canvas.drawText("채움 LAB 00123", 48, 138, paint);
+                canvas.drawText(EXAMPLES[language], 48, 138, paint);
                 recognize(InputImage.fromBitmap(demo,0));
             }
         } catch (Exception e) { fail("카메라나 사진 앱을 열 수 없습니다. 사진 선택을 이용해 주세요."); }
@@ -102,8 +117,11 @@ public final class OcrActivity extends Activity {
     }
 
     private void recognize(InputImage image) {
-        status.setText("기기에서 한글과 영문을 읽고 있습니다…");
-        TextRecognizer client = TextRecognition.getClient(new KoreanTextRecognizerOptions.Builder().build());
+        status.setText(LANGS[language] + " 인식 중…");
+        TextRecognizer client;
+        if (language == 1) client = TextRecognition.getClient(new com.google.mlkit.vision.text.japanese.JapaneseTextRecognizerOptions.Builder().build());
+        else if (language == 2) client = TextRecognition.getClient(new com.google.mlkit.vision.text.chinese.ChineseTextRecognizerOptions.Builder().build());
+        else client = TextRecognition.getClient(new KoreanTextRecognizerOptions.Builder().build());
         client.process(image).addOnCompleteListener(task -> {
             client.close();
             if (isFinishing() || isDestroyed()) return;
