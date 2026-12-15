@@ -51,4 +51,4 @@ jobs:
         if: always()
         with:
           name: Android-screen
-          path: 개발소스/mobile-android-designer/screen.png
+          path: 개발소스/mobile-android-designer/screen*.png

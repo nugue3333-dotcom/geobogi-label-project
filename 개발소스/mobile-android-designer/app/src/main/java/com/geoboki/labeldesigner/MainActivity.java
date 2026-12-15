@@ -43,11 +43,11 @@ public class MainActivity extends Activity {
     private static final int OPEN_XLSX = 1004;
     private String sourceName = "CSV";
     private static final int OPEN_CSV = 1003;
-    private static final int COLOR_PRIMARY = Color.rgb(18, 45, 52);
-    private static final int COLOR_ACCENT = Color.rgb(115, 166, 57);
-    private static final int COLOR_SURFACE = Color.rgb(246, 248, 247);
+    private static final int COLOR_PRIMARY = Color.rgb(21, 57, 94);
+    private static final int COLOR_ACCENT = Color.rgb(21, 98, 184);
+    private static final int COLOR_SURFACE = Color.rgb(236, 244, 252);
     private static final int COLOR_CARD = Color.WHITE;
-    private static final int COLOR_LINE = Color.rgb(215, 224, 220);
+    private static final int COLOR_LINE = Color.rgb(177, 198, 222);
     private static final int COLOR_TEXT = Color.rgb(31, 41, 55);
     private static final int COLOR_MUTED = Color.rgb(100, 116, 113);
     private static final int COLOR_DANGER = Color.rgb(180, 35, 24);
@@ -90,91 +90,161 @@ public class MainActivity extends Activity {
         animateEntrance();
     }
 
+    private TextView paperSize, printerStatus, document;
+    private Button undo, redo;
+    private LinearLayout editing;
+    private String documentName = "새 라벨";
+
+    private LinearLayout strip(int height, int background) {
+        LinearLayout bar = new LinearLayout(this);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.setBackgroundColor(background);
+        bar.setPadding(dp(5), 0, dp(5), 0);
+        bar.setBaselineAligned(false);
+        root.addView(bar, new LinearLayout.LayoutParams(-1, dp(height)));
+        return bar;
+    }
+
+    private void stretch(LinearLayout bar, View child) {
+        bar.addView(child, new LinearLayout.LayoutParams(0, -1, 1));
+    }
+
+    private Button tool(LinearLayout bar, Button b, int icon) {
+        b.setMinWidth(0);
+        b.setMinimumWidth(0);
+        b.setPadding(0, dp(6), 0, dp(4));
+        b.setSingleLine();
+        b.setGravity(Gravity.CENTER);
+        b.setCompoundDrawablesWithIntrinsicBounds(0, icon, 0, 0);
+        b.setCompoundDrawablePadding(dp(2));
+        b.setStateListAnimator(null);
+        b.setBackgroundResource(android.R.drawable.list_selector_background);
+        if (Build.VERSION.SDK_INT >= 26) b.setAutoSizeTextTypeUniformWithConfiguration(8, 11, 1, android.util.TypedValue.COMPLEX_UNIT_SP);
+        stretch(bar,b);
+        return b;
+    }
+
+    private Button icon(LinearLayout bar, String name, int image, View.OnClickListener click) {
+        Button b = actionButton("", false, click);
+        b.setContentDescription(name);
+        b.setStateListAnimator(null);
+        b.setBackgroundResource(android.R.drawable.list_selector_background);
+        b.setPadding(0,dp(10),0,0);
+        b.setCompoundDrawablesWithIntrinsicBounds(0,image,0,0);
+        bar.addView(b, new LinearLayout.LayoutParams(dp(42), dp(42)));
+        return b;
+    }
+
+    private TextView caption(String title, int size, boolean bold) {
+        TextView label = text(title, size, COLOR_PRIMARY, bold);
+        label.setGravity(Gravity.CENTER_VERTICAL);
+        label.setPadding(dp(7),0,dp(5),0);
+        label.setSingleLine();
+        label.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        return label;
+    }
+
     private void buildUi() {
         root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(dp(10), dp(10), dp(10), dp(10));
         root.setBackgroundColor(COLOR_SURFACE);
-        root.addView(hero());
-        root.addView(toolbarCard());
-        root.addView(selectionBar());
-        root.addView(canvasCard(), new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1));
+        canvasView = new DesignerCanvasView(this);
+        canvasView.setContentDescription("라벨 편집 영역");
+        canvasView.setSelectionListener(this::updateSelection);
+        canvasView.editor = this::showPropertyDialog;
+
+        LinearLayout top = strip(48, 0xfff6faff);
+        TextView title = caption("채움랩 라벨디자이너", 17, true);
+        if (Build.VERSION.SDK_INT >= 26) title.setAutoSizeTextTypeUniformWithConfiguration(11,17,1,2);
+        stretch(top, title);
+        undo = icon(top, "실행 취소", R.drawable.tool_undo, v -> canvasView.history(false));
+        redo = icon(top, "다시 실행", R.drawable.tool_redo, v -> canvasView.history(true));
+        sendButton = actionButton("출력", false, v -> showPrintDialog());
+        sendButton.setBackground(rounded(COLOR_ACCENT, COLOR_ACCENT, dp(6)));
+        sendButton.setTextColor(Color.WHITE);
+        sendButton.setTextSize(14);
+        sendButton.setPadding(0,0,0,0);
+        sendButton.setStateListAnimator(null);
+        top.addView(sendButton, new LinearLayout.LayoutParams(dp(66),dp(38)));
+
+        LinearLayout files = strip(54,0xffe2eefb);
+        tool(files, actionButton("파일", false, v -> showFileMenu()), R.drawable.tool_folder);
+        tool(files, actionButton("저장", false, v -> createDocument("application/json", "chaeumlab-label.json", SAVE_TEMPLATE)), R.drawable.tool_save);
+        tool(files, actionButton("DB / CSV", false, v -> showDataMenu()), R.drawable.tool_db);
+        Intent ocr = new Intent().setClassName(this, "com.geoboki.labeldesigner.OcrActivity");
+        if (ocr.resolveActivityInfo(getPackageManager(),0) != null)
+            tool(files, actionButton("사진 OCR", false, v -> startActivityForResult(ocr, OPEN_OCR)), R.drawable.tool_ocr);
+        tool(files, actionButton("프린터 설정", false, v -> showSettingsDialog()), R.drawable.tool_printer);
+        connectionButton = tool(files, actionButton("연결 확인", false, v -> checkConnection()), R.drawable.tool_connect);
+
+        LinearLayout insert = strip(54,0xfff6faff);
+        tool(insert, actionButton("텍스트", false, v -> showInputDialog("텍스트 추가", csvTable == null ? "새 텍스트" : "{{품목명}}",canvasView::addText)), R.drawable.tool_type);
+        tool(insert, actionButton("바코드", false, v -> showInputDialog("1D 바코드 추가",csvTable == null ? "12345678" : "{{바코드}}",canvasView::addBarcode)),R.drawable.tool_barcode);
+        tool(insert, actionButton("QR 코드", false, v -> showInputDialog("QR 코드 추가",csvTable == null ? "QR-001" : "{{QR}}",canvasView::addQr)),R.drawable.tool_qr);
+        tool(insert, actionButton("선", false, v -> canvasView.addLine()),R.drawable.tool_line);
+        tool(insert, actionButton("박스", false, v -> canvasView.addBox()),R.drawable.tool_box);
+        tool(insert, actionButton("객체 추가", false, v -> showObjectMenu()),R.drawable.tool_add);
+
+        LinearLayout tabs = strip(42, 0xffcedff2);
+        document = caption(documentName, 13, true);
+        document.setBackground(rounded(0xffffedbc,0xffe8cd89,dp(4)));
+        document.setOnClickListener(v -> showFileMenu());
+        tabs.addView(document, new LinearLayout.LayoutParams(-2,dp(30)));
+        paperSize = caption("",12,false);
+        paperSize.setOnClickListener(v -> showSettingsDialog());
+        stretch(tabs,paperSize);
+        icon(tabs,"눈금선 표시 전환",R.drawable.tool_grid,v -> {
+            canvasView.grid = !canvasView.grid;
+            v.setAlpha(canvasView.grid ? 1 : .5f);
+            canvasView.invalidate();
+        });
+        icon(tabs,"화면에 맞추기",R.drawable.tool_fit,v -> canvasView.fit());
+        root.addView(canvasView, new LinearLayout.LayoutParams(-1,0,1));
+
+        selectedTitle = caption("",13,true);
+        selectedTitle.setOnClickListener(v -> { if (canvasView.template().selected()!=null) showPropertyDialog(); else objects(); });
+        if (Build.VERSION.SDK_INT >= 26) selectedTitle.setAutoSizeTextTypeUniformWithConfiguration(9,13,1,2);
+        stretch(strip(36,0xffe2eefb),selectedTitle);
+        editing = strip(54,0xfffafcff);
+        tool(editing,actionButton("객체 목록",false,v -> objects()),R.drawable.tool_layers);
+        tool(editing,actionButton("속성",false,v -> showPropertyDialog()),R.drawable.tool_edit);
+        tool(editing,actionButton("복제",false,v -> canvasView.duplicateSelected()),R.drawable.tool_copy);
+        tool(editing,actionButton("가로 중앙",false,v -> canvasView.centerSelected()),R.drawable.tool_center);
+        tool(editing,actionButton("삭제",true,v -> canvasView.deleteSelected()),R.drawable.tool_remove);
+        statusText = caption("본체를 끌어 이동 · 모서리로 크기 조절 · 두 번 눌러 편집",11,false);
+        statusText.setOnClickListener(v -> new AlertDialog.Builder(this).setMessage(statusText.getText()).setPositiveButton("확인",null).show());
+        stretch(strip(27,0xffedf5ff),statusText);
+        LinearLayout bottom = strip(28,0xffd3e4f7);
+        printerStatus = caption("",11,true);
+        printerStatus.setOnClickListener(v -> showSettingsDialog());
+        dataStatus = caption("DB 연결 안 됨",11,false);
+        dataStatus.setGravity(Gravity.CENTER_VERTICAL|Gravity.END);
+        dataStatus.setOnClickListener(v -> showDataMenu());
+        stretch(bottom,printerStatus);
+        stretch(bottom,dataStatus);
         if (Build.VERSION.SDK_INT >= 35) {
-            root.setOnApplyWindowInsetsListener((view, insets) -> {
+            root.setOnApplyWindowInsetsListener((view,insets) -> {
                 android.graphics.Insets edges = insets.getInsets(android.view.WindowInsets.Type.systemBars()
                         | android.view.WindowInsets.Type.displayCutout());
-                view.setPadding(dp(10) + edges.left, dp(10) + edges.top,
-                        dp(10) + edges.right, dp(10) + edges.bottom);
+                view.setPadding(edges.left,edges.top,edges.right,edges.bottom);
                 return insets;
             });
         }
         setContentView(root);
     }
 
-    private View hero() {
-        LinearLayout hero = new LinearLayout(this);
-        hero.setOrientation(LinearLayout.VERTICAL);
-        hero.setPadding(dp(14), dp(11), dp(14), dp(11));
-        hero.setLayoutParams(bottomMargin(dp(8)));
-        hero.setBackground(gradient(COLOR_PRIMARY, Color.rgb(45, 91, 72), dp(10)));
-        if (Build.VERSION.SDK_INT >= 21) hero.setElevation(dp(2));
-        TextView title = text("채움LAB 모바일 라벨", 20, Color.WHITE, true);
-        Intent ocr = new Intent().setClassName(this, "com.geoboki.labeldesigner.OcrActivity");
-        if (ocr.resolveActivityInfo(getPackageManager(), 0) != null) {
-            LinearLayout header = new LinearLayout(this);
-            header.setGravity(Gravity.CENTER_VERTICAL);
-            header.addView(title, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
-            header.addView(actionButton("사진 OCR", false, v -> startActivityForResult(ocr, OPEN_OCR)));
-            hero.addView(header);
-        } else {
-            hero.addView(title);
+    private void objects() {
+        List<LabelElement> all = canvasView.template().elements;
+        if (all.isEmpty()) { showObjectMenu(); return; }
+        String[] names = new String[all.size()];
+        for(int i=0; i<all.size(); i++) {
+            LabelElement e = all.get(i);
+            names[i] = (i+1) + "   " + typeLabel(e.type) + "   " + e.value;
         }
-        statusText = text("빈 템플릿입니다. 객체를 추가하거나 파일을 불러오세요.", 11, Color.rgb(226, 245, 232), false);
-        statusText.setPadding(0, dp(5), 0, 0);
-        hero.addView(statusText);
-        return hero;
-    }
-
-    private View toolbarCard() {
-        LinearLayout card = card(null);
-        card.setPadding(dp(9), dp(7), dp(9), dp(9));
-        card.addView(buttonRow(
-                actionButton("파일", false, v -> showFileMenu()),
-                actionButton("객체 추가", false, v -> showObjectMenu()),
-                actionButton("DB / CSV", false, v -> showDataMenu())
-        ));
-        connectionButton = actionButton("연결 확인", false, v -> checkConnection());
-        sendButton = actionButton("출력", false, v -> showPrintDialog());
-        card.addView(buttonRow(
-                actionButton("프린터 설정", false, v -> showSettingsDialog()),
-                connectionButton,
-                sendButton
-        ));
-        return card;
-    }
-
-    private View selectionBar() {
-        LinearLayout bar = new LinearLayout(this);
-        bar.setOrientation(LinearLayout.VERTICAL);
-        bar.setPadding(dp(12), dp(7), dp(12), dp(7));
-        bar.setLayoutParams(bottomMargin(dp(8)));
-        bar.setBackground(rounded(Color.WHITE, COLOR_LINE, dp(10)));
-        selectedTitle = text("선택된 객체 없음", 13, COLOR_PRIMARY, true);
-        selectedTitle.setOnClickListener(v -> showPropertyDialog());
-        bar.addView(selectedTitle);
-        dataStatus = text("DB 연결 안 됨", 11, COLOR_MUTED, false);
-        dataStatus.setPadding(0, dp(3), 0, 0);
-        bar.addView(dataStatus);
-        return bar;
-    }
-
-    private View canvasCard() {
-        LinearLayout card = card("편집 캔버스");
-        canvasView = new DesignerCanvasView(this);
-        canvasView.setSelectionListener(this::updateSelection);
-        canvasView.setBackground(rounded(Color.rgb(230, 237, 234), Color.rgb(190, 204, 198), dp(10)));
-        card.addView(canvasView, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1));
-        return card;
+        new AlertDialog.Builder(this).setTitle("객체 목록").setItems(names,(d,i) -> {
+            canvasView.template().selectedId = all.get(i).id;
+            canvasView.fit();
+        }).setNegativeButton("취소",null).show();
     }
 
     private void showFileMenu() {
@@ -205,6 +275,7 @@ public class MainActivity extends Activity {
                 .setMessage("현재 편집 내용을 지우고 빈 템플릿으로 시작할까요?")
                 .setNegativeButton("취소", null)
                 .setPositiveButton("새로 만들기", (d, w) -> {
+                    documentName = "새 라벨";
                     canvasView.newBlankTemplate();
                     selectedRow.clear(); canvasView.previewRow(selectedRow);
                     dataStatus.setText(csvTable == null ? "DB 연결 안 됨" : sourceName + " 연결됨 | 출력 행 미선택");
@@ -429,8 +500,6 @@ public class MainActivity extends Activity {
         box.addView(twoColumn(inputGroup("W(mm)", w), inputGroup("H(mm)", h)));
         box.addView(twoColumn(inputGroup("글자 크기(mm)", textSize), inputGroup("선 두께(mm)", stroke)));
         box.addView(inputGroup("방향", rotation));
-        box.addView(twoColumn(actionButton("복제", false, v -> { canvasView.duplicateSelected(); setStatus("객체를 복제했습니다.", false); }),
-                actionButton("삭제", true, v -> { canvasView.deleteSelected(); setStatus("객체를 삭제했습니다.", false); })));
         AlertDialog dialog = new AlertDialog.Builder(this).setTitle((selected.code39 ? "Code39" : typeLabel(selected.type)) + " 속성")
                 .setView(dialogScroll(box)).setNegativeButton("취소", null).setPositiveButton("적용", null).create();
         dialog.setOnShowListener(ignore -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
@@ -440,6 +509,7 @@ public class MainActivity extends Activity {
                 float nextSize = parseFloat(textSize, "글자 크기"), nextStroke = parseFloat(stroke, "선 두께");
                 if (!(nextW > 0 && nextH > 0 && nextSize > 0 && nextStroke > 0))
                     throw new IllegalArgumentException("크기와 두께는 0보다 커야 합니다.");
+                canvasView.checkpoint();
                 selected.value = value.getText().toString().trim();
                 selected.xMm = nextX; selected.yMm = nextY;
                 selected.widthMm = nextW; selected.heightMm = nextH;
@@ -563,6 +633,7 @@ public class MainActivity extends Activity {
         try {
             if (requestCode == SAVE_TEMPLATE) {
                 writeText(uri, TemplateJson.encode(canvasView.template()));
+                canvasView.saved();
                 setStatus("JSON 템플릿을 저장했습니다.", false);
             } else if (requestCode == OPEN_FOREIGN) {
                 openForeign(uri, 0);
@@ -627,6 +698,7 @@ public class MainActivity extends Activity {
         new AlertDialog.Builder(this).setTitle("도안 불러오기")
                 .setMessage(summary + (foreign ? "\n편집용 사본입니다. DB 연결은 옮겨지지 않습니다. 인쇄 전 값과 위치를 확인하세요." : "") + "\n현재 편집 내용과 선택 행이 초기화됩니다. PC 글꼴·정렬은 달라질 수 있습니다. 원본은 유지됩니다.")
                 .setNegativeButton("취소", null).setPositiveButton("불러오기", (d,w) -> {
+                    documentName = foreign ? "가져온 사본" : "PC 도안";
                     canvasView.loadTemplate(imported);
                     selectedRow.clear(); canvasView.previewRow(selectedRow);
                     dataStatus.setText(csvTable == null ? "DB 연결 안 됨" : sourceName + " 연결됨 | 출력 행 미선택");
@@ -712,10 +784,24 @@ public class MainActivity extends Activity {
                 .putInt("brand", brandIndex).putInt("media", mediaIndex).putInt("after", afterIndex).apply();
     }
 
-    private void updateSelection(LabelElement element) {
-        if (selectedTitle == null) return;
-        selectedTitle.setText(element == null ? "선택된 객체 없음 | 캔버스를 터치하세요"
-                : (element.code39 ? "Code39" : typeLabel(element.type)) + " 선택 | X " + format(element.xMm) + " / Y " + format(element.yMm) + " / " + element.rotation + "도 | 눌러서 편집");
+    private void updateSelection(LabelElement e) {
+        LabelTemplate t = canvasView.template();
+        document.setText(documentName + (canvasView.changed() ? " *" : ""));
+        paperSize.setText(format(t.widthMm) + " × " + format(t.heightMm) + " mm   " + Math.round(canvasView.zoom*100) + "%");
+        printerStatus.setText(BRAND_VALUES[brandIndex].toUpperCase(java.util.Locale.ROOT) + "   |   " + dpi + " dpi");
+        undo.setEnabled(canvasView.canUndo());
+        redo.setEnabled(canvasView.canRedo());
+        undo.setAlpha(undo.isEnabled()?1f:.35f);
+        redo.setAlpha(redo.isEnabled()?1f:.35f);
+        for(int i=1; i<editing.getChildCount(); i++) {
+            View action = editing.getChildAt(i);
+            action.setEnabled(e!=null);
+            action.setAlpha(e==null?.40f:1f);
+        }
+        selectedTitle.setText(e==null ? (t.elements.isEmpty() ? "위 도구에서 객체를 추가하거나 파일을 여세요" :
+                "객체 " + t.elements.size() + "개    ·    편집할 객체를 선택하세요")
+                : (e.code39 ? "Code39" : typeLabel(e.type)) + "    X " + format(e.xMm) + "   Y " + format(e.yMm)
+                + "    W " + format(e.widthMm) + "   H " + format(e.heightMm) + " mm");
     }
 
     private String typeLabel(String type) {
@@ -732,21 +818,12 @@ public class MainActivity extends Activity {
     }
 
     private void setStatus(String message, boolean error) {
-        statusText.setText(message); statusText.setTextColor(error ? Color.rgb(254, 226, 226) : Color.rgb(226, 245, 232));
+        statusText.setText(message); statusText.setTextColor(error ? COLOR_DANGER : COLOR_PRIMARY);
     }
 
     private void showError(String message) {
         setStatus(message, true);
         new AlertDialog.Builder(this).setTitle("확인 필요").setMessage(message).setPositiveButton("확인", null).show();
-    }
-
-    private LinearLayout card(String titleValue) {
-        LinearLayout card = new LinearLayout(this); card.setOrientation(LinearLayout.VERTICAL);
-        card.setPadding(dp(11), dp(9), dp(11), dp(11)); card.setLayoutParams(bottomMargin(dp(8)));
-        card.setBackground(rounded(COLOR_CARD, COLOR_LINE, dp(10)));
-        if (Build.VERSION.SDK_INT >= 21) card.setElevation(dp(1));
-        if (titleValue != null) { TextView title = text(titleValue, 15, COLOR_PRIMARY, true); title.setPadding(0, 0, 0, dp(7)); card.addView(title); }
-        return card;
     }
 
     private LinearLayout dialogBox() { LinearLayout box = new LinearLayout(this); box.setOrientation(LinearLayout.VERTICAL); box.setPadding(dp(18), dp(8), dp(18), dp(6)); return box; }

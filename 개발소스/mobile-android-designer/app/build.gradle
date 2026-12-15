@@ -19,7 +19,7 @@ android {
     buildTypes {
         debug {
             applicationIdSuffix ".preview"
-            versionNameSuffix "-preview.3"
+            versionNameSuffix "-preview.4"
             resValue "string", "preview_name", "채움LAB 라벨 시험판"
         }
     }

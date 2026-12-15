@@ -25,6 +25,65 @@ tap("PC 예제 열기")
 tap("불러오기")
 assert any("60 × 40 mm · 객체 2개" in n.get("text", "") for n in ui().iter("node"))
 print("PC_TEMPLATE_OK")
+
+def capture(name):
+    with open("screen-"+name+".png","wb") as f:
+        subprocess.run(["adb","exec-out","screencap","-p"],stdout=f,check=True)
+
+
+def node_center(desc):
+    for n in ui().iter("node"):
+        if n.get("content-desc")==desc:
+            return list(map(int,re.findall(r"\d+",n.get("bounds"))))
+    raise AssertionError(desc)
+
+
+def press(desc):
+    l,t,r,b=node_center(desc)
+    subprocess.run(["adb","shell","input","tap",str((l+r)//2),str((t+b)//2)],check=True)
+
+
+def measure():
+    labels=[n.get("text","") for n in ui().iter("node")]
+    print("Inspector",labels)
+    label=next(s for s in labels if " W " in s and " H " in s)
+    return list(map(float,re.findall(r"[XYWH] ([0-9.]+)",label)))
+
+
+l,t,r,b=node_center("라벨 편집 영역")
+density=int(subprocess.check_output(["adb","shell","wm","density"]).split()[-1])/160
+scale=min((r-l-round(54*density))/60,(b-t-round(54*density))/40)
+
+
+def point(x,y):
+    return [str(round((l+r)/2+round(9*density)+(x-30)*scale)),
+            str(round((t+b)/2+round(9*density)+(y-20)*scale))]
+
+
+def drag(x,y,dx,dy):
+    subprocess.run(["adb","shell","input","swipe",*point(x,y),*point(x+dx,y+dy),"600"],check=True)
+
+
+drag(25,24,5,3)
+moved=measure()
+assert abs(moved[0]-10)<1 and abs(moved[1]-21)<1 and moved[2:]==[45,13]
+capture("editor")
+drag(moved[0]+45,moved[1]+13,-8,4)
+resized=measure()
+assert moved[:2]==resized[:2] and abs(resized[2]-37)<1 and abs(resized[3]-17)<1
+capture("resize")
+press("실행 취소")
+assert measure()==moved
+press("다시 실행")
+assert measure()==resized
+tap("속성")
+tap("취소")
+tap("삭제")
+press("실행 취소")
+assert measure()==resized
+print("TOUCH_RESIZE_UNDO_OK")
+
+
 for kind, count in [("BTW", 4), ("LAFX", 2)]:
     tap("파일")
     tap(kind + " 예제")
