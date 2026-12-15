@@ -106,6 +106,7 @@ struct LabelElement: Codable, Equatable, Identifiable {
 
     private enum CodingKeys: String, CodingKey {
         case id, kind, value, field, rotation
+        case barcodeType = "barcode_type"
         case type, text, x, y, width, height
         case xMm, yMm, widthMm, heightMm, fontSizeMm, strokeMm
         case fontSize = "font_size"
@@ -147,7 +148,12 @@ struct LabelElement: Codable, Equatable, Identifiable {
             ?? container.decodeIfPresent(String.self, forKey: .kind)
             ?? "text"
         switch sourceType.lowercased() {
-        case "barcode", "1d_barcode", "1d": kind = .barcode
+        case "barcode", "1d_barcode", "1d":
+            let sym = try container.decodeIfPresent(String.self, forKey: .barcodeType) ?? "code128"
+            guard ["code128","qr","qrcode"].contains(sym.lowercased()) else {
+                throw MobileValidationError(message: "지원하지 않는 바코드입니다.")
+            }
+            kind = sym.lowercased() == "code128" ? .barcode : .qr
         case "qr", "qrcode", "2d_code": kind = .qr
         case "box", "rectangle": kind = .box
         case "line": kind = .line

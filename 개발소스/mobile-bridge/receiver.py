@@ -50,7 +50,7 @@ def clean(data):
                      height=height, rotation=rotation, stroke_width=number(item["stroke_mm"],0.01,20),
                      font_size=round(number(item["text_size_mm"],0.1,100)*72/25.4,2))
         if kind in ("barcode","qr"):
-            code = "qr" if kind == "qr" else "code128"
+            code = "qr" if kind == "qr" else ("code39" if item["barcode_type"] == "code39" else "code128")
             if item["barcode_type"] != code or (kind == "barcode" and not text.isascii()):
                 raise ValueError("바코드 형식 오류")
             entry["barcode_type"] = code
