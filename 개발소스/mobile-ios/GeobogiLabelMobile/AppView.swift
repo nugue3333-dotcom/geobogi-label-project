@@ -1,3 +1,5 @@
+import Vision
+import PhotosUI
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -55,6 +57,7 @@ private struct TemplateEditorView: View {
             VStack(spacing: 16) {
                 BrandHeader(title: "라벨 디자이너", subtitle: "PC와 같은 mm 기준으로 객체를 배치합니다.")
                 labelSize
+                PhotoReader()
                 objectToolbar
                 LabelCanvas(store: store)
                 if store.selectedElement != nil { selectedInspector }
@@ -487,4 +490,69 @@ private extension View {
 
 #Preview {
     AppView().environmentObject(AppStore())
+}
+
+private struct PhotoReader: View {
+    @EnvironmentObject private var store: AppStore
+    @State private var photo: PhotosPickerItem?
+    @State private var lines: [String] = []
+    @State private var candidate = ""
+    @State private var loading = false
+    @State private var reviewing = false
+
+    var body: some View {
+        PhotosPicker(selection: $photo, matching: .images) {
+            Label(loading ? "문자 인식 중…" : "사진 OCR", systemImage: "text.viewfinder")
+        }
+        .disabled(loading)
+        .onChange(of: photo) { _, choice in
+            guard let choice else { return }
+            loading = true
+            Task {
+                defer { loading = false; photo = nil }
+                do {
+                    guard let data = try await choice.loadTransferable(type: Data.self) else {
+                        throw MobileValidationError(message: "사진을 읽지 못했습니다.")
+                    }
+                    let values = try await Task.detached(priority: .userInitiated) {
+                        let request = VNRecognizeTextRequest()
+                        request.recognitionLevel = .accurate
+                        request.automaticallyDetectsLanguage = true
+                        request.usesLanguageCorrection = false
+                        try VNImageRequestHandler(data: data, options: [:]).perform([request])
+                        return request.results?.compactMap { $0.topCandidates(1).first?.string } ?? []
+                    }.value
+                    guard let first = values.first else {
+                        throw MobileValidationError(message: "문자를 찾지 못했습니다.")
+                    }
+                    lines = values
+                    candidate = first
+                    reviewing = true
+                } catch { store.alertMessage = error.localizedDescription }
+            }
+        }
+        .sheet(isPresented: $reviewing) {
+            NavigationStack {
+                Form {
+                    Section("원본과 비교하고 수정하세요") { TextField("인식 결과", text: $candidate) }
+                    Section("인식한 줄 선택") {
+                        ForEach(lines.indices, id: \.self) { i in
+                            Button(lines[i]) { candidate = lines[i] }
+                        }
+                    }
+                }
+                .navigationTitle("문자 확인")
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) { Button("취소") { reviewing = false } }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("추가") {
+                            store.addElement(.text)
+                            store.updateSelected { $0.value = candidate; $0.field = "" }
+                            reviewing = false
+                        }.disabled(candidate.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    }
+                }
+            }
+        }
+    }
 }
