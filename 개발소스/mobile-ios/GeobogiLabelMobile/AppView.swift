@@ -52,20 +52,56 @@ private struct TemplateEditorView: View {
     @State private var exporting = false
     @State private var exportDocument = TransferDocument()
 
+    @State private var showSize = false
+    @State private var inspect = false
     var body: some View {
-        ScrollView {
-            VStack(spacing: 16) {
-                BrandHeader(title: "라벨 디자이너", subtitle: "PC와 같은 mm 기준으로 객체를 배치합니다.")
-                labelSize
+        VStack(spacing: 0) {
+            HStack(spacing: 20) {
+                Button { importing = true } label: { Image(systemName: "folder") }.accessibilityLabel("열기")
+                Button {
+                    do { exportDocument = TransferDocument(data: try store.exportTemplateData()); exporting = true }
+                    catch { store.alertMessage = error.localizedDescription }
+                } label: { Image(systemName:"square.and.arrow.down") }.accessibilityLabel("저장")
+                Spacer()
                 PhotoReader()
-                objectToolbar
-                LabelCanvas(store: store)
-                if store.selectedElement != nil { selectedInspector }
-            }
-            .padding()
+                Button { showSize = true } label: { Image(systemName:"ruler") }.accessibilityLabel("용지 크기")
+            }.padding(.horizontal).frame(height: 46)
+            Divider()
+            objectToolbar
+            HStack {
+                Label("라벨", systemImage:"doc.text").font(.subheadline.bold()).padding(.horizontal,12)
+                    .frame(height:32).background(Brand.lime)
+                Spacer()
+                Text("\(store.template.widthMm, specifier: "%.1f") × \(store.template.heightMm, specifier: "%.1f") mm")
+                    .font(.caption.monospacedDigit())
+            }.padding(.horizontal,10).background(Brand.border)
+            LabelCanvas(store: store, inspect: $inspect)
+            HStack {
+                if let e = store.selectedElement {
+                    VStack(alignment: .leading) {
+                        Text(e.kind.title).font(.subheadline.bold())
+                        Text("X \(e.xMm, specifier: "%.1f")  Y \(e.yMm, specifier: "%.1f")   \(e.widthMm, specifier: "%.1f") × \(e.heightMm, specifier: "%.1f") mm")
+                            .font(.caption.monospacedDigit())
+                    }
+                    Spacer()
+                    Button("속성") { inspect = true }.buttonStyle(.borderedProminent)
+                } else {
+                    Text("객체를 끌어 이동하고 모서리로 크기를 조절하세요.").font(.footnote)
+                    Spacer()
+                }
+            }.padding(.horizontal,12).frame(minHeight:60)
         }
+        .foregroundStyle(Brand.ink)
         .background(Brand.background)
-        .navigationTitle("템플릿")
+        .navigationTitle("채움랩 라벨디자이너")
+        .sheet(isPresented: $showSize) {
+            VStack { labelSize; Button("완료") { store.template.normalize(); showSize = false } }.padding()
+                .presentationDetents([.medium]).interactiveDismissDisabled()
+        }
+        .sheet(isPresented: $inspect) {
+            ScrollView { selectedInspector.padding(); Button("완료") { inspect = false } }
+                .presentationDetents([.medium,.large])
+        }
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
@@ -108,16 +144,14 @@ private struct TemplateEditorView: View {
     }
 
     private var objectToolbar: some View {
-        Surface(title: "객체 추가", icon: "plus.square.on.square") {
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 94))], spacing: 8) {
-                ForEach(LabelElementKind.allCases) { kind in
-                    Button { store.addElement(kind) } label: {
-                        Label(kind.title, systemImage: kind.symbol).frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(SoftButtonStyle())
+        HStack(spacing: 0) {
+            ForEach([LabelElementKind.text, .barcode, .qr, .line, .box]) { kind in
+                Button { store.addElement(kind) } label: {
+                    VStack(spacing:4) { Image(systemName:kind.symbol); Text(kind.title).font(.caption) }
+                        .frame(maxWidth:.infinity, minHeight:56)
                 }
             }
-        }
+        }.background(.white)
     }
 
     private var selectedInspector: some View {
@@ -166,34 +200,74 @@ private struct TemplateEditorView: View {
 
 private struct LabelCanvas: View {
     @ObservedObject var store: AppStore
+    @Binding var inspect: Bool
+    @State private var origin: LabelElement?
 
-    var body: some View {
-        Surface(title: "미리보기", icon: "rectangle.on.rectangle") {
-            GeometryReader { proxy in
-                let scale = min(proxy.size.width / store.template.widthMm, 6)
-                ZStack(alignment: .topLeading) {
-                    Rectangle().fill(.white)
-                    ForEach(store.template.elements) { element in
-                        ElementPreview(element: element, selected: element.id == store.selectedElementID)
-                            .frame(width: element.widthMm * scale, height: element.heightMm * scale)
-                            .rotationEffect(.degrees(Double(element.rotation.rawValue)))
-                            .position(
-                                x: (element.xMm + element.widthMm / 2) * scale,
-                                y: (element.yMm + element.heightMm / 2) * scale
-                            )
-                            .onTapGesture { store.selectedElementID = element.id }
-                            .gesture(DragGesture().onEnded { value in
-                                store.selectedElementID = element.id
-                                store.moveSelected(deltaX: value.translation.width / scale, deltaY: value.translation.height / scale)
-                            })
+    private func drag(_ item: LabelElement, scale: Double, resize: Bool) -> some Gesture {
+        DragGesture(minimumDistance: 3, coordinateSpace: .named("desk"))
+            .onChanged { change in
+                if origin == nil { origin = item; store.selectedElementID = item.id }
+                guard let first = origin else { return }
+                let dx = change.translation.width / scale
+                let dy = change.translation.height / scale
+                let page = store.template
+                store.updateSelected {
+                    if resize {
+                        $0.widthMm = min(page.widthMm - first.xMm, max(1, first.widthMm + dx))
+                        $0.heightMm = min(page.heightMm - first.yMm, max(1, first.heightMm + dy))
+                        if first.kind == .text { $0.fontSizeMm = first.fontSizeMm * $0.heightMm / max(0.5,first.heightMm) }
+                    } else {
+                        $0.xMm = first.xMm + dx
+                        $0.yMm = first.yMm + dy
                     }
                 }
-                .frame(width: store.template.widthMm * scale, height: store.template.heightMm * scale)
-                .overlay(Rectangle().stroke(Brand.ink.opacity(0.7), lineWidth: 1))
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
-            .frame(height: min(420, max(220, store.template.heightMm * 5.2)))
-        }
+            }.onEnded { _ in origin = nil }
+    }
+
+    var body: some View {
+        GeometryReader { proxy in
+            let w = store.template.widthMm
+            let h = store.template.heightMm
+            let scale = max(0.1,min((proxy.size.width-56)/w,(proxy.size.height-60)/h))
+            ZStack(alignment:.topLeading) {
+                RoundedRectangle(cornerRadius:9).fill(.white).shadow(color:Brand.ink.opacity(0.22),radius:1,x:3,y:4)
+                    .onTapGesture { store.selectedElementID = nil }
+                Canvas { context, _ in
+                    let step = max(1,Int(32 / scale / 5) + 1) * 5
+                    for i in stride(from:0,through:Int(w),by:step) {
+                        let x = Double(i)*scale
+                        context.fill(Path(CGRect(x:x,y:0,width:0.5,height:h*scale)),with:.color(Brand.border))
+                        context.draw(Text(String(i)).font(.system(size:10)),at:CGPoint(x:x,y:-11))
+                    }
+                    for i in stride(from:0,through:Int(h),by:step) {
+                        let y = Double(i)*scale
+                        context.fill(Path(CGRect(x:0,y:y,width:w*scale,height:0.5)),with:.color(Brand.border))
+                        context.draw(Text(String(i)).font(.system(size:10)),at:CGPoint(x:-14,y:y))
+                    }
+                }.allowsHitTesting(false)
+                ForEach(store.template.elements) { item in
+                    let selected = store.selectedElementID == item.id
+                    ElementPreview(element:item, selected:selected)
+                        .frame(width:item.widthMm*scale,height:item.heightMm*scale)
+                        .contentShape(Rectangle())
+                        .gesture(drag(item,scale:scale,resize:false))
+                        .onTapGesture(count:2) { store.selectedElementID = item.id; inspect = true }
+                        .onTapGesture { store.selectedElementID = item.id }
+                        .overlay(alignment:.bottomTrailing) {
+                            if selected {
+                                Circle().fill(Brand.green).frame(width:15,height:15)
+                                    .overlay(Circle().stroke(.white,lineWidth:2))
+                                    .frame(width:34,height:34).contentShape(Rectangle()).offset(x:17,y:17)
+                                    .gesture(drag(item,scale:scale,resize:true))
+                            }
+                        }
+                        .position(x:(item.xMm + item.widthMm/2)*scale,y:(item.yMm + item.heightMm/2)*scale)
+                        .zIndex(selected ? 2 : 1)
+                }
+            }.frame(width:w*scale,height:h*scale)
+                .frame(maxWidth:.infinity,maxHeight:.infinity)
+                .coordinateSpace(name:"desk")
+        }.background(LinearGradient(colors:[Color(red:0.83,green:0.89,blue:0.96),Color(red:0.59,green:0.70,blue:0.82)],startPoint:.top,endPoint:.bottom))
     }
 }
 
@@ -215,6 +289,7 @@ private struct ElementPreview: View {
                 Rectangle().fill(.black).frame(maxHeight: max(1, element.strokeMm * 2))
             }
         }
+        .rotationEffect(.degrees(Double(element.rotation.rawValue)))
         .clipped()
         .overlay(Rectangle().stroke(selected ? Brand.green : .clear, lineWidth: 2))
     }
@@ -469,10 +544,10 @@ private struct SoftButtonStyle: ButtonStyle {
 
 private enum Brand {
     static let ink = Color(red: 0.06, green: 0.10, blue: 0.12)
-    static let green = Color(red: 0.00, green: 0.42, blue: 0.31)
-    static let lime = Color(red: 0.55, green: 0.84, blue: 0.05)
-    static let background = Color(red: 0.96, green: 0.97, blue: 0.97)
-    static let border = Color.black.opacity(0.08)
+    static let green = Color(red: 0.06, green: 0.35, blue: 0.68)
+    static let lime = Color(red: 1, green: 0.91, blue: 0.67)
+    static let background = Color(red: 0.92, green: 0.95, blue: 0.99)
+    static let border = Color(red:0.80,green:0.86,blue:0.93)
 }
 
 private extension View {

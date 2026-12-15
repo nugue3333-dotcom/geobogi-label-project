@@ -20,7 +20,7 @@ final class PrinterLANClient {
         guard let nwPort = NWEndpoint.Port(rawValue: port) else {
             throw MobileValidationError(message: "프린터 포트가 올바르지 않습니다.")
         }
-        try await withCheckedThrowingContinuation { continuation in
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             let connection = NWConnection(host: NWEndpoint.Host(host), port: nwPort, using: .tcp)
             let queue = DispatchQueue(label: "kr.chaeumlab.label-printer", qos: .userInitiated)
             let lock = NSLock()
