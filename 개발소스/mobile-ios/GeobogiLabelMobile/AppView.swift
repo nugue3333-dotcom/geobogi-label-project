@@ -240,30 +240,32 @@ private struct LabelCanvas: View {
             ZStack(alignment:.topLeading) {
                 RoundedRectangle(cornerRadius:9).fill(.white).shadow(color:Brand.ink.opacity(0.22),radius:1,x:3,y:4)
                     .onTapGesture { store.selectedElementID = nil }
-                Canvas { context, _ in
-                    context.translateBy(x:24,y:24)
-                    let step = scale >= 2.6 ? 10 : (scale >= 1.3 ? 20 : 50)
-                    for i in stride(from:0,through:Int(max(w,h)),by:step/10) {
-                        let pos = Double(i)*scale
-                        let tick: Double = i % step == 0 ? 6 : 3
-                        if i <= Int(w) {
-                            context.fill(Path(CGRect(x:pos,y:-tick,width:0.6,height:tick)),with:.color(Brand.ink))
-                        }
-                        if i <= Int(h) {
-                            context.fill(Path(CGRect(x:-tick,y:pos,width:tick,height:0.6)),with:.color(Brand.ink))
-                        }
+                    .overlay {
+                        Canvas { context, _ in
+                            context.translateBy(x:24,y:24)
+                            let step = scale >= 2.6 ? 10 : (scale >= 1.3 ? 20 : 50)
+                            for i in stride(from:0,through:Int(max(w,h)),by:step/10) {
+                                let pos = Double(i)*scale
+                                let tick: Double = i % step == 0 ? 6 : 3
+                                if i <= Int(w) {
+                                    context.fill(Path(CGRect(x:pos,y:-tick,width:0.6,height:tick)),with:.color(Brand.ink))
+                                }
+                                if i <= Int(h) {
+                                    context.fill(Path(CGRect(x:-tick,y:pos,width:tick,height:0.6)),with:.color(Brand.ink))
+                                }
+                            }
+                            for i in stride(from:0,through:Int(w),by:step) {
+                                let x = Double(i)*scale
+                                context.fill(Path(CGRect(x:x,y:0,width:0.5,height:h*scale)),with:.color(Brand.border))
+                                context.draw(Text(String(i)).font(.system(size:10)),at:CGPoint(x:x,y:-13))
+                            }
+                            for i in stride(from:0,through:Int(h),by:step) {
+                                let y = Double(i)*scale
+                                context.fill(Path(CGRect(x:0,y:y,width:w*scale,height:0.5)),with:.color(Brand.border))
+                                context.draw(Text(String(i)).font(.system(size:10)),at:CGPoint(x:-14,y:y))
+                            }
+                        }.frame(width:w*scale+48,height:h*scale+48).allowsHitTesting(false)
                     }
-                    for i in stride(from:0,through:Int(w),by:step) {
-                        let x = Double(i)*scale
-                        context.fill(Path(CGRect(x:x,y:0,width:0.5,height:h*scale)),with:.color(Brand.border))
-                        context.draw(Text(String(i)).font(.system(size:10)),at:CGPoint(x:x,y:-13))
-                    }
-                    for i in stride(from:0,through:Int(h),by:step) {
-                        let y = Double(i)*scale
-                        context.fill(Path(CGRect(x:0,y:y,width:w*scale,height:0.5)),with:.color(Brand.border))
-                        context.draw(Text(String(i)).font(.system(size:10)),at:CGPoint(x:-14,y:y))
-                    }
-                }.frame(width:w*scale+24,height:h*scale+24).offset(x:-24,y:-24).allowsHitTesting(false)
                 ForEach(store.template.elements) { item in
                     let selected = store.selectedElementID == item.id
                     ElementPreview(element:item, selected:selected, scale:scale)
