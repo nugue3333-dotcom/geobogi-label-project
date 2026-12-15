@@ -87,6 +87,10 @@ def archive(data):
     return prefix + (struct.pack("<I", len(png)) + png) * 2 + b'\0\1' + zlib.compress(data)
 
 
+def sample_bytes(which):
+    return archive(body()) if which == 1 else symbol_example()
+
+
 def sample(which):
     from mobile_reader import convert
-    return convert(archive(body()) if which == 1 else symbol_example())
+    return convert(sample_bytes(which))

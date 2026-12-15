@@ -44,7 +44,17 @@ tasks.configureEach {
     if (name.startsWith("merge") && name.endsWith("PythonSources")) dependsOn stageReaders
     if (name == "preBuild") dependsOn stageReaders
 }
+android.sourceSets.debug.assets.srcDir("build/ocrAssets")
+def prepareModels = tasks.register("prepareModels", Exec) {
+    inputs.file("../prepare_models.py")
+    outputs.dir(layout.buildDirectory.dir("ocrAssets"))
+    commandLine "python3", "../prepare_models.py", "build/ocrAssets"
+}
+tasks.configureEach {
+    if (name == "mergeDebugAssets") dependsOn prepareModels
+}
 dependencies {
+    debugImplementation "cz.adaptech.tesseract4android:tesseract4android:4.9.0"
     debugImplementation "com.google.mlkit:text-recognition-chinese:16.0.1"
     debugImplementation "com.google.mlkit:text-recognition-japanese:16.0.1"
     debugImplementation platform("org.jetbrains.kotlin:kotlin-bom:1.9.24")

@@ -55,3 +55,19 @@ tap("추가")
 tap("DB / CSV")
 assert any("엑셀 가져오기" in n.get("text", "") for n in ui().iter("node"))
 print("OCR_TO_EDITOR_OK")
+
+subprocess.run(["adb","shell","input","keyevent","4"],check=True)
+for language, expected in [("일본어","東京"), ("중국어","北京"), ("러시아어","Масса"), ("러시아어 / 영어","Масса")]:
+    tap("사진 OCR")
+    tap("언어 변경")
+    tap(language)
+    tap("예제 인식")
+    for _ in range(8):
+        texts = [node.get("text","") for node in ui().iter("node")]
+        if "라벨에 넣을 한 줄 선택" in texts:
+            break
+    actual = "".join(texts).replace(" ", "")
+    print("OCR sample", language, actual[:120])
+    assert expected in actual and "00123" in actual, language
+    tap("취소")
+print("MULTILINGUAL_OCR_OK")
