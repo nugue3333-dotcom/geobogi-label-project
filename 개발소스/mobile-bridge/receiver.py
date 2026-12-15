@@ -59,8 +59,11 @@ def clean(data):
 
 
 def take(sock, count):
+    deadline = time.monotonic() + 6
     buf = bytearray()
     while len(buf) < count:
+        sock.settimeout(max(.01,deadline-time.monotonic()))
+        if time.monotonic() >= deadline: raise TimeoutError()
         piece = sock.recv(count-len(buf))
         if not piece:
             raise ValueError("전송 중단")
@@ -93,7 +96,10 @@ def main():
     frame.pack(fill="both", expand=True)
     ttk.Label(frame,text="휴대폰에서 PC로 도안 보내기",font=("맑은 고딕",15,"bold")).pack(anchor="w")
     ttk.Label(frame,text="같은 네트워크에서 사용하세요. 한 번에 한 도안만 받습니다.").pack(pady=10)
-    ips = sorted({a for a in socket.gethostbyname_ex(socket.gethostname())[2] if private(a)})
+    try:
+        ips = sorted({a for a in socket.gethostbyname_ex(socket.gethostname())[2] if private(a)})
+    except OSError:
+        ips = []
     address = ttk.Combobox(frame,values=ips)
     address.pack(fill="x")
     if ips: address.current(0)
@@ -141,6 +147,8 @@ def main():
         if not messagebox.askyesno("도안 저장",f"{msg}에서 보낸 {label['width_mm']} × {label['height_mm']} mm 도안입니다.\n객체 {len(doc['elements'])}개를 새 파일로 저장할까요?"): return
         path = filedialog.asksaveasfilename(defaultextension=".cllabel",initialfile="모바일도안.cllabel",filetypes=[("채움랩 도안","*.cllabel")])
         if not path: return
+        if not path.lower().endswith(".cllabel"):
+            return messagebox.showerror("저장 실패","확장자는 .cllabel만 가능합니다.")
         try:
             with open(path,"x",encoding="utf-8") as stream: json.dump(doc,stream,ensure_ascii=False,indent=2)
             status.set("저장 완료 · 라벨디자이너에서 열고 USB 프린터와 매수를 확인한 후 출력하세요.")
@@ -148,7 +156,10 @@ def main():
 
     def begin():
         ip = address.get().strip()
-        if ip not in ips: return status.set("목록에서 PC의 사설 IP를 선택하세요.")
+        try:
+            if not private(ip): raise ValueError()
+        except ValueError:
+            return status.set("PC의 사설 IPv4 주소를 입력하세요.")
         code = base64.b32encode(secrets.token_bytes(10)).decode("ascii")
         codeview.set("-".join(code[i:i+4] for i in range(0,16,4)))
         status.set("3분 동안 유효합니다. 앱의 파일 → PC로 보내기에서 입력하세요.")

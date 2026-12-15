@@ -38,7 +38,7 @@ class Transfer(unittest.TestCase):
             for change in [dict(text="{{SKU}}"),dict(text="A\nB"),dict(width=200),dict(type="image")]:
                 bad=json.loads(json.dumps(data))
                 bad["elements"][0].update(change)
-                with self.assertRaises(ValueError): clean(bad)
+                with self.assertRaises(ValueError): clean(json.dumps(bad))
 
 if __name__ == "__main__":
     unittest.main()
