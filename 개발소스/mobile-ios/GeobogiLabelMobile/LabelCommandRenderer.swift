@@ -11,6 +11,18 @@ enum LabelCommandRenderer {
         guard (1...100).contains(quantity) else {
             throw MobileValidationError(message: "출력 매수는 1~100 범위여야 합니다.")
         }
+        guard !template.elements.isEmpty else { throw MobileValidationError(message: "빈 도안입니다.") }
+        for item in template.elements where item.kind != .box && item.kind != .line {
+            let value = resolve(item.value, row: dataRow)
+            let reserved = settings.brand == .tsc ? "\"" : (settings.brand == .bixolon ? "'" : "^~")
+            guard !value.isEmpty, !value.contains("{{"), !value.contains("}}"),
+                  value.rangeOfCharacter(from: .controlCharacters) == nil,
+                  value.rangeOfCharacter(from: CharacterSet(charactersIn: reserved)) == nil,
+                  value == value.trimmingCharacters(in: .whitespacesAndNewlines) else {
+                throw MobileValidationError(message: "데이터 열 연결과 공백·특수 문자를 확인하세요.")
+            }
+            if item.kind == .barcode { _ = try barcodeValue(value) }
+        }
         let command: String
         let encoding: String.Encoding
         let fileExtension: String
@@ -31,12 +43,7 @@ enum LabelCommandRenderer {
             encoding = .utf8
             fileExtension = "zpl"
         case .sewoo:
-            guard settings.mediaHandling == .tearOff else {
-                throw MobileValidationError(message: "세우테크는 승인된 모델별 근거가 없어 뜯어내기만 사용할 수 있습니다.")
-            }
-            command = try renderZPL(settings: settings, template: template, row: dataRow, quantity: quantity)
-            encoding = .utf8
-            fileExtension = "zpl"
+            throw MobileValidationError(message: "세우테크는 모델별 검증 전까지 전송할 수 없습니다.")
         }
         guard let data = command.data(using: encoding) else {
             throw MobileValidationError(message: "프린터 명령 인코딩에 실패했습니다.")
@@ -209,7 +216,7 @@ enum LabelCommandRenderer {
         let clean = value.filter { scalar in
             scalar.unicodeScalars.allSatisfy { (32...126).contains($0.value) }
         }.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !clean.isEmpty else { throw MobileValidationError(message: "바코드 값을 입력하세요.") }
+        guard !clean.isEmpty, clean == value else { throw MobileValidationError(message: "바코드 값을 입력하세요.") }
         return clean
     }
 

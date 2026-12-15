@@ -1,4 +1,5 @@
 import Foundation
+import Combine
 
 @MainActor
 final class AppStore: ObservableObject {
@@ -73,6 +74,7 @@ final class AppStore: ObservableObject {
     func importTemplate(data: Data) throws {
         var decoded = try JSONDecoder().decode(LabelTemplate.self, from: data)
         decoded.normalize()
+        retryRows.removeAll()
         template = decoded
         selectedElementID = nil
     }
@@ -85,6 +87,7 @@ final class AppStore: ObservableObject {
 
     func importCSV(data: Data) throws {
         let table = try CSVDatabaseService.parse(data: data)
+        retryRows.removeAll()
         databaseColumns = table.columns
         databaseRows = table.rows
         selectedRowIDs.removeAll()
@@ -108,9 +111,10 @@ final class AppStore: ObservableObject {
     }
 
     func testConnection() async {
+        guard !isSending else { return }
         do {
             printState = .checking
-            try validateSettings()
+            try validateSettings(connectionOnly: true)
             try await lanClient.check(host: settings.host, port: UInt16(settings.port))
             printState = .ready
         } catch {
@@ -132,6 +136,7 @@ final class AppStore: ObservableObject {
     }
 
     private var isSending: Bool {
+        if case .checking = printState { return true }
         if case .sending = printState { return true }
         return false
     }
@@ -140,16 +145,18 @@ final class AppStore: ObservableObject {
         do {
             try validateSettings()
             let quantity = min(max(printQuantity, 1), 100)
+            let target = settings
+            let layout = template
             for (index, row) in rows.enumerated() {
                 retryRows = Array(rows[index...])
                 printState = .sending(current: index + 1, total: rows.count)
                 let rendered = try LabelCommandRenderer.render(
-                    settings: settings,
-                    template: template,
+                    settings: target,
+                    template: layout,
                     dataRow: row,
                     quantity: quantity
                 )
-                try await lanClient.send(rendered.data, host: settings.host, port: UInt16(settings.port))
+                try await lanClient.send(rendered.data, host: target.host, port: UInt16(target.port))
             }
             retryRows.removeAll()
             printState = .sent(count: rows.count)
@@ -160,13 +167,14 @@ final class AppStore: ObservableObject {
         }
     }
 
-    private func validateSettings() throws {
+    private func validateSettings(connectionOnly: Bool = false) throws {
         guard !settings.host.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw MobileValidationError(message: "프린터 IP를 입력하세요.")
         }
         guard (1...65535).contains(settings.port) else {
             throw MobileValidationError(message: "포트는 1부터 65535 사이여야 합니다.")
         }
+        if connectionOnly { return }
         guard (10...300).contains(template.widthMm), (10...300).contains(template.heightMm) else {
             throw MobileValidationError(message: "라벨 크기는 10~300mm 범위로 설정하세요.")
         }

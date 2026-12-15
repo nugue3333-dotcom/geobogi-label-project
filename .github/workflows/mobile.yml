@@ -2,6 +2,7 @@ name: Android preview
 on:
   push:
     branches: [feature/mobile-android-preview]
+    paths: ["개발소스/mobile-android-designer/**", "개발소스/barcode_label_automation/*.py", ".github/workflows/mobile.yml"]
 permissions:
   contents: read
 jobs:

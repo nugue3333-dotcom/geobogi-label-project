@@ -52,7 +52,7 @@ enum PrinterDPI: Int, Codable, CaseIterable, Identifiable {
 }
 
 struct PrinterSettings: Codable, Equatable {
-    var host = "192.168.0.130"
+    var host = ""
     var port = 9100
     var brand: PrinterBrand = .tsc
     var printMethod: PrintMethod = .directThermal

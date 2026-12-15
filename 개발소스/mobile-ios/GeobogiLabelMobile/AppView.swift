@@ -290,6 +290,8 @@ private struct DatabaseView: View {
 }
 
 private struct PrintView: View {
+    @State private var confirm = false
+    @State private var retry = false
     @EnvironmentObject private var store: AppStore
     var body: some View {
         ScrollView {
@@ -313,22 +315,30 @@ private struct PrintView: View {
                         Label("연결 확인", systemImage: "antenna.radiowaves.left.and.right").frame(maxWidth: .infinity)
                     }.buttonStyle(.bordered)
                 }
-                Button { Task { await store.printSelectedRows() } } label: {
+                Button { retry = false; confirm = true } label: {
                     Label("선택 항목 인쇄", systemImage: "printer.fill").frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.large)
                 .disabled(isSending)
                 if case .failed = store.printState, store.canRetry {
-                    Button { Task { await store.retryLastPrint() } } label: {
+                    Button { retry = true; confirm = true } label: {
                         Label("마지막 작업 다시 시도", systemImage: "arrow.clockwise").frame(maxWidth: .infinity)
                     }.buttonStyle(.bordered)
                 }
-                Text("명령 전송 완료는 프린터 수신 성공이며 실제 인쇄 완료와는 구분됩니다.")
+                Text("명령 전송 완료는 네트워크 전송 상태이며 실제 인쇄 완료와는 구분됩니다.")
                     .font(.caption).foregroundStyle(.secondary)
             }.padding()
         }
         .background(Brand.background)
+        .confirmationDialog("프린터로 전송할까요?", isPresented: $confirm, titleVisibility: .visible) {
+            Button("전송") { Task {
+                if retry { await store.retryLastPrint() } else { await store.printSelectedRows() }
+            } }
+            Button("취소", role: .cancel) {}
+        } message: {
+            Text("\(store.settings.host) · 항목별 \(store.printQuantity)매. 재시도 전에는 용지가 이미 나왔는지 확인하세요.")
+        }
         .navigationTitle("출력")
         .navigationBarTitleDisplayMode(.inline)
         .appAlert(store: store)
