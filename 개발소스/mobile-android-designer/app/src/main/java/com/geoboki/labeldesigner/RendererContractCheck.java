@@ -29,6 +29,16 @@ final class RendererContractCheck {
         require(csv.search("00999").size() == 1, "CSV all-column value search");
         require(csv.search("품목명").size() == 2, "CSV header search");
         expectUnresolvedFieldFailure();
+        LabelTemplate more = new LabelTemplate();
+        more.addBarcode("ABC01").code39 = true;
+        LabelElement line = more.addLine();
+        line.rotation = 90;
+        line.widthMm = 1;
+        line.heightMm = 20;
+        String tspl = LabelCommandRenderer.render(new PrinterSettings("tsc","127.0.0.1",9100,203,1),more).command;
+        require(tspl.contains("\"39\"") && tspl.contains(",160\r\n"), "Code39 and vertical line");
+        String zpl = LabelCommandRenderer.render(new PrinterSettings("zebra","127.0.0.1",9100,203,1),more).command;
+        require(zpl.contains("^B3N,N,"), "Zebra Code39");
         for (String value : new String[]{"123한", "00\n99", "ABC\"DEF", " 123", ""}) {
             LabelTemplate invalid = new LabelTemplate();
             invalid.addBarcode(value);

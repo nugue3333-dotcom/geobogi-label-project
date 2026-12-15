@@ -10,6 +10,7 @@ final class LabelElement {
     static final String TYPE_LINE = "line";
 
     String id;
+    boolean code39;
     String type;
     String sourceType;
     String field;
@@ -79,11 +80,13 @@ final class LabelElement {
                 widthMm, heightMm, textSizeMm, rotation, strokeMm);
         copy.sourceType = sourceType;
         copy.field = field;
+        copy.code39 = code39;
         return copy;
     }
 
     void clamp(float labelWidthMm, float labelHeightMm) {
-        float minWidth = TYPE_QR.equals(type) ? 8f : TYPE_LINE.equals(type) ? 4f : 6f;
+        boolean vertical = TYPE_LINE.equals(type) && (rotation == 90 || rotation == 270);
+        float minWidth = vertical ? 0.3f : TYPE_QR.equals(type) ? 8f : TYPE_LINE.equals(type) ? 4f : 6f;
         float minHeight = TYPE_QR.equals(type) ? 8f : TYPE_LINE.equals(type) ? 0.3f : 4f;
         widthMm = Math.max(minWidth, widthMm);
         heightMm = Math.max(minHeight, heightMm);

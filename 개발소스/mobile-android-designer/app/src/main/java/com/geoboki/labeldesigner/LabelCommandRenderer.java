@@ -31,6 +31,9 @@ final class LabelCommandRenderer {
         for (LabelElement item : template.elements) {
             if (LabelElement.TYPE_BOX.equals(item.type) || LabelElement.TYPE_LINE.equals(item.type)) continue;
             String value = item.value;
+            if (item.code39 && (PrinterSettings.BRAND_BIXOLON.equals(settings.brand)
+                    || value == null || !value.matches("[A-Z0-9 .$%+/-]{1,80}")))
+                throw new IllegalArgumentException("Code39는 TSC·Zebra에서 대문자·숫자와 허용 기호만 지원합니다.");
             if (value == null || value.trim().isEmpty()) throw new IllegalArgumentException("출력할 값이 비어 있습니다.");
             rejectUnresolvedField(value, "라벨 객체");
             if (!value.equals(value.trim()) || value.matches("(?s).*\\p{Cc}.*"))
@@ -74,16 +77,16 @@ final class LabelCommandRenderer {
     }
 
     private static void appendTsplElement(StringBuilder c, PrinterSettings s, LabelElement e) {
-        int x = mmToDots(e.xMm, s.dpi);
-        int y = mmToDots(e.yMm, s.dpi);
+        int x = mmToDots(e.xMm + (LabelElement.TYPE_LINE.equals(e.type) && e.rotation % 180 != 0 ? e.widthMm / 2 : 0), s.dpi);
+        int y = mmToDots(e.yMm + (LabelElement.TYPE_LINE.equals(e.type) && e.rotation % 180 == 0 ? e.heightMm / 2 : 0), s.dpi);
         if (LabelElement.TYPE_TEXT.equals(e.type)) {
             c.append("TEXT ").append(x).append(',').append(y).append(",\"")
                     .append(tsplFont(e.textSizeMm)).append("\",").append(e.rotation)
                     .append(",1,1,\"").append(sanitizeTspl(e.value)).append("\"\n");
         } else if (LabelElement.TYPE_BARCODE.equals(e.type)) {
             String value = sanitizeBarcode(e.value);
-            int module = code128ModuleWidth(value, mmToDots(e.widthMm, s.dpi));
-            c.append("BARCODE ").append(x).append(',').append(y).append(",\"128\",")
+            int module = moduleWidth(e, value, mmToDots(e.widthMm, s.dpi));
+            c.append("BARCODE ").append(x).append(',').append(y).append(e.code39 ? ",\"39\"," : ",\"128\",")
                     .append(mmToDots(e.heightMm, s.dpi)).append(",1,").append(e.rotation)
                     .append(',').append(module).append(',').append(Math.max(2, module * 2)).append(",\"")
                     .append(value).append("\"\n");
@@ -98,7 +101,7 @@ final class LabelCommandRenderer {
                     .append(Math.max(1, mmToDots(e.strokeMm, s.dpi))).append("\n");
         } else if (LabelElement.TYPE_LINE.equals(e.type)) {
             int w = e.rotation == 90 || e.rotation == 270 ? Math.max(1, mmToDots(e.strokeMm, s.dpi)) : mmToDots(e.widthMm, s.dpi);
-            int h = e.rotation == 90 || e.rotation == 270 ? mmToDots(e.widthMm, s.dpi) : Math.max(1, mmToDots(e.strokeMm, s.dpi));
+            int h = e.rotation == 90 || e.rotation == 270 ? mmToDots(e.heightMm, s.dpi) : Math.max(1, mmToDots(e.strokeMm, s.dpi));
             c.append("BAR ").append(x).append(',').append(y).append(',').append(w).append(',').append(h).append("\n");
         }
     }
@@ -114,8 +117,8 @@ final class LabelCommandRenderer {
     }
 
     private static void appendZplElement(StringBuilder c, PrinterSettings s, LabelElement e) {
-        int x = mmToDots(e.xMm, s.dpi);
-        int y = mmToDots(e.yMm, s.dpi);
+        int x = mmToDots(e.xMm + (LabelElement.TYPE_LINE.equals(e.type) && e.rotation % 180 != 0 ? e.widthMm / 2 : 0), s.dpi);
+        int y = mmToDots(e.yMm + (LabelElement.TYPE_LINE.equals(e.type) && e.rotation % 180 == 0 ? e.heightMm / 2 : 0), s.dpi);
         String o = zplOrientation(e.rotation);
         if (LabelElement.TYPE_TEXT.equals(e.type)) {
             int size = Math.max(14, mmToDots(e.textSizeMm, s.dpi));
@@ -124,10 +127,10 @@ final class LabelCommandRenderer {
         } else if (LabelElement.TYPE_BARCODE.equals(e.type)) {
             String value = sanitizeBarcode(e.value);
             int height = Math.max(12, mmToDots(e.heightMm, s.dpi));
-            int module = code128ModuleWidth(value, mmToDots(e.widthMm, s.dpi));
+            int module = moduleWidth(e, value, mmToDots(e.widthMm, s.dpi));
             c.append("^FO").append(x).append(',').append(y).append("^BY").append(module).append(",2,")
-                    .append(height).append("^BC").append(o).append(',').append(height)
-                    .append(",Y,N,N^FD").append(value).append("^FS\n");
+                    .append(height).append(e.code39 ? "^B3" : "^BC").append(o).append(e.code39 ? ",N," : ",").append(height)
+                    .append(e.code39 ? ",Y,N^FD" : ",Y,N,N^FD").append(value).append("^FS\n");
         } else if (LabelElement.TYPE_QR.equals(e.type)) {
             if (e.rotation != 0) {
                 throw new IllegalArgumentException("Zebra QR 코드는 공식 명령 기준으로 0도 회전만 지원합니다.");
@@ -141,7 +144,7 @@ final class LabelCommandRenderer {
                     .append(Math.max(1, mmToDots(e.strokeMm, s.dpi))).append("^FS\n");
         } else if (LabelElement.TYPE_LINE.equals(e.type)) {
             int w = e.rotation == 90 || e.rotation == 270 ? Math.max(1, mmToDots(e.strokeMm, s.dpi)) : mmToDots(e.widthMm, s.dpi);
-            int h = e.rotation == 90 || e.rotation == 270 ? mmToDots(e.widthMm, s.dpi) : Math.max(1, mmToDots(e.strokeMm, s.dpi));
+            int h = e.rotation == 90 || e.rotation == 270 ? mmToDots(e.heightMm, s.dpi) : Math.max(1, mmToDots(e.strokeMm, s.dpi));
             c.append("^FO").append(x).append(',').append(y).append("^GB").append(w).append(',').append(h).append(',').append(Math.min(w, h)).append("^FS\n");
         }
     }
@@ -161,14 +164,14 @@ final class LabelCommandRenderer {
     }
 
     private static void appendSlcsElement(StringBuilder c, PrinterSettings s, LabelElement e) {
-        int x = mmToDots(e.xMm, s.dpi);
-        int y = mmToDots(e.yMm, s.dpi);
+        int x = mmToDots(e.xMm + (LabelElement.TYPE_LINE.equals(e.type) && e.rotation % 180 != 0 ? e.widthMm / 2 : 0), s.dpi);
+        int y = mmToDots(e.yMm + (LabelElement.TYPE_LINE.equals(e.type) && e.rotation % 180 == 0 ? e.heightMm / 2 : 0), s.dpi);
         if (LabelElement.TYPE_TEXT.equals(e.type)) {
             c.append('T').append(x).append(',').append(y).append(",c,1,1,").append(slcsRotation(e.rotation))
                     .append(",0,N,N,'").append(sanitizeSlcs(e.value)).append("'\n");
         } else if (LabelElement.TYPE_BARCODE.equals(e.type)) {
             String value = sanitizeBarcode(e.value);
-            int module = code128ModuleWidth(value, mmToDots(e.widthMm, s.dpi));
+            int module = moduleWidth(e, value, mmToDots(e.widthMm, s.dpi));
             c.append("B1").append(x).append(',').append(y).append(",1,")
                     .append(module).append(',').append(Math.max(2, module * 3)).append(',')
                     .append(Math.max(12, mmToDots(e.heightMm, s.dpi))).append(',')
@@ -184,7 +187,7 @@ final class LabelCommandRenderer {
                     .append(Math.max(1, mmToDots(e.strokeMm, s.dpi))).append("\n");
         } else if (LabelElement.TYPE_LINE.equals(e.type)) {
             int x2 = x + (e.rotation == 90 || e.rotation == 270 ? 0 : mmToDots(e.widthMm, s.dpi));
-            int y2 = y + (e.rotation == 90 || e.rotation == 270 ? mmToDots(e.widthMm, s.dpi) : 0);
+            int y2 = y + (e.rotation == 90 || e.rotation == 270 ? mmToDots(e.heightMm, s.dpi) : 0);
             c.append("L").append(x).append(',').append(y).append(',').append(x2).append(',').append(y2).append(',')
                     .append(Math.max(1, mmToDots(e.strokeMm, s.dpi))).append("\n");
         }
@@ -228,7 +231,12 @@ final class LabelCommandRenderer {
         return 0;
     }
 
-    private static int code128ModuleWidth(String value, int availableDots) {
+    private static int moduleWidth(LabelElement e, String value, int availableDots) {
+        if (e.code39) {
+            int dots = availableDots / ((value.length()+2)*13+20);
+            if (dots < 1) throw new IllegalArgumentException("Code39 폭을 늘리세요.");
+            return Math.min(dots, 10);
+        }
         int modules = Math.max(1, value.length() * 11 + 35);
         return Math.max(1, Math.min(10, availableDots / modules));
     }

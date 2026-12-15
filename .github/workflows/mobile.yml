@@ -29,7 +29,7 @@ jobs:
           src=app/src/main/java/com/geoboki/labeldesigner
           javac -encoding UTF-8 -d /tmp/check "$src"/{RendererContractCheck,LabelCommandRenderer,PrinterSettings,RenderedCommand,CsvTable,LabelElement,LabelTemplate}.java
           java -cp /tmp/check com.geoboki.labeldesigner.RendererContractCheck
-          gradle --no-daemon assembleDebug
+          gradle --no-daemon testDebugUnitTest assembleDebug
           cp app/build/outputs/apk/debug/app-debug.apk Mobile.apk
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose Mobile.apk
           sha256sum Mobile.apk

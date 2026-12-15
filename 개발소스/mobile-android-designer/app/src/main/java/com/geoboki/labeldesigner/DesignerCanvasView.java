@@ -20,6 +20,12 @@ final class DesignerCanvasView extends View {
     private final RectF labelRect = new RectF();
     private final LabelTemplate template = new LabelTemplate();
     private SelectionListener listener;
+    private java.util.Map<String,String> row = java.util.Collections.emptyMap();
+
+    void previewRow(java.util.Map<String,String> values) {
+        row = new java.util.LinkedHashMap<>(values);
+        invalidate();
+    }
     private float scale = 1f;
     private float dragStartXMm;
     private float dragStartYMm;
@@ -206,7 +212,8 @@ final class DesignerCanvasView extends View {
     }
 
     private void drawElements(Canvas canvas) {
-        for (LabelElement element : template.elements) {
+        LabelTemplate preview = row.isEmpty() ? template : TemplateJson.resolve(template, row);
+        for (LabelElement element : preview.elements) {
             RectF rect = elementRect(element);
             if (LabelElement.TYPE_BARCODE.equals(element.type)) {
                 drawBarcode(canvas, element, rect);
@@ -237,54 +244,49 @@ final class DesignerCanvasView extends View {
     }
 
     private void drawBarcode(Canvas canvas, LabelElement element, RectF rect) {
-        canvas.save();
-        canvas.rotate(element.rotation, rect.centerX(), rect.centerY());
-        paint.setStyle(Paint.Style.FILL);
-        paint.setColor(Color.TRANSPARENT);
-        canvas.drawRect(rect, paint);
-        paint.setColor(Color.rgb(17, 24, 39));
-
-        String value = element.value == null ? "" : element.value;
-        int bars = Math.max(24, value.length() * 7);
-        float x = rect.left + dp(2);
-        float available = Math.max(1f, rect.width() - dp(4));
-        float unit = available / bars;
-        int seed = Math.max(1, value.hashCode());
-        for (int i = 0; i < bars; i++) {
-            int bit = Math.abs(seed + i * 31 + (i < value.length() ? value.charAt(i) : i)) % 5;
-            if (bit == 0 || bit == 2 || bit == 4) {
-                float barW = Math.max(1f, unit * (bit == 4 ? 1.7f : 1f));
-                canvas.drawRect(x, rect.top + dp(2), x + barW, rect.bottom - dp(8), paint);
-            }
-            x += unit;
-        }
-        textPaint.setColor(Color.rgb(17, 24, 39));
-        textPaint.setTextSize(Math.max(9f, element.textSizeMm * scale));
-        textPaint.setTextAlign(Paint.Align.CENTER);
-        canvas.drawText(value, rect.centerX(), rect.bottom - dp(1), textPaint);
-        textPaint.setTextAlign(Paint.Align.LEFT);
-        canvas.restore();
+        drawSymbol(canvas, element, rect, element.code39 ? "CODE_39" : "CODE_128");
     }
 
     private void drawQr(Canvas canvas, LabelElement element, RectF rect) {
+        drawSymbol(canvas, element, rect, "QR_CODE");
+    }
+
+    private void drawSymbol(Canvas canvas, LabelElement element, RectF rect, String format) {
         canvas.save();
         canvas.rotate(element.rotation, rect.centerX(), rect.centerY());
+        canvas.clipRect(rect);
         paint.setStyle(Paint.Style.FILL);
         paint.setColor(Color.WHITE);
-        canvas.drawRect(rect, paint);
-        paint.setColor(Color.rgb(17, 24, 39));
-        int cells = 21;
-        float size = Math.min(rect.width(), rect.height()) / cells;
-        int seed = Math.max(1, element.value.hashCode());
-        for (int row = 0; row < cells; row++) {
-            for (int col = 0; col < cells; col++) {
-                boolean finder = (row < 7 && col < 7) || (row < 7 && col >= cells - 7) || (row >= cells - 7 && col < 7);
-                boolean dark = finder ? (row % 6 == 0 || col % 6 == 0 || (row % 6 >= 2 && row % 6 <= 4 && col % 6 >= 2 && col % 6 <= 4))
-                        : Math.abs(seed + row * 31 + col * 17) % 3 == 0;
-                if (dark) canvas.drawRect(rect.left + col * size, rect.top + row * size,
-                        rect.left + (col + 1) * size, rect.top + (row + 1) * size, paint);
+        canvas.drawRect(rect,paint);
+        String value = element.value;
+        boolean qr = format.equals("QR_CODE");
+        float caption = qr ? 0 : Math.min(dp(14),rect.height()*.24f);
+        textPaint.setColor(Color.rgb(17,24,39));
+        textPaint.setTextAlign(Paint.Align.CENTER);
+        textPaint.setTextSize(Math.min(dp(13),rect.height()*.22f));
+        if (value.isEmpty() || value.contains("{{") || value.contains("}}")) {
+            canvas.drawText(value.isEmpty() ? "빈 값" : value,rect.centerX(),rect.centerY(),textPaint);
+        } else {
+            try {
+                Class<?> encoder = Class.forName("com.geoboki.labeldesigner.BarcodePreview");
+                boolean[][] bits = (boolean[][])encoder.getMethod("modules",String.class,String.class)
+                        .invoke(null,value,format);
+                float dx = rect.width()/bits[0].length;
+                float dy = (rect.height()-caption)/bits.length;
+                if (qr) dx = dy = Math.min(dx,dy);
+                float left = rect.centerX() - dx*bits[0].length/2;
+                float top = rect.centerY() - (dy*bits.length+caption)/2;
+                paint.setColor(Color.BLACK);
+                paint.setAntiAlias(false);
+                for (int y=0;y<bits.length;y++) for (int x=0;x<bits[y].length;x++)
+                    if (bits[y][x]) canvas.drawRect(left+x*dx,top+y*dy,left+(x+1)*dx,top+(y+1)*dy,paint);
+                paint.setAntiAlias(true);
+                if (!qr) canvas.drawText(value,rect.centerX(),rect.bottom-1,textPaint);
+            } catch (ReflectiveOperationException ex) {
+                canvas.drawText("미리보기 불가",rect.centerX(),rect.centerY(),textPaint);
             }
         }
+        textPaint.setTextAlign(Paint.Align.LEFT);
         canvas.restore();
     }
 
@@ -300,9 +302,9 @@ final class DesignerCanvasView extends View {
         paint.setStrokeWidth(Math.max(1f, element.strokeMm * scale));
         paint.setColor(Color.rgb(17, 24, 39));
         if (element.rotation == 90 || element.rotation == 270) {
-            canvas.drawLine(rect.left, rect.top, rect.left, rect.top + element.widthMm * scale, paint);
+            canvas.drawLine(rect.centerX(), rect.top, rect.centerX(), rect.bottom, paint);
         } else {
-            canvas.drawLine(rect.left, rect.top, rect.right, rect.top, paint);
+            canvas.drawLine(rect.left, rect.centerY(), rect.right, rect.centerY(), paint);
         }
     }
 

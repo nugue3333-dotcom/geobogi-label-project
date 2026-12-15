@@ -24,7 +24,8 @@ final class TemplateJson {
             JSONObject value = new JSONObject();
             value.put("id", item.id);
             value.put("type", item.sourceType == null ? item.type : item.sourceType);
-            if (LabelElement.TYPE_BARCODE.equals(item.type)) value.put("barcode_type", "code128");
+            if (item.code39) value.put("barcode_type", "code39");
+            else if (LabelElement.TYPE_BARCODE.equals(item.type)) value.put("barcode_type", "code128");
             if (LabelElement.TYPE_QR.equals(item.type)) value.put("barcode_type", "qr");
             value.put("value", item.value);
             value.put("text", item.value);
@@ -62,8 +63,9 @@ final class TemplateJson {
                 JSONObject item = elements.getJSONObject(i);
                 String sourceType = item.optString("type", "text");
                 String type = normalizeType(sourceType, item.optString("barcode_type"));
-                if (LabelElement.TYPE_BARCODE.equals(type) && !item.optString("barcode_type","code128").equalsIgnoreCase("code128"))
-                    throw new JSONException("지원하지 않는 바코드입니다. Code128과 QR만 지원합니다.");
+                boolean code39 = LabelElement.TYPE_BARCODE.equals(type) && item.optString("barcode_type").equalsIgnoreCase("code39");
+                if (LabelElement.TYPE_BARCODE.equals(type) && !code39 && !item.optString("barcode_type","code128").equalsIgnoreCase("code128"))
+                    throw new JSONException("지원하지 않는 바코드입니다. Code128, Code39, QR만 지원합니다.");
                 if (item.optBoolean("reverse",false)) throw new JSONException("반전 객체는 PC에서 확인하세요.");
                 String text = item.has("text") ? item.optString("text") : item.optString("value");
                 String field = item.optString("field");
@@ -78,6 +80,7 @@ final class TemplateJson {
                 );
                 element.sourceType = sourceType;
                 element.field = field;
+                element.code39 = code39;
                 template.elements.add(element);
             }
         }
@@ -99,6 +102,7 @@ final class TemplateJson {
                     item.widthMm, item.heightMm, item.textSizeMm, item.rotation, item.strokeMm);
             copy.sourceType = item.sourceType;
             copy.field = item.field;
+            copy.code39 = item.code39;
             resolved.elements.add(copy);
         }
         resolved.normalize();

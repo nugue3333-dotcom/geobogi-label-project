@@ -12,7 +12,8 @@ PYTHONPATH=app/src/main/python:../barcode_label_automation python3 - <<'PY'
 import json, mobile_examples as e, mobile_reader as r
 assert json.loads(e.sample(1))['elements'][1]['text'] == '0017'
 assert json.loads(e.sample(2))['elements'][0]['text'] == '00123456'
-for bad in [b'', e.archive(e.body())[:-2], e.example(), e.symbol_example(7, 0)]:
+assert json.loads(r.convert(e.symbol_example(7,0)))["elements"][0]["barcode_type"] == "code39"
+for bad in [b'', e.archive(e.body())[:-2], e.example(), e.symbol_example(24, 4)]:
     try:
         r.convert(bad)
     except ValueError:

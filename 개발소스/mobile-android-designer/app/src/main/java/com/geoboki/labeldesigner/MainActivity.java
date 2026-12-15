@@ -72,6 +72,7 @@ public class MainActivity extends Activity {
     private Button connectionButton;
     private CsvTable csvTable;
     private Map<String, String> selectedRow = new LinkedHashMap<>();
+    private String pairedAddress = "";
     private String printerIp = "";
     private int printerPort = 9100;
     private int dpi = 203;
@@ -180,7 +181,7 @@ public class MainActivity extends Activity {
         String[] items = {"새 빈 템플릿", "JSON 템플릿 저장", "PC 도안 열기 (.cllabel / .json)", "PC 예제 열기"};
         if (getPackageName().endsWith(".preview")) {
             items = new String[]{items[0], items[1], items[2], items[3],
-                    "BarTender / Label Artist 열기", "BTW 예제", "LAFX 예제"};
+                    "BarTender / Label Artist 열기", "BTW 예제", "LAFX 예제", "PC로 보내기 (USB 프린터)"};
         }
         new AlertDialog.Builder(this).setTitle("파일")
                 .setItems(items, (d, which) -> {
@@ -188,6 +189,7 @@ public class MainActivity extends Activity {
                     else if (which == 1) createDocument("application/json", "chaeumlab-label.json", SAVE_TEMPLATE);
                     else if (which == 2) openDocument("*/*", OPEN_TEMPLATE);
                     else if (which == 4) openDocument("*/*", OPEN_FOREIGN);
+                    else if (which == 7) showPcTransfer();
                     else if (which >= 5) openForeign(null, which - 4);
                     else {
                         try (InputStream sample = getResources().openRawResource(
@@ -204,7 +206,7 @@ public class MainActivity extends Activity {
                 .setNegativeButton("취소", null)
                 .setPositiveButton("새로 만들기", (d, w) -> {
                     canvasView.newBlankTemplate();
-                    selectedRow.clear();
+                    selectedRow.clear(); canvasView.previewRow(selectedRow);
                     dataStatus.setText(csvTable == null ? "DB 연결 안 됨" : sourceName + " 연결됨 | 출력 행 미선택");
                     setStatus("빈 템플릿을 만들었습니다.", false);
                 }).show();
@@ -234,7 +236,7 @@ public class MainActivity extends Activity {
                     else if (which == 2) showRowPicker();
                     else {
                         csvTable = null;
-                        selectedRow.clear();
+                        selectedRow.clear(); canvasView.previewRow(selectedRow);
                         dataStatus.setText("DB 연결 안 됨");
                         setStatus(sourceName + " 연결을 해제했습니다.", false);
                     }
@@ -271,6 +273,7 @@ public class MainActivity extends Activity {
             int rowIndex = indexes.get(i);
             Button row = actionButton(csvTable.summary(rowIndex), false, v -> {
                 selectedRow = new LinkedHashMap<>(csvTable.rows.get(rowIndex));
+                canvasView.previewRow(selectedRow);
                 dataStatus.setText("선택 행 | " + csvTable.summary(rowIndex));
                 setStatus(sourceName + " 행을 선택했습니다. {{열이름}} 객체가 선택 값으로 출력됩니다.", false);
             });
@@ -279,6 +282,51 @@ public class MainActivity extends Activity {
             holder.addView(row, bottomMargin(dp(4)));
         }
         if (indexes.size() > limit) holder.addView(note("검색 결과가 많아 처음 100건만 표시합니다. 검색어를 더 입력하세요."));
+    }
+
+    private void showPcTransfer() {
+        if (!sendButton.isEnabled()) { showError("진행 중인 작업을 먼저 확인하세요."); return; }
+        final String payload;
+        final LabelTemplate doc = resolvedTemplate();
+        try {
+            if (doc.elements.isEmpty()) throw new IllegalArgumentException("먼저 도안을 여세요.");
+            for (LabelElement item : doc.elements) {
+                if (item.value.contains("{{") || item.value.contains("}}"))
+                    throw new IllegalArgumentException("데이터 행과 연결할 열을 확인하세요.");
+            }
+            payload = TemplateJson.encode(doc);
+        } catch (Exception ex) { showError(safeMessage(ex)); return; }
+        EditText host = edit("", InputType.TYPE_CLASS_TEXT);
+        EditText code = edit("", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        LinearLayout fields = dialogBox();
+        fields.addView(note("PC에서 ChaeumReceiver를 열고 수신 시작을 누르세요. 선택한 행의 값만 도안에 반영됩니다. 출력은 PC에서 직접 진행하세요."));
+        fields.addView(inputGroup("PC IP 주소", host));
+        fields.addView(inputGroup("일회용 연결 코드", code));
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("PC로 보내기")
+                .setView(dialogScroll(fields)).setPositiveButton("전송 확인", null).setNegativeButton("취소", null).create();
+        dialog.setOnShowListener(x -> dialog.getButton(-1).setOnClickListener(v -> {
+            String ip = host.getText().toString().trim();
+            String pin;
+            try {
+                if (ip.isEmpty()) throw new IllegalArgumentException("PC IP를 입력하세요.");
+                pin = PcTransfer.normalize(code.getText().toString());
+            } catch (IllegalArgumentException e) { showError(e.getMessage()); return; }
+            new AlertDialog.Builder(this).setTitle("PC로 도안 전송")
+                .setMessage(ip + "에 객체 " + doc.elements.size() + "개를 보냅니다. 수신 후 PC에서 저장해야 합니다.")
+                .setNegativeButton("취소", null).setPositiveButton("보내기", (d,w) -> {
+                    dialog.dismiss();
+                    setBusy(true,"전송 중");
+                    new Thread(() -> {
+                        try {
+                            PcTransfer.send(ip, pin, payload);
+                            runOnUiThread(() -> { setBusy(false,"연결 확인"); setStatus("PC 수신 완료 · PC에서 저장 및 출력하세요.", false); });
+                        } catch (Exception e) {
+                            runOnUiThread(() -> { setBusy(false,"연결 확인"); showError("PC 수신을 확인하지 못했습니다. PC에서 저장 여부와 연결 코드를 확인하세요."); });
+                        }
+                    }).start();
+                }).show();
+        }));
+        dialog.show();
     }
 
     private void showSettingsDialog() {
@@ -292,10 +340,39 @@ public class MainActivity extends Activity {
         Spinner after = spinner(AFTER_LABELS); after.setSelection(afterIndex);
         LinearLayout box = dialogBox();
         box.addView(twoColumn(inputGroup("라벨 가로(mm)", width), inputGroup("라벨 세로(mm)", height)));
-        box.addView(twoColumn(inputGroup("프린터 IP", ip), inputGroup("포트", port)));
+        View network = twoColumn(inputGroup("프린터 IP", ip), inputGroup("포트", port));
+        String[] chosen = {pairedAddress};
+        android.widget.CheckBox radio = new android.widget.CheckBox(this);
+        radio.setText("블루투스 프린터 (SPP)");
+        radio.setChecked(!pairedAddress.isEmpty());
+        Button choose = actionButton(pairedAddress.isEmpty() ? "페어링 기기 선택" : pairedAddress, false, v -> {
+            if (Build.VERSION.SDK_INT >= 31 && checkSelfPermission(PairedPrinter.PERMISSION) != 0) {
+                requestPermissions(new String[]{PairedPrinter.PERMISSION}, 227);
+                android.widget.Toast.makeText(this, "권한 허용 후 기기 선택을 다시 누르세요.", android.widget.Toast.LENGTH_LONG).show();
+                return;
+            }
+            try {
+                Map<String,String> paired = PairedPrinter.devices();
+                String[] addresses = paired.keySet().toArray(new String[0]);
+                new AlertDialog.Builder(this).setTitle("페어링 기기 선택")
+                    .setItems(paired.values().toArray(new String[0]), (d,i) -> {
+                        chosen[0] = addresses[i];
+                        ((Button)v).setText(paired.get(chosen[0]));
+                    }).show();
+            } catch (RuntimeException ex) { showError(safeMessage(ex)); }
+        });
+        Runnable refresh = () -> {
+            network.setVisibility(radio.isChecked() ? View.GONE : View.VISIBLE);
+            choose.setVisibility(radio.isChecked() ? View.VISIBLE : View.GONE);
+        };
+        radio.setOnCheckedChangeListener((v,on) -> refresh.run());
+        refresh.run();
+        if (getPackageName().endsWith(".preview")) box.addView(radio);
+        box.addView(choose);
+        box.addView(network);
         box.addView(twoColumn(inputGroup("브랜드", brand), inputGroup("해상도", dpiSpinner)));
         box.addView(twoColumn(inputGroup("용지 유형", media), inputGroup("인쇄 후 작업", after)));
-        box.addView(note("무선 LAN 전용입니다. 휴대폰과 프린터가 같은 네트워크에 있어야 합니다."));
+        box.addView(note("LAN은 같은 네트워크에서, 블루투스는 이미 페어링한 SPP 장비에서 사용하세요. BLE 전용 장비는 지원하지 않습니다."));
         AlertDialog dialog = new AlertDialog.Builder(this).setTitle("프린터 설정")
                 .setView(dialogScroll(box)).setNegativeButton("취소", null)
                 .setPositiveButton("저장", null).create();
@@ -303,15 +380,17 @@ public class MainActivity extends Activity {
             try {
                 float w = parseFloat(width, "라벨 가로");
                 float h = parseFloat(height, "라벨 세로");
-                int p = parseInt(port, "포트");
+                int p = radio.isChecked() ? printerPort : parseInt(port, "포트");
                 if (w < 10 || h < 10 || w > 300 || h > 300) throw new IllegalArgumentException("라벨 크기는 10~300mm 범위로 입력하세요.");
                 if (p < 1 || p > 65535) throw new IllegalArgumentException("포트는 1~65535 범위로 입력하세요.");
-                if (ip.getText().toString().trim().isEmpty()) throw new IllegalArgumentException("프린터 IP를 입력하세요.");
+                if (radio.isChecked() && chosen[0].isEmpty()) throw new IllegalArgumentException("블루투스 장비를 선택하세요.");
+                if (!radio.isChecked() && ip.getText().toString().trim().isEmpty()) throw new IllegalArgumentException("프린터 IP를 입력하세요.");
                 PrinterSettings candidate = new PrinterSettings(BRAND_VALUES[brand.getSelectedItemPosition()],
                         ip.getText().toString().trim(), p, DPI_VALUES[dpiSpinner.getSelectedItemPosition()], printQty,
                         MEDIA_VALUES[media.getSelectedItemPosition()], AFTER_VALUES[after.getSelectedItemPosition()]);
                 LabelCommandRenderer.render(candidate, sampleTemplateForValidation());
-                printerIp = ip.getText().toString().trim();
+                pairedAddress = radio.isChecked() ? chosen[0] : "";
+                if (!radio.isChecked()) printerIp = ip.getText().toString().trim();
                 printerPort = p;
                 brandIndex = brand.getSelectedItemPosition();
                 dpi = DPI_VALUES[dpiSpinner.getSelectedItemPosition()];
@@ -352,15 +431,25 @@ public class MainActivity extends Activity {
         box.addView(inputGroup("방향", rotation));
         box.addView(twoColumn(actionButton("복제", false, v -> { canvasView.duplicateSelected(); setStatus("객체를 복제했습니다.", false); }),
                 actionButton("삭제", true, v -> { canvasView.deleteSelected(); setStatus("객체를 삭제했습니다.", false); })));
-        AlertDialog dialog = new AlertDialog.Builder(this).setTitle(typeLabel(selected.type) + " 속성")
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle((selected.code39 ? "Code39" : typeLabel(selected.type)) + " 속성")
                 .setView(dialogScroll(box)).setNegativeButton("취소", null).setPositiveButton("적용", null).create();
         dialog.setOnShowListener(ignore -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
             try {
+                float nextX = parseFloat(x, "X"), nextY = parseFloat(y, "Y");
+                float nextW = parseFloat(w, "W"), nextH = parseFloat(h, "H");
+                float nextSize = parseFloat(textSize, "글자 크기"), nextStroke = parseFloat(stroke, "선 두께");
+                if (!(nextW > 0 && nextH > 0 && nextSize > 0 && nextStroke > 0))
+                    throw new IllegalArgumentException("크기와 두께는 0보다 커야 합니다.");
                 selected.value = value.getText().toString().trim();
-                selected.xMm = parseFloat(x, "X"); selected.yMm = parseFloat(y, "Y");
-                selected.widthMm = parseFloat(w, "W"); selected.heightMm = parseFloat(h, "H");
-                selected.textSizeMm = parseFloat(textSize, "글자 크기"); selected.strokeMm = parseFloat(stroke, "선 두께");
-                selected.rotation = ROTATION_VALUES[rotation.getSelectedItemPosition()];
+                selected.xMm = nextX; selected.yMm = nextY;
+                selected.widthMm = nextW; selected.heightMm = nextH;
+                selected.textSizeMm = nextSize; selected.strokeMm = nextStroke;
+                int nextRotation = ROTATION_VALUES[rotation.getSelectedItemPosition()];
+                if (LabelElement.TYPE_LINE.equals(selected.type) && nextRotation % 180 != selected.rotation % 180) {
+                    selected.widthMm = nextH;
+                    selected.heightMm = nextW;
+                }
+                selected.rotation = nextRotation;
                 selected.clamp(canvasView.template().widthMm, canvasView.template().heightMm);
                 canvasView.refresh(); updateSelection(selected); setStatus("객체 속성을 적용했습니다.", false); dialog.dismiss();
             } catch (RuntimeException ex) { showError(ex.getMessage()); }
@@ -382,8 +471,9 @@ public class MainActivity extends Activity {
                 PrinterSettings settings = collectPrinterSettings(parsed);
                 LabelTemplate template = resolvedTemplate();
                 RenderedCommand command = LabelCommandRenderer.render(settings, template);
+                String device = pairedAddress;
                 StringBuilder summary = new StringBuilder(BRAND_LABELS[brandIndex])
-                        .append(" · ").append(settings.ipAddress).append(":").append(settings.port)
+                        .append(" · ").append(device.isEmpty() ? settings.ipAddress + ":" + settings.port : "SPP " + device)
                         .append("\n").append(format(template.widthMm)).append(" × ").append(format(template.heightMm))
                         .append(" mm · ").append(settings.dpi).append(" dpi · ").append(parsed).append("장")
                         .append("\n").append(MEDIA_LABELS[mediaIndex]).append(" · ").append(AFTER_LABELS[afterIndex]);
@@ -396,7 +486,7 @@ public class MainActivity extends Activity {
                             printQty = parsed;
                             saveSettings();
                             dialog.dismiss();
-                            sendLabel(settings, command);
+                            sendLabel(settings, command, device);
                         }).show();
             } catch (RuntimeException ex) { showError(ex.getMessage()); }
         }));
@@ -407,22 +497,25 @@ public class MainActivity extends Activity {
         PrinterSettings settings;
         try { settings = collectPrinterSettings(printQty); }
         catch (RuntimeException ex) { showError(ex.getMessage()); return; }
+        String device = pairedAddress;
         setBusy(true, "연결 확인 중...");
         new Thread(() -> {
             try {
-                PrinterSender.checkConnection(settings);
-                runOnUiThread(() -> { setBusy(false, "연결됨"); setStatus("프린터 LAN 연결을 확인했습니다.", false); });
+                if (device.isEmpty()) PrinterSender.checkConnection(settings);
+                else PairedPrinter.transfer(device, null);
+                runOnUiThread(() -> { setBusy(false, "연결됨"); setStatus("프린터 연결을 확인했습니다.", false); });
             } catch (Exception ex) {
                 runOnUiThread(() -> { setBusy(false, "연결 확인"); showError("프린터 연결 실패: " + safeMessage(ex)); });
             }
         }).start();
     }
 
-    private void sendLabel(PrinterSettings settings, RenderedCommand command) {
+    private void sendLabel(PrinterSettings settings, RenderedCommand command, String device) {
         setBusy(true, "전송 중...");
         new Thread(() -> {
             try {
-                PrinterSender.send(settings, command);
+                if (device.isEmpty()) PrinterSender.send(settings, command);
+                else PairedPrinter.transfer(device, command);
                 runOnUiThread(() -> { setBusy(false, "연결 확인"); setStatus("명령 전송 완료. 실제 라벨 배출 상태를 확인하세요.", false); });
             } catch (Exception ex) {
                 runOnUiThread(() -> {
@@ -438,7 +531,7 @@ public class MainActivity extends Activity {
     }
 
     private PrinterSettings collectPrinterSettings(int qty) {
-        if (printerIp.trim().isEmpty()) throw new IllegalArgumentException("프린터 IP를 설정하세요.");
+        if (pairedAddress.isEmpty() && printerIp.trim().isEmpty()) throw new IllegalArgumentException("프린터 IP를 설정하세요.");
         return new PrinterSettings(BRAND_VALUES[brandIndex], printerIp, printerPort, dpi, qty,
                 MEDIA_VALUES[mediaIndex], AFTER_VALUES[afterIndex]);
     }
@@ -480,7 +573,7 @@ public class MainActivity extends Activity {
             } else if (requestCode == OPEN_CSV) {
                 csvTable = CsvTable.parse(readText(uri));
                 sourceName = "CSV";
-                selectedRow.clear();
+                selectedRow.clear(); canvasView.previewRow(selectedRow);
                 dataStatus.setText("CSV 연결됨 | " + csvTable.rows.size() + "행 | 출력 행 미선택");
                 setStatus("CSV를 가져왔습니다. DB 메뉴에서 행을 선택하세요.", false);
                 showRowPicker();
@@ -535,7 +628,7 @@ public class MainActivity extends Activity {
                 .setMessage(summary + (foreign ? "\n편집용 사본입니다. DB 연결은 옮겨지지 않습니다. 인쇄 전 값과 위치를 확인하세요." : "") + "\n현재 편집 내용과 선택 행이 초기화됩니다. PC 글꼴·정렬은 달라질 수 있습니다. 원본은 유지됩니다.")
                 .setNegativeButton("취소", null).setPositiveButton("불러오기", (d,w) -> {
                     canvasView.loadTemplate(imported);
-                    selectedRow.clear();
+                    selectedRow.clear(); canvasView.previewRow(selectedRow);
                     dataStatus.setText(csvTable == null ? "DB 연결 안 됨" : sourceName + " 연결됨 | 출력 행 미선택");
                     setStatus("도안을 불러왔습니다. " + summary, false);
                 }).show();
@@ -552,7 +645,7 @@ public class MainActivity extends Activity {
                     loading.dismiss();
                     csvTable = imported;
                     sourceName = "엑셀";
-                    selectedRow.clear();
+                    selectedRow.clear(); canvasView.previewRow(selectedRow);
                     dataStatus.setText("엑셀 연결됨 | " + imported.rows.size() + "행 | 출력 행 미선택");
                     setStatus("출력할 행을 선택하세요.", false);
                     showRowPicker();
@@ -605,6 +698,7 @@ public class MainActivity extends Activity {
 
     private void loadSettings() {
         SharedPreferences p = getSharedPreferences("chaeumlab_printer", MODE_PRIVATE);
+        pairedAddress = p.getString("paired", "");
         printerIp = p.getString("ip", printerIp); printerPort = p.getInt("port", printerPort);
         dpi = p.getInt("dpi", dpi); printQty = p.getInt("qty", printQty);
         brandIndex = clampIndex(p.getInt("brand", 0), BRAND_VALUES.length);
@@ -614,14 +708,14 @@ public class MainActivity extends Activity {
 
     private void saveSettings() {
         getSharedPreferences("chaeumlab_printer", MODE_PRIVATE).edit()
-                .putString("ip", printerIp).putInt("port", printerPort).putInt("dpi", dpi).putInt("qty", printQty)
+                .putString("paired", pairedAddress).putString("ip", printerIp).putInt("port", printerPort).putInt("dpi", dpi).putInt("qty", printQty)
                 .putInt("brand", brandIndex).putInt("media", mediaIndex).putInt("after", afterIndex).apply();
     }
 
     private void updateSelection(LabelElement element) {
         if (selectedTitle == null) return;
         selectedTitle.setText(element == null ? "선택된 객체 없음 | 캔버스를 터치하세요"
-                : typeLabel(element.type) + " 선택 | X " + format(element.xMm) + " / Y " + format(element.yMm) + " / " + element.rotation + "도 | 눌러서 편집");
+                : (element.code39 ? "Code39" : typeLabel(element.type)) + " 선택 | X " + format(element.xMm) + " / Y " + format(element.yMm) + " / " + element.rotation + "도 | 눌러서 편집");
     }
 
     private String typeLabel(String type) {
