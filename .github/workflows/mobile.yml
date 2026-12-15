@@ -1,0 +1,53 @@
+name: Android preview
+on:
+  push:
+    branches: [feature/mobile-android-preview]
+permissions:
+  contents: read
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: 개발소스/mobile-android-designer
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+          cache-disabled: true
+      - name: Validate commands and build
+        run: |
+          src=app/src/main/java/com/geoboki/labeldesigner
+          javac -encoding UTF-8 -d /tmp/check "$src"/{RendererContractCheck,LabelCommandRenderer,PrinterSettings,RenderedCommand,CsvTable,LabelElement,LabelTemplate}.java
+          java -cp /tmp/check com.geoboki.labeldesigner.RendererContractCheck
+          gradle --no-daemon assembleDebug
+          cp app/build/outputs/apk/debug/app-debug.apk Mobile.apk
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose Mobile.apk
+          sha256sum Mobile.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Android-preview
+          path: 개발소스/mobile-android-designer/Mobile.apk
+          if-no-files-found: error
+      - name: Enable emulator acceleration
+        run: sudo chmod 666 /dev/kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          script: bash 개발소스/mobile-android-designer/smoke.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Android-screen
+          path: 개발소스/mobile-android-designer/screen.png

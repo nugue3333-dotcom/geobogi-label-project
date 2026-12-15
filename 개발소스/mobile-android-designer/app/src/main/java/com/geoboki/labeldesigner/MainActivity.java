@@ -68,7 +68,7 @@ public class MainActivity extends Activity {
     private Button connectionButton;
     private CsvTable csvTable;
     private Map<String, String> selectedRow = new LinkedHashMap<>();
-    private String printerIp = "192.168.0.130";
+    private String printerIp = "";
     private int printerPort = 9100;
     private int dpi = 203;
     private int printQty = 1;
@@ -94,6 +94,15 @@ public class MainActivity extends Activity {
         root.addView(toolbarCard());
         root.addView(selectionBar());
         root.addView(canvasCard(), new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1));
+        if (Build.VERSION.SDK_INT >= 35) {
+            root.setOnApplyWindowInsetsListener((view, insets) -> {
+                android.graphics.Insets edges = insets.getInsets(android.view.WindowInsets.Type.systemBars()
+                        | android.view.WindowInsets.Type.displayCutout());
+                view.setPadding(dp(10) + edges.left, dp(10) + edges.top,
+                        dp(10) + edges.right, dp(10) + edges.bottom);
+                return insets;
+            });
+        }
         setContentView(root);
     }
 
@@ -185,7 +194,7 @@ public class MainActivity extends Activity {
                     else if (which == 2) showInputDialog("QR 코드 추가", "{{QR}}", value -> canvasView.addQr(value));
                     else if (which == 3) canvasView.addBox();
                     else canvasView.addLine();
-                    setStatus("객체를 추가했습니다.", false);
+                    if (which >= 3) setStatus("객체를 추가했습니다.", false);
                 }).show();
     }
 
@@ -272,14 +281,16 @@ public class MainActivity extends Activity {
                 if (w < 10 || h < 10 || w > 300 || h > 300) throw new IllegalArgumentException("라벨 크기는 10~300mm 범위로 입력하세요.");
                 if (p < 1 || p > 65535) throw new IllegalArgumentException("포트는 1~65535 범위로 입력하세요.");
                 if (ip.getText().toString().trim().isEmpty()) throw new IllegalArgumentException("프린터 IP를 입력하세요.");
+                PrinterSettings candidate = new PrinterSettings(BRAND_VALUES[brand.getSelectedItemPosition()],
+                        ip.getText().toString().trim(), p, DPI_VALUES[dpiSpinner.getSelectedItemPosition()], printQty,
+                        MEDIA_VALUES[media.getSelectedItemPosition()], AFTER_VALUES[after.getSelectedItemPosition()]);
+                LabelCommandRenderer.render(candidate, sampleTemplateForValidation());
                 printerIp = ip.getText().toString().trim();
                 printerPort = p;
                 brandIndex = brand.getSelectedItemPosition();
                 dpi = DPI_VALUES[dpiSpinner.getSelectedItemPosition()];
                 mediaIndex = media.getSelectedItemPosition();
                 afterIndex = after.getSelectedItemPosition();
-                PrinterSettings checked = collectPrinterSettings(printQty);
-                LabelCommandRenderer.render(checked, sampleTemplateForValidation());
                 canvasView.resizeTemplate(w, h);
                 saveSettings();
                 setStatus("프린터 설정을 저장했습니다.", false);
@@ -290,7 +301,6 @@ public class MainActivity extends Activity {
     }
 
     private LabelTemplate sampleTemplateForValidation() {
-        if (!canvasView.template().elements.isEmpty()) return resolvedTemplate();
         LabelTemplate sample = new LabelTemplate();
         sample.addText("설정 확인");
         return sample;
@@ -338,12 +348,30 @@ public class MainActivity extends Activity {
         box.addView(inputGroup("출력 매수 (1~100)", qty));
         box.addView(note(selectedRow.isEmpty() ? "템플릿의 현재 값을 출력합니다." : "선택한 CSV 행의 값으로 출력합니다."));
         AlertDialog dialog = new AlertDialog.Builder(this).setTitle("출력")
-                .setView(box).setNegativeButton("취소", null).setPositiveButton("출력 시작", null).create();
+                .setView(box).setNegativeButton("취소", null).setPositiveButton("내용 확인", null).create();
         dialog.setOnShowListener(ignore -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
             try {
                 int parsed = parseInt(qty, "출력 매수");
                 if (parsed < 1 || parsed > 100) throw new IllegalArgumentException("출력 매수는 1~100 사이여야 합니다.");
-                printQty = parsed; saveSettings(); dialog.dismiss(); sendLabel();
+                PrinterSettings settings = collectPrinterSettings(parsed);
+                LabelTemplate template = resolvedTemplate();
+                RenderedCommand command = LabelCommandRenderer.render(settings, template);
+                StringBuilder summary = new StringBuilder(BRAND_LABELS[brandIndex])
+                        .append(" · ").append(settings.ipAddress).append(":").append(settings.port)
+                        .append("\n").append(format(template.widthMm)).append(" × ").append(format(template.heightMm))
+                        .append(" mm · ").append(settings.dpi).append(" dpi · ").append(parsed).append("장")
+                        .append("\n").append(MEDIA_LABELS[mediaIndex]).append(" · ").append(AFTER_LABELS[afterIndex]);
+                for (LabelElement item : template.elements) {
+                    if (item.value != null && !item.value.isEmpty()) summary.append("\n").append(item.value);
+                }
+                new AlertDialog.Builder(this).setTitle("전송 전 확인").setMessage(summary)
+                        .setNegativeButton("돌아가기", null)
+                        .setPositiveButton("프린터로 전송", (d, w) -> {
+                            printQty = parsed;
+                            saveSettings();
+                            dialog.dismiss();
+                            sendLabel(settings, command);
+                        }).show();
             } catch (RuntimeException ex) { showError(ex.getMessage()); }
         }));
         dialog.show();
@@ -364,23 +392,16 @@ public class MainActivity extends Activity {
         }).start();
     }
 
-    private void sendLabel() {
-        PrinterSettings settings;
-        LabelTemplate template;
-        try {
-            settings = collectPrinterSettings(printQty);
-            template = resolvedTemplate();
-            LabelCommandRenderer.render(settings, template);
-        } catch (RuntimeException ex) { showError(ex.getMessage()); return; }
+    private void sendLabel(PrinterSettings settings, RenderedCommand command) {
         setBusy(true, "전송 중...");
         new Thread(() -> {
             try {
-                PrinterSender.send(settings, LabelCommandRenderer.render(settings, template));
+                PrinterSender.send(settings, command);
                 runOnUiThread(() -> { setBusy(false, "연결 확인"); setStatus("명령 전송 완료. 실제 라벨 배출 상태를 확인하세요.", false); });
             } catch (Exception ex) {
                 runOnUiThread(() -> {
                     setBusy(false, "연결 확인");
-                    showError("출력 전송 실패: " + safeMessage(ex) + "\n설정을 확인한 뒤 출력 버튼으로 다시 시도할 수 있습니다.");
+                    showError("출력 전송 실패: " + safeMessage(ex) + "\n중복 출력을 막기 위해 실제 배출 여부를 먼저 확인하세요.");
                 });
             }
         }).start();
@@ -404,7 +425,7 @@ public class MainActivity extends Activity {
         dialog.setOnShowListener(ignore -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
             String value = input.getText().toString().trim();
             if (value.isEmpty()) showError("값을 입력하세요.");
-            else { callback.apply(value); dialog.dismiss(); }
+            else { callback.apply(value); setStatus("객체를 추가했습니다.", false); dialog.dismiss(); }
         }));
         dialog.show();
     }

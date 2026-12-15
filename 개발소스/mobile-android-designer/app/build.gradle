@@ -10,8 +10,16 @@ android {
         applicationId "kr.chaeumlab.mobilelabel"
         minSdk 23
         targetSdk 35
-        versionCode 4
-        versionName "0.3.1"
+        versionCode 5
+        versionName "0.4.0"
+    }
+
+    buildTypes {
+        debug {
+            applicationIdSuffix ".preview"
+            versionNameSuffix "-preview"
+            resValue "string", "preview_name", "채움LAB 라벨 시험판"
+        }
     }
 
     compileOptions {
