@@ -1,3 +1,4 @@
+import CoreImage
 import Vision
 import PhotosUI
 import SwiftUI
@@ -43,6 +44,7 @@ struct AppView: View {
                 .tag(AppTab.settings)
         }
         .tint(Brand.green)
+        .preferredColorScheme(.light)
     }
 }
 
@@ -215,6 +217,12 @@ private struct LabelCanvas: View {
                     if resize {
                         $0.widthMm = min(page.widthMm - first.xMm, max(1, first.widthMm + dx))
                         $0.heightMm = min(page.heightMm - first.yMm, max(1, first.heightMm + dy))
+                        if first.kind == .qr {
+                            let side = abs(dx) > abs(dy) ? $0.widthMm : $0.heightMm
+                            let limit = min(page.widthMm-first.xMm, page.heightMm-first.yMm)
+                            $0.widthMm = min(limit, side)
+                            $0.heightMm = $0.widthMm
+                        }
                         if first.kind == .text { $0.fontSizeMm = first.fontSizeMm * $0.heightMm / max(0.5,first.heightMm) }
                     } else {
                         $0.xMm = first.xMm + dx
@@ -233,21 +241,32 @@ private struct LabelCanvas: View {
                 RoundedRectangle(cornerRadius:9).fill(.white).shadow(color:Brand.ink.opacity(0.22),radius:1,x:3,y:4)
                     .onTapGesture { store.selectedElementID = nil }
                 Canvas { context, _ in
-                    let step = max(1,Int(32 / scale / 5) + 1) * 5
+                    context.translateBy(x:24,y:24)
+                    let step = scale >= 2.6 ? 10 : (scale >= 1.3 ? 20 : 50)
+                    for i in stride(from:0,through:Int(max(w,h)),by:step/10) {
+                        let pos = Double(i)*scale
+                        let tick: Double = i % step == 0 ? 6 : 3
+                        if i <= Int(w) {
+                            context.fill(Path(CGRect(x:pos,y:-tick,width:0.6,height:tick)),with:.color(Brand.ink))
+                        }
+                        if i <= Int(h) {
+                            context.fill(Path(CGRect(x:-tick,y:pos,width:tick,height:0.6)),with:.color(Brand.ink))
+                        }
+                    }
                     for i in stride(from:0,through:Int(w),by:step) {
                         let x = Double(i)*scale
                         context.fill(Path(CGRect(x:x,y:0,width:0.5,height:h*scale)),with:.color(Brand.border))
-                        context.draw(Text(String(i)).font(.system(size:10)),at:CGPoint(x:x,y:-11))
+                        context.draw(Text(String(i)).font(.system(size:10)),at:CGPoint(x:x,y:-13))
                     }
                     for i in stride(from:0,through:Int(h),by:step) {
                         let y = Double(i)*scale
                         context.fill(Path(CGRect(x:0,y:y,width:w*scale,height:0.5)),with:.color(Brand.border))
                         context.draw(Text(String(i)).font(.system(size:10)),at:CGPoint(x:-14,y:y))
                     }
-                }.allowsHitTesting(false)
+                }.frame(width:w*scale+24,height:h*scale+24).offset(x:-24,y:-24).allowsHitTesting(false)
                 ForEach(store.template.elements) { item in
                     let selected = store.selectedElementID == item.id
-                    ElementPreview(element:item, selected:selected)
+                    ElementPreview(element:item, selected:selected, scale:scale)
                         .frame(width:item.widthMm*scale,height:item.heightMm*scale)
                         .contentShape(Rectangle())
                         .gesture(drag(item,scale:scale,resize:false))
@@ -255,8 +274,8 @@ private struct LabelCanvas: View {
                         .onTapGesture { store.selectedElementID = item.id }
                         .overlay(alignment:.bottomTrailing) {
                             if selected {
-                                Circle().fill(Brand.green).frame(width:15,height:15)
-                                    .overlay(Circle().stroke(.white,lineWidth:2))
+                                Rectangle().fill(Color(red:0.03,green:0.52,blue:0.34)).frame(width:12,height:12)
+                                    .overlay(Rectangle().stroke(.white,lineWidth:2))
                                     .frame(width:34,height:34).contentShape(Rectangle()).offset(x:17,y:17)
                                     .gesture(drag(item,scale:scale,resize:true))
                             }
@@ -274,36 +293,60 @@ private struct LabelCanvas: View {
 private struct ElementPreview: View {
     let element: LabelElement
     let selected: Bool
+    let scale: Double
     var body: some View {
         Group {
             switch element.kind {
             case .text:
-                Text(element.value).font(.system(size: max(9, element.fontSizeMm * 3))).lineLimit(2)
-            case .barcode:
-                VStack(spacing: 1) { BarcodeBars(); Text(element.value).font(.system(size: 7, design: .monospaced)) }
-            case .qr:
-                Image(systemName: "qrcode").resizable().scaledToFit()
+                Text(element.value).font(.system(size: max(1, element.fontSizeMm * scale)))
+                    .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading)
+            case .barcode, .qr:
+                SymbolPreview(value:element.value, qr:element.kind == .qr)
             case .box:
-                Rectangle().stroke(.black, lineWidth: max(1, element.strokeMm * 2))
+                Rectangle().strokeBorder(.black, lineWidth: max(0.5, element.strokeMm * scale))
             case .line:
-                Rectangle().fill(.black).frame(maxHeight: max(1, element.strokeMm * 2))
+                Rectangle().fill(.black).frame(height: max(0.5, element.strokeMm * scale))
             }
         }
+        .foregroundStyle(.black)
         .rotationEffect(.degrees(Double(element.rotation.rawValue)))
+        .frame(maxWidth:.infinity,maxHeight:.infinity)
         .clipped()
-        .overlay(Rectangle().stroke(selected ? Brand.green : .clear, lineWidth: 2))
+        .overlay(Rectangle().stroke(selected ? Color(red:0.03,green:0.52,blue:0.34) : .clear, lineWidth: 1.5))
     }
 }
 
-private struct BarcodeBars: View {
+private struct SymbolPreview: View {
+    let value: String
+    let qr: Bool
+    @State private var bitmap: CGImage?
+    private static let context = CIContext()
+
+    private func render() -> CGImage? {
+        guard !value.isEmpty, !value.contains("{{"), !value.contains("}}"),
+              let bytes = value.data(using: qr ? .utf8 : .ascii),
+              let filter = CIFilter(name:qr ? "CIQRCodeGenerator" : "CICode128BarcodeGenerator")
+        else { return nil }
+        filter.setValue(bytes, forKey:"inputMessage")
+        guard let image = filter.outputImage else { return nil }
+        return Self.context.createCGImage(image, from:image.extent)
+    }
+
     var body: some View {
-        GeometryReader { proxy in
-            HStack(spacing: 1) {
-                ForEach(0..<24, id: \.self) { index in
-                    Rectangle().frame(width: index.isMultiple(of: 3) ? 3 : 1)
+        VStack(spacing: 1) {
+            if let bitmap {
+                let code = Image(decorative:bitmap,scale:1).interpolation(.none).resizable()
+                if qr { code.scaledToFit().padding(2) }
+                else {
+                    code
+                    Text(value).font(.system(size:10,design:.monospaced)).lineLimit(1)
                 }
-            }.frame(width: proxy.size.width, height: proxy.size.height)
+            } else {
+                Text(value.contains("{{") ? value : "값 확인").font(.caption)
+            }
         }
+        .background(.white)
+        .task(id:value) { bitmap = render() }
     }
 }
 
