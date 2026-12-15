@@ -151,7 +151,8 @@ struct LabelElement: Codable, Equatable, Identifiable {
         case "qr", "qrcode", "2d_code": kind = .qr
         case "box", "rectangle": kind = .box
         case "line": kind = .line
-        default: kind = .text
+        case "text", "field": kind = .text
+        default: throw MobileValidationError(message: "지원하지 않는 도안 객체입니다.")
         }
 
         let sourceText = try container.decodeIfPresent(String.self, forKey: .text)
@@ -262,8 +263,8 @@ struct LabelTemplate: Codable, Equatable {
         schemaVersion = try container.decodeIfPresent(Int.self, forKey: .schemaVersion) ?? 1
         name = try container.decodeIfPresent(String.self, forKey: .name) ?? "불러온 라벨"
         let pcLabel = try container.decodeIfPresent(PCLabelSize.self, forKey: .label)
-        widthMm = pcLabel?.widthMm ?? container.decodeIfPresent(Double.self, forKey: .widthMm) ?? 50
-        heightMm = pcLabel?.heightMm ?? container.decodeIfPresent(Double.self, forKey: .heightMm) ?? 40
+        widthMm = try pcLabel?.widthMm ?? container.decodeIfPresent(Double.self, forKey: .widthMm) ?? 50
+        heightMm = try pcLabel?.heightMm ?? container.decodeIfPresent(Double.self, forKey: .heightMm) ?? 40
         elements = try container.decodeIfPresent([LabelElement].self, forKey: .elements) ?? []
     }
 
