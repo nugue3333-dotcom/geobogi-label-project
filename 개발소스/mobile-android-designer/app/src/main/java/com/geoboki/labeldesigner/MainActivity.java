@@ -38,6 +38,8 @@ import java.util.Map;
 public class MainActivity extends Activity {
     private static final int OPEN_TEMPLATE = 1001;
     private static final int SAVE_TEMPLATE = 1002;
+    private static final int OPEN_XLSX = 1004;
+    private String sourceName = "CSV";
     private static final int OPEN_CSV = 1003;
     private static final int COLOR_PRIMARY = Color.rgb(18, 45, 52);
     private static final int COLOR_ACCENT = Color.rgb(115, 166, 57);
@@ -180,7 +182,7 @@ public class MainActivity extends Activity {
                 .setPositiveButton("새로 만들기", (d, w) -> {
                     canvasView.newBlankTemplate();
                     selectedRow.clear();
-                    dataStatus.setText(csvTable == null ? "DB 연결 안 됨" : "CSV 연결됨 | 출력 행 미선택");
+                    dataStatus.setText(csvTable == null ? "DB 연결 안 됨" : sourceName + " 연결됨 | 출력 행 미선택");
                     setStatus("빈 템플릿을 만들었습니다.", false);
                 }).show();
     }
@@ -200,17 +202,18 @@ public class MainActivity extends Activity {
 
     private void showDataMenu() {
         String[] items = csvTable == null
-                ? new String[]{"CSV 가져오기"}
-                : new String[]{"CSV 다시 가져오기", "전체 열 검색 및 행 선택", "DB 연결 해제"};
+                ? new String[]{"CSV 가져오기", "엑셀 가져오기 (.xlsx)"}
+                : new String[]{"CSV 다시 가져오기", "엑셀 가져오기 (.xlsx)", "전체 열 검색 및 행 선택", "DB 연결 해제"};
         new AlertDialog.Builder(this).setTitle("데이터 소스")
                 .setItems(items, (d, which) -> {
                     if (which == 0) openDocument("text/*", OPEN_CSV);
-                    else if (which == 1) showRowPicker();
+                    else if (which == 1) openDocument("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", OPEN_XLSX);
+                    else if (which == 2) showRowPicker();
                     else {
                         csvTable = null;
                         selectedRow.clear();
                         dataStatus.setText("DB 연결 안 됨");
-                        setStatus("CSV 연결을 해제했습니다.", false);
+                        setStatus(sourceName + " 연결을 해제했습니다.", false);
                     }
                 }).show();
     }
@@ -233,7 +236,7 @@ public class MainActivity extends Activity {
             public void afterTextChanged(Editable s) {}
         });
         refresh.run();
-        new AlertDialog.Builder(this).setTitle("CSV 행 선택")
+        new AlertDialog.Builder(this).setTitle("CSV".equals(sourceName) ? "CSV 행 선택" : "엑셀 행 선택")
                 .setView(dialogScroll(box)).setNegativeButton("닫기", null).show();
     }
 
@@ -246,7 +249,7 @@ public class MainActivity extends Activity {
             Button row = actionButton(csvTable.summary(rowIndex), false, v -> {
                 selectedRow = new LinkedHashMap<>(csvTable.rows.get(rowIndex));
                 dataStatus.setText("선택 행 | " + csvTable.summary(rowIndex));
-                setStatus("CSV 행을 선택했습니다. {{열이름}} 객체가 선택 값으로 출력됩니다.", false);
+                setStatus(sourceName + " 행을 선택했습니다. {{열이름}} 객체가 선택 값으로 출력됩니다.", false);
             });
             row.setGravity(Gravity.LEFT | Gravity.CENTER_VERTICAL);
             row.setTextSize(11);
@@ -319,7 +322,7 @@ public class MainActivity extends Activity {
         EditText stroke = edit(format(selected.strokeMm), decimalType());
         Spinner rotation = spinner(ROTATION_LABELS); rotation.setSelection(indexOf(ROTATION_VALUES, selected.rotation));
         LinearLayout box = dialogBox();
-        if (!LabelElement.TYPE_BOX.equals(selected.type) && !LabelElement.TYPE_LINE.equals(selected.type)) box.addView(inputGroup("값 / {{CSV 열이름}}", value));
+        if (!LabelElement.TYPE_BOX.equals(selected.type) && !LabelElement.TYPE_LINE.equals(selected.type)) box.addView(inputGroup("값 / {{열이름}}", value));
         box.addView(twoColumn(inputGroup("X(mm)", x), inputGroup("Y(mm)", y)));
         box.addView(twoColumn(inputGroup("W(mm)", w), inputGroup("H(mm)", h)));
         box.addView(twoColumn(inputGroup("글자 크기(mm)", textSize), inputGroup("선 두께(mm)", stroke)));
@@ -346,7 +349,7 @@ public class MainActivity extends Activity {
         EditText qty = edit(String.valueOf(printQty), InputType.TYPE_CLASS_NUMBER);
         LinearLayout box = dialogBox();
         box.addView(inputGroup("출력 매수 (1~100)", qty));
-        box.addView(note(selectedRow.isEmpty() ? "템플릿의 현재 값을 출력합니다." : "선택한 CSV 행의 값으로 출력합니다."));
+        box.addView(note(selectedRow.isEmpty() ? "템플릿의 현재 값을 출력합니다." : "선택한 데이터 행의 값으로 출력합니다."));
         AlertDialog dialog = new AlertDialog.Builder(this).setTitle("출력")
                 .setView(box).setNegativeButton("취소", null).setPositiveButton("내용 확인", null).create();
         dialog.setOnShowListener(ignore -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
@@ -442,14 +445,43 @@ public class MainActivity extends Activity {
             } else if (requestCode == OPEN_TEMPLATE) {
                 canvasView.loadTemplate(TemplateJson.decode(readText(uri)));
                 setStatus("JSON 템플릿을 불러왔습니다.", false);
+            } else if (requestCode == OPEN_XLSX) {
+                openWorkbook(uri);
             } else if (requestCode == OPEN_CSV) {
                 csvTable = CsvTable.parse(readText(uri));
+                sourceName = "CSV";
                 selectedRow.clear();
                 dataStatus.setText("CSV 연결됨 | " + csvTable.rows.size() + "행 | 출력 행 미선택");
                 setStatus("CSV를 가져왔습니다. DB 메뉴에서 행을 선택하세요.", false);
                 showRowPicker();
             }
         } catch (Exception ex) { showError("파일 처리 실패: " + safeMessage(ex)); }
+    }
+
+    private void openWorkbook(Uri uri) {
+        AlertDialog loading = new AlertDialog.Builder(this).setMessage("엑셀을 읽고 있습니다…")
+                .setCancelable(false).show();
+        new Thread(() -> {
+            try {
+                CsvTable imported = XlsxTable.read(getContentResolver().openInputStream(uri));
+                runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    loading.dismiss();
+                    csvTable = imported;
+                    sourceName = "엑셀";
+                    selectedRow.clear();
+                    dataStatus.setText("엑셀 연결됨 | " + imported.rows.size() + "행 | 출력 행 미선택");
+                    setStatus("출력할 행을 선택하세요.", false);
+                    showRowPicker();
+                });
+            } catch (Exception ex) {
+                runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    loading.dismiss();
+                    showError("엑셀 가져오기 실패. 기존 데이터를 유지합니다. " + safeMessage(ex));
+                });
+            }
+        }).start();
     }
 
     private void openDocument(String type, int code) {
