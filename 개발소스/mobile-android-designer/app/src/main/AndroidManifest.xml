@@ -13,6 +13,7 @@
         android:theme="@style/AppTheme">
         <activity
             android:name="com.geoboki.labeldesigner.MainActivity"
+            android:configChanges="uiMode"
             android:exported="true"
             android:screenOrientation="portrait">
             <intent-filter>

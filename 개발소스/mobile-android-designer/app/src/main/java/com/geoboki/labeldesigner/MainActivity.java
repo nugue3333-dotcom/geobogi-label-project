@@ -113,13 +113,13 @@ public class MainActivity extends Activity {
         b.setMinWidth(0);
         b.setMinimumWidth(0);
         b.setPadding(0, dp(6), 0, dp(4));
-        b.setSingleLine();
+        b.setMaxLines(1);
         b.setGravity(Gravity.CENTER);
         b.setCompoundDrawablesWithIntrinsicBounds(0, icon, 0, 0);
         b.setCompoundDrawablePadding(dp(2));
         b.setStateListAnimator(null);
         b.setBackgroundResource(android.R.drawable.list_selector_background);
-        if (Build.VERSION.SDK_INT >= 26) b.setAutoSizeTextTypeUniformWithConfiguration(8, 11, 1, android.util.TypedValue.COMPLEX_UNIT_SP);
+        if (Build.VERSION.SDK_INT >= 26) b.setAutoSizeTextTypeUniformWithConfiguration(8, 11, 1, android.util.TypedValue.COMPLEX_UNIT_DIP);
         stretch(bar,b);
         return b;
     }
@@ -145,7 +145,9 @@ public class MainActivity extends Activity {
     }
 
     private void buildUi() {
+        if (Build.VERSION.SDK_INT >= 29) getWindow().getDecorView().setForceDarkAllowed(false);
         root = new LinearLayout(this);
+        if (Build.VERSION.SDK_INT >= 29) root.setForceDarkAllowed(false);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(COLOR_SURFACE);
         canvasView = new DesignerCanvasView(this);
@@ -155,7 +157,9 @@ public class MainActivity extends Activity {
 
         LinearLayout top = strip(48, 0xfff6faff);
         TextView title = caption("채움랩 라벨디자이너", 17, true);
-        if (Build.VERSION.SDK_INT >= 26) title.setAutoSizeTextTypeUniformWithConfiguration(11,17,1,2);
+        title.setSingleLine(false);
+        title.setMaxLines(1);
+        if (Build.VERSION.SDK_INT >= 26) title.setAutoSizeTextTypeUniformWithConfiguration(10,17,1,android.util.TypedValue.COMPLEX_UNIT_DIP);
         stretch(top, title);
         undo = icon(top, "실행 취소", R.drawable.tool_undo, v -> canvasView.history(false));
         redo = icon(top, "다시 실행", R.drawable.tool_redo, v -> canvasView.history(true));
@@ -178,9 +182,9 @@ public class MainActivity extends Activity {
         connectionButton = tool(files, actionButton("연결 확인", false, v -> checkConnection()), R.drawable.tool_connect);
 
         LinearLayout insert = strip(54,0xfff6faff);
-        tool(insert, actionButton("텍스트", false, v -> showInputDialog("텍스트 추가", csvTable == null ? "새 텍스트" : "{{품목명}}",canvasView::addText)), R.drawable.tool_type);
-        tool(insert, actionButton("바코드", false, v -> showInputDialog("1D 바코드 추가",csvTable == null ? "12345678" : "{{바코드}}",canvasView::addBarcode)),R.drawable.tool_barcode);
-        tool(insert, actionButton("QR 코드", false, v -> showInputDialog("QR 코드 추가",csvTable == null ? "QR-001" : "{{QR}}",canvasView::addQr)),R.drawable.tool_qr);
+        tool(insert, actionButton("텍스트", false, v -> showInputDialog("텍스트 추가", initialField("품목명","새 텍스트"),canvasView::addText)), R.drawable.tool_type);
+        tool(insert, actionButton("바코드", false, v -> showInputDialog("1D 바코드 추가",initialField("바코드","12345678"),canvasView::addBarcode)),R.drawable.tool_barcode);
+        tool(insert, actionButton("QR 코드", false, v -> showInputDialog("QR 코드 추가",initialField("QR","QR-001"),canvasView::addQr)),R.drawable.tool_qr);
         tool(insert, actionButton("선", false, v -> canvasView.addLine()),R.drawable.tool_line);
         tool(insert, actionButton("박스", false, v -> canvasView.addBox()),R.drawable.tool_box);
         tool(insert, actionButton("객체 추가", false, v -> showObjectMenu()),R.drawable.tool_add);
@@ -202,6 +206,8 @@ public class MainActivity extends Activity {
         root.addView(canvasView, new LinearLayout.LayoutParams(-1,0,1));
 
         selectedTitle = caption("",13,true);
+        selectedTitle.setSingleLine(false);
+        selectedTitle.setMaxLines(1);
         selectedTitle.setOnClickListener(v -> { if (canvasView.template().selected()!=null) showPropertyDialog(); else objects(); });
         if (Build.VERSION.SDK_INT >= 26) selectedTitle.setAutoSizeTextTypeUniformWithConfiguration(9,13,1,2);
         stretch(strip(36,0xffe2eefb),selectedTitle);
@@ -287,24 +293,89 @@ public class MainActivity extends Activity {
         String[] items = {"텍스트", "1D 바코드", "QR 코드", "박스", "선"};
         new AlertDialog.Builder(this).setTitle("객체 추가")
                 .setItems(items, (d, which) -> {
-                    if (which == 0) showInputDialog("텍스트 추가", "{{품목명}}", value -> canvasView.addText(value));
-                    else if (which == 1) showInputDialog("1D 바코드 추가", "{{바코드}}", value -> canvasView.addBarcode(value));
-                    else if (which == 2) showInputDialog("QR 코드 추가", "{{QR}}", value -> canvasView.addQr(value));
+                    if (which == 0) showInputDialog("텍스트 추가", initialField("품목명","새 텍스트"), value -> canvasView.addText(value));
+                    else if (which == 1) showInputDialog("1D 바코드 추가", initialField("바코드","12345678"), value -> canvasView.addBarcode(value));
+                    else if (which == 2) showInputDialog("QR 코드 추가", initialField("QR","QR-001"), value -> canvasView.addQr(value));
                     else if (which == 3) canvasView.addBox();
                     else canvasView.addLine();
                     if (which >= 3) setStatus("객체를 추가했습니다.", false);
                 }).show();
     }
 
+    private String initialField(String requested, String plain) {
+        if (csvTable == null) return plain;
+        String header = DataFields.column(csvTable.headers, requested);
+        return header == null ? "" : "{{" + header + "}}";
+    }
+
+    private void addFieldPicker(LinearLayout box, EditText input) {
+        if (csvTable == null) return;
+        TextView preview = note("");
+        Runnable refresh = () -> {
+            String raw = input.getText().toString();
+            if (!raw.contains("{{")) {
+                preview.setText("고정 문자입니다. DB 열을 선택하면 입력 내용이 바뀝니다.");
+            } else if (selectedRow.isEmpty()) {
+                preview.setText("DB / CSV에서 출력할 행을 선택하세요.");
+            } else {
+                String value = DataFields.resolve(raw, selectedRow);
+                String column = DataFields.column(selectedRow.keySet(), DataFields.field(raw));
+                preview.setText(value.contains("{{") || value.contains("}}") ? "연결할 열을 다시 선택하세요."
+                        : (column == null ? "미리보기" : column) + " → " + (value.isEmpty() ? "빈 값" : value));
+            }
+        };
+        input.addTextChangedListener(new TextWatcher() {
+            public void beforeTextChanged(CharSequence s,int a,int b,int c) {}
+            public void onTextChanged(CharSequence s,int a,int b,int c) { refresh.run(); }
+            public void afterTextChanged(Editable s) {}
+        });
+        refresh.run();
+        box.addView(actionButton("DB 열 선택", false, v -> {
+            String[] headers = csvTable.headers.toArray(new String[0]);
+            String[] rows = headers.clone();
+            if (!selectedRow.isEmpty()) {
+                for (int i=0; i<rows.length; i++) rows[i] += "   ·   " + selectedRow.get(headers[i]);
+            }
+            new AlertDialog.Builder(this).setTitle("연결할 열 선택")
+                    .setItems(rows, (dialog, index) -> {
+                        input.setText("{{"+headers[index]+"}}");
+                        input.setSelection(input.length());
+                    }).setNegativeButton("취소", null).show();
+        }));
+        box.addView(preview);
+    }
+
+    private void selectRow(int index) {
+        selectedRow = new LinkedHashMap<>(csvTable.rows.get(index));
+        canvasView.previewRow(selectedRow);
+        String header = DataFields.column(csvTable.headers,"품목명");
+        String name = header == null ? csvTable.summary(index) : selectedRow.get(header);
+        dataStatus.setText((index+1) + "행  |  " + name);
+        for (LabelElement e : resolvedTemplate().elements) {
+            if (e.value.contains("{{") || e.value.contains("}}")) {
+                setStatus("미연결 " + e.value + " · 객체 속성에서 DB 열을 선택하세요.",true);
+                return;
+            }
+        }
+        setStatus(sourceName + " " + (index+1) + "행 선택  ·  " + name,false);
+    }
+
     private void showDataMenu() {
         String[] items = csvTable == null
-                ? new String[]{"CSV 가져오기", "엑셀 가져오기 (.xlsx)"}
+                ? new String[]{"CSV 가져오기", "엑셀 가져오기 (.xlsx)", "상품 예제 연결"}
                 : new String[]{"CSV 다시 가져오기", "엑셀 가져오기 (.xlsx)", "전체 열 검색 및 행 선택", "DB 연결 해제"};
         new AlertDialog.Builder(this).setTitle("데이터 소스")
                 .setItems(items, (d, which) -> {
                     if (which == 0) openDocument("text/*", OPEN_CSV);
                     else if (which == 1) openDocument("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", OPEN_XLSX);
-                    else if (which == 2) showRowPicker();
+                    else if (which == 2) {
+                        if (csvTable == null) {
+                            csvTable = CsvTable.parse("상품명,바코드,QR\n크림 비누,00123,SOAP-00123\n민트 비누,00456,SOAP-00456");
+                            sourceName = "CSV";
+                            dataStatus.setText("상품 예제 | 행 미선택");
+                        }
+                        showRowPicker();
+                    }
                     else {
                         csvTable = null;
                         selectedRow.clear(); canvasView.previewRow(selectedRow);
@@ -343,10 +414,8 @@ public class MainActivity extends Activity {
         for (int i = 0; i < limit; i++) {
             int rowIndex = indexes.get(i);
             Button row = actionButton(csvTable.summary(rowIndex), false, v -> {
-                selectedRow = new LinkedHashMap<>(csvTable.rows.get(rowIndex));
-                canvasView.previewRow(selectedRow);
-                dataStatus.setText("선택 행 | " + csvTable.summary(rowIndex));
-                setStatus(sourceName + " 행을 선택했습니다. {{열이름}} 객체가 선택 값으로 출력됩니다.", false);
+                selectRow(rowIndex);
+                count.setText((rowIndex+1) + "행 선택  ·  닫기를 누르면 도안에 표시됩니다.");
             });
             row.setGravity(Gravity.LEFT | Gravity.CENTER_VERTICAL);
             row.setTextSize(11);
@@ -495,7 +564,10 @@ public class MainActivity extends Activity {
         EditText stroke = edit(format(selected.strokeMm), decimalType());
         Spinner rotation = spinner(ROTATION_LABELS); rotation.setSelection(indexOf(ROTATION_VALUES, selected.rotation));
         LinearLayout box = dialogBox();
-        if (!LabelElement.TYPE_BOX.equals(selected.type) && !LabelElement.TYPE_LINE.equals(selected.type)) box.addView(inputGroup("값 / {{열이름}}", value));
+        if (!LabelElement.TYPE_BOX.equals(selected.type) && !LabelElement.TYPE_LINE.equals(selected.type)) {
+            box.addView(inputGroup("값 / {{열이름}}", value));
+            addFieldPicker(box, value);
+        }
         box.addView(twoColumn(inputGroup("X(mm)", x), inputGroup("Y(mm)", y)));
         box.addView(twoColumn(inputGroup("W(mm)", w), inputGroup("H(mm)", h)));
         box.addView(twoColumn(inputGroup("글자 크기(mm)", textSize), inputGroup("선 두께(mm)", stroke)));
@@ -510,7 +582,9 @@ public class MainActivity extends Activity {
                 if (!(nextW > 0 && nextH > 0 && nextSize > 0 && nextStroke > 0))
                     throw new IllegalArgumentException("크기와 두께는 0보다 커야 합니다.");
                 canvasView.checkpoint();
-                selected.value = value.getText().toString().trim();
+                String edited = value.getText().toString().trim();
+                if (!edited.equals(selected.value)) selected.field = DataFields.field(edited);
+                selected.value = edited;
                 selected.xMm = nextX; selected.yMm = nextY;
                 selected.widthMm = nextW; selected.heightMm = nextH;
                 selected.textSizeMm = nextSize; selected.strokeMm = nextStroke;
@@ -609,7 +683,10 @@ public class MainActivity extends Activity {
     private void showInputDialog(String title, String initial, ValueCallback callback) {
         EditText input = edit(initial, InputType.TYPE_CLASS_TEXT);
         input.setSelectAllOnFocus(true);
-        AlertDialog dialog = new AlertDialog.Builder(this).setTitle(title).setView(input)
+        LinearLayout body = dialogBox();
+        body.addView(input);
+        addFieldPicker(body,input);
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle(title).setView(dialogScroll(body))
                 .setNegativeButton("취소", null).setPositiveButton("추가", null).create();
         dialog.setOnShowListener(ignore -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
             String value = input.getText().toString().trim();

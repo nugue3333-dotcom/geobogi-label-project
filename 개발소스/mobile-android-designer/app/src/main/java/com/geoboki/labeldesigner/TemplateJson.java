@@ -95,13 +95,11 @@ final class TemplateJson {
         for (LabelElement item : source.elements) {
             String value = item.value;
             if (value.isEmpty() && !item.field.isEmpty()) value = "{{" + item.field + "}}";
-            for (Map.Entry<String, String> entry : row.entrySet()) {
-                value = value.replace("{{" + entry.getKey() + "}}", entry.getValue());
-            }
+            value = DataFields.resolve(value, row);
             LabelElement copy = new LabelElement(item.id, item.type, value, item.xMm, item.yMm,
                     item.widthMm, item.heightMm, item.textSizeMm, item.rotation, item.strokeMm);
             copy.sourceType = item.sourceType;
-            copy.field = item.field;
+            copy.field = ""; // A resolved copy contains values, never a stale PC field binding.
             copy.code39 = item.code39;
             resolved.elements.add(copy);
         }
