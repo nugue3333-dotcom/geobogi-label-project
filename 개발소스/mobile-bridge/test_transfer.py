@@ -35,7 +35,9 @@ class Transfer(unittest.TestCase):
                             else:
                                 with self.assertRaises(InvalidTag): receive(client,"ZBCDEFGHIJKLMNOP")
                         self.assertEqual(proc.wait(timeout=10)==0,ok)
-            for change in [dict(text="{{SKU}}"),dict(text="A\nB"),dict(width=200),dict(type="image")]:
+            for change in [dict(text="{{SKU}}"),dict(text="A\nB"),dict(width=200),dict(type="image"),
+                           dict(printable=False),dict(locked=True),dict(printable=0),dict(reverse=True),
+                           dict(serialization={"mode":"increase"}),dict(review_source="ocr_estimate")]:
                 bad=json.loads(json.dumps(data))
                 bad["elements"][0].update(change)
                 with self.assertRaises(ValueError): clean(json.dumps(bad))

@@ -31,6 +31,11 @@ def clean(data):
     w, h = (number(label[k], 10, 300) for k in ("width_mm", "height_mm"))
     result = {"version": 1, "label": {"width_mm": w, "height_mm": h}, "elements": []}
     for index, item in enumerate(src["elements"]):
+        if (item.get("printable", True) is not True or item.get("locked", False) is not False
+                or item.get("reverse", False) is not False or "serialization" in item
+                or item.get("prefix") or item.get("suffix")
+                or (item.get("review_source") and item.get("review_confirmed") is not True)):
+            raise ValueError("모바일 전송에서 보존할 수 없는 속성이 있습니다. PC 원본을 확인하세요.")
         kind = item["type"]
         if kind not in ("text", "barcode", "qr", "line", "box"):
             raise ValueError("지원하지 않는 객체")

@@ -16,3 +16,21 @@ for brand in [PrinterBrand.tsc, .bixolon, .zebra] {
     }
 }
 print("IOS_COMMANDS_OK")
+
+for attr in ["\"printable\":false", "\"locked\":true", "\"reverse\":true", "\"review_source\":\"btw\"",
+             "\"serialization\":{\"mode\":\"increase\"}", "\"prefix\":\"X\""] {
+    let data = Data("{\"elements\":[{\"text\":\"KEEP_ON_PC\",\(attr)}]}".utf8)
+    do {
+        _ = try JSONDecoder().decode(LabelTemplate.self, from: data)
+        fatalError("unsupported PC property accepted")
+    } catch is MobileValidationError {}
+}
+let saved = try JSONEncoder().encode(label)
+let decoded = try JSONDecoder().decode(LabelTemplate.self, from: saved)
+precondition(decoded.elements.count == 1)
+do {
+    _ = try LabelCommandRenderer.render(settings: PrinterSettings(), template: decoded,
+                                       dataRow: ["SKU":"{{OTHER}}", "OTHER":"123"], quantity: 1)
+    fatalError("a DB cell was treated as a template")
+} catch is MobileValidationError {}
+print("IOS_PROTECTED_TEMPLATE_OK")

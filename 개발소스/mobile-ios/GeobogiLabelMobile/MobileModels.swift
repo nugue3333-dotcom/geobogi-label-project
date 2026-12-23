@@ -106,6 +106,9 @@ struct LabelElement: Codable, Equatable, Identifiable {
 
     private enum CodingKeys: String, CodingKey {
         case id, kind, value, field, rotation
+        case printable, locked, reverse, prefix, suffix, serialization
+        case reviewSource = "review_source"
+        case reviewConfirmed = "review_confirmed"
         case barcodeType = "barcode_type"
         case type, text, x, y, width, height
         case xMm, yMm, widthMm, heightMm, fontSizeMm, strokeMm
@@ -141,6 +144,21 @@ struct LabelElement: Codable, Equatable, Identifiable {
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
+        // This editor cannot retain PC protection or dynamic numbering semantics.
+        func flag(_ key: CodingKeys, default fallback: Bool) throws -> Bool {
+            if !container.contains(key) { return fallback }
+            return try container.decode(Bool.self, forKey: key)
+        }
+        let source = try container.decodeIfPresent(String.self, forKey: .reviewSource) ?? ""
+        guard try flag(.printable, default: true),
+              try !flag(.locked, default: false),
+              try !flag(.reverse, default: false),
+              try source.isEmpty || flag(.reviewConfirmed, default: false),
+              !container.contains(.serialization),
+              (try container.decodeIfPresent(String.self, forKey: .prefix) ?? "").isEmpty,
+              (try container.decodeIfPresent(String.self, forKey: .suffix) ?? "").isEmpty else {
+            throw MobileValidationError(message: "출력 제외·잠금·반전·미검수·일련번호·접두어·접미어 도안은 PC에서 확인하세요.")
+        }
         let sourceID = try container.decodeIfPresent(String.self, forKey: .id)
         id = sourceID.flatMap(UUID.init(uuidString:)) ?? UUID()
 
@@ -238,7 +256,7 @@ struct LabelTemplate: Codable, Equatable {
     static let blank = LabelTemplate()
 
     private enum CodingKeys: String, CodingKey {
-        case schemaVersion, name, widthMm, heightMm, label, elements
+        case schemaVersion, version, name, widthMm, heightMm, label, elements
     }
 
     private struct PCLabelSize: Codable {
@@ -267,11 +285,18 @@ struct LabelTemplate: Codable, Equatable {
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         schemaVersion = try container.decodeIfPresent(Int.self, forKey: .schemaVersion) ?? 1
+        let pcVersion = try container.decodeIfPresent(Int.self, forKey: .version) ?? 1
+        guard schemaVersion == 1, pcVersion == 1 else {
+            throw MobileValidationError(message: "버전 1의 도안만 열 수 있습니다.")
+        }
         name = try container.decodeIfPresent(String.self, forKey: .name) ?? "불러온 라벨"
         let pcLabel = try container.decodeIfPresent(PCLabelSize.self, forKey: .label)
         widthMm = try pcLabel?.widthMm ?? container.decodeIfPresent(Double.self, forKey: .widthMm) ?? 50
         heightMm = try pcLabel?.heightMm ?? container.decodeIfPresent(Double.self, forKey: .heightMm) ?? 40
-        elements = try container.decodeIfPresent([LabelElement].self, forKey: .elements) ?? []
+        elements = try container.decode([LabelElement].self, forKey: .elements)
+        guard (10...300).contains(widthMm), (10...300).contains(heightMm), elements.count <= 500 else {
+            throw MobileValidationError(message: "용지 크기 또는 객체 수를 확인하세요.")
+        }
     }
 
     func encode(to encoder: Encoder) throws {

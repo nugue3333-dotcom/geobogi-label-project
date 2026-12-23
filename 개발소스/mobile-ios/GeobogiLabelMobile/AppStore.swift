@@ -68,6 +68,8 @@ final class AppStore: ObservableObject {
 
     func clearTemplate() {
         template = .blank
+        retryRows.removeAll()
+        selectedRowIDs.removeAll()
         selectedElementID = nil
     }
 
@@ -75,6 +77,7 @@ final class AppStore: ObservableObject {
         var decoded = try JSONDecoder().decode(LabelTemplate.self, from: data)
         decoded.normalize()
         retryRows.removeAll()
+        selectedRowIDs.removeAll()
         template = decoded
         selectedElementID = nil
     }

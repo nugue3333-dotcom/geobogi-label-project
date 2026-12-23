@@ -193,11 +193,17 @@ enum LabelCommandRenderer {
     }
 
     private static func resolve(_ source: String, row: [String: String]) -> String {
-        var result = source
-        for (column, value) in row {
-            result = result.replacingOccurrences(of: "{{\(column)}}", with: value)
+        // Only substitute original tokens, never placeholders inside cell values.
+        var rest = source[...]
+        var result = ""
+        while let open = rest.range(of: "{{"),
+              let close = rest[open.upperBound...].range(of: "}}") {
+            result += String(rest[..<open.lowerBound])
+            let column = String(rest[open.upperBound..<close.lowerBound])
+            result += row[column] ?? String(rest[open.lowerBound..<close.upperBound])
+            rest = rest[close.upperBound...]
         }
-        return result
+        return result + String(rest)
     }
 
     private static func dotBox(_ element: LabelElement, dpi: Int) -> (x: Int, y: Int, w: Int, h: Int) {
