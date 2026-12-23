@@ -429,8 +429,10 @@ public class MainActivity extends Activity {
     private void showPcTransfer() {
         if (!sendButton.isEnabled()) { showError("진행 중인 작업을 먼저 확인하세요."); return; }
         final String payload;
+        final LabelTemplate doc;
         try {
-            payload = TemplateJson.forPc(resolvedTemplate());
+            doc = resolvedTemplate().forOutput();
+            payload = TemplateJson.forPc(doc);
         } catch (Exception ex) { showError(safeMessage(ex)); return; }
         EditText host = edit("", InputType.TYPE_CLASS_TEXT);
         EditText code = edit("", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
