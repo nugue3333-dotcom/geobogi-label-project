@@ -49,15 +49,25 @@ final class LabelTemplate {
         normalize();
     }
 
+    // Output snapshots are read-only. Don't normalize or change the live editor.
+    LabelTemplate forOutput() {
+        LabelTemplate out = new LabelTemplate();
+        out.widthMm = widthMm;
+        out.heightMm = heightMm;
+        for (LabelElement item : elements) if (item.printable) out.elements.add(item);
+        if (out.elements.isEmpty()) throw new IllegalArgumentException("인쇄할 객체가 없습니다. 출력 제외 설정을 확인하세요.");
+        return out;
+    }
+
     void deleteSelected() {
-        if (selectedId == null) return;
+        if (selected() == null || !selected().editable()) return;
         elements.removeIf(item -> item.id.equals(selectedId));
         selectedId = null;
     }
 
     void duplicateSelected() {
         LabelElement selected = selected();
-        if (selected == null) return;
+        if (selected == null || !selected.editable()) return;
         LabelElement copy = selected.copyOffset();
         elements.add(copy);
         selectedId = copy.id;
@@ -66,7 +76,7 @@ final class LabelTemplate {
 
     void centerSelected() {
         LabelElement selected = selected();
-        if (selected == null) return;
+        if (selected == null || !selected.editable()) return;
         selected.xMm = (widthMm - selected.widthMm) / 2f;
         selected.clamp(widthMm, heightMm);
     }
@@ -78,6 +88,6 @@ final class LabelTemplate {
     }
 
     void normalize() {
-        for (LabelElement element : elements) element.clamp(widthMm, heightMm);
+        for (LabelElement element : elements) if (element.editable()) element.clamp(widthMm, heightMm);
     }
 }

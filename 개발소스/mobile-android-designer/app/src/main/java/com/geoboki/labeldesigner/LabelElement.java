@@ -11,6 +11,10 @@ final class LabelElement {
 
     String id;
     boolean code39;
+    boolean printable = true;
+    boolean locked;
+
+    boolean editable() { return printable && !locked; }
     String type;
     String sourceType;
     String field;
@@ -81,6 +85,8 @@ final class LabelElement {
         copy.sourceType = sourceType;
         copy.field = field;
         copy.code39 = code39;
+        copy.printable = printable;
+        copy.locked = locked;
         return copy;
     }
 

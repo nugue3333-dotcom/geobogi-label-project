@@ -12,14 +12,14 @@ android {
         minSdk 24
         ndk { abiFilters "arm64-v8a", "x86_64" }
         targetSdk 35
-        versionCode 5
+        versionCode 6
         versionName "0.4.0"
     }
 
     buildTypes {
         debug {
             applicationIdSuffix ".preview"
-            versionNameSuffix "-preview.5"
+            versionNameSuffix "-preview.6"
             resValue "string", "preview_name", "채움LAB 라벨 시험판"
         }
     }
@@ -55,6 +55,7 @@ tasks.configureEach {
 }
 dependencies {
     debugImplementation "com.google.zxing:core:3.5.3"
+    testImplementation "com.vaadin.external.google:android-json:0.0.20131108.vaadin1"
     testImplementation "junit:junit:4.13.2"
     debugImplementation "cz.adaptech.tesseract4android:tesseract4android:4.9.0"
     debugImplementation "com.google.mlkit:text-recognition-chinese:16.0.1"

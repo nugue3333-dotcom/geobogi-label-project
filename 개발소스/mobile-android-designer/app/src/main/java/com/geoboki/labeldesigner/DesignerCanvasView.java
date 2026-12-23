@@ -240,7 +240,7 @@ final class DesignerCanvasView extends View {
             corner = handle(x,y);
             LabelElement hit = corner==0 ? hitTest(x,y) : template.selected();
             template.selectedId = hit==null ? null : hit.id;
-            gesture = hit==null ? null : new State(template,revision);
+            gesture = hit==null || !hit.editable() ? null : new State(template,revision);
             notifySelection(hit);
             invalidate();
         } else if(action==MotionEvent.ACTION_POINTER_DOWN && event.getPointerCount()==2) {
@@ -391,6 +391,7 @@ final class DesignerCanvasView extends View {
     private void drawElements(Canvas canvas) {
         LabelTemplate preview = row.isEmpty() ? template : TemplateJson.resolve(template, row);
         for (LabelElement element : preview.elements) {
+            if (!element.printable) continue;
             RectF rect = elementRect(element);
             if (LabelElement.TYPE_BARCODE.equals(element.type)) {
                 drawBarcode(canvas, element, rect);
@@ -505,6 +506,7 @@ final class DesignerCanvasView extends View {
     private LabelElement hitTest(float x, float y) {
         for (int i = template.elements.size() - 1; i >= 0; i--) {
             LabelElement element = template.elements.get(i);
+            if (!element.printable) continue;
             RectF bounds = elementRect(element);
             if(LabelElement.TYPE_LINE.equals(element.type)) bounds.inset(-dp(8),-dp(8));
             if (bounds.contains(x, y)) {

@@ -245,9 +245,10 @@ public class MainActivity extends Activity {
         String[] names = new String[all.size()];
         for(int i=0; i<all.size(); i++) {
             LabelElement e = all.get(i);
-            names[i] = (i+1) + "   " + typeLabel(e.type) + "   " + e.value;
+            names[i] = (i+1) + "   " + typeLabel(e.type) + (e.locked ? " [잠금]" : "") + (e.printable ? "   " + e.value : " [출력 제외]");
         }
         new AlertDialog.Builder(this).setTitle("객체 목록").setItems(names,(d,i) -> {
+            if (!all.get(i).printable) { showError("출력 제외 객체는 PC에서 편집하세요."); return; }
             canvasView.template().selectedId = all.get(i).id;
             canvasView.fit();
         }).setNegativeButton("취소",null).show();
@@ -352,6 +353,7 @@ public class MainActivity extends Activity {
         String name = header == null ? csvTable.summary(index) : selectedRow.get(header);
         dataStatus.setText((index+1) + "행  |  " + name);
         for (LabelElement e : resolvedTemplate().elements) {
+            if (!e.printable) continue;
             if (e.value.contains("{{") || e.value.contains("}}")) {
                 setStatus("미연결 " + e.value + " · 객체 속성에서 DB 열을 선택하세요.",true);
                 return;
@@ -427,19 +429,13 @@ public class MainActivity extends Activity {
     private void showPcTransfer() {
         if (!sendButton.isEnabled()) { showError("진행 중인 작업을 먼저 확인하세요."); return; }
         final String payload;
-        final LabelTemplate doc = resolvedTemplate();
         try {
-            if (doc.elements.isEmpty()) throw new IllegalArgumentException("먼저 도안을 여세요.");
-            for (LabelElement item : doc.elements) {
-                if (item.value.contains("{{") || item.value.contains("}}"))
-                    throw new IllegalArgumentException("데이터 행과 연결할 열을 확인하세요.");
-            }
-            payload = TemplateJson.encode(doc);
+            payload = TemplateJson.forPc(resolvedTemplate());
         } catch (Exception ex) { showError(safeMessage(ex)); return; }
         EditText host = edit("", InputType.TYPE_CLASS_TEXT);
         EditText code = edit("", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
         LinearLayout fields = dialogBox();
-        fields.addView(note("PC에서 ChaeumReceiver를 열고 수신 시작을 누르세요. 선택한 행의 값만 도안에 반영됩니다. 출력은 PC에서 직접 진행하세요."));
+        fields.addView(note("PC에서 ChaeumReceiver를 열고 수신 시작을 누르세요. 선택 행의 인쇄 대상만 전송됩니다. 출력 제외 객체는 사본에 없습니다. 출력은 PC에서 직접 진행하세요."));
         fields.addView(inputGroup("PC IP 주소", host));
         fields.addView(inputGroup("일회용 연결 코드", code));
         AlertDialog dialog = new AlertDialog.Builder(this).setTitle("PC로 보내기")
@@ -529,6 +525,9 @@ public class MainActivity extends Activity {
                         ip.getText().toString().trim(), p, DPI_VALUES[dpiSpinner.getSelectedItemPosition()], printQty,
                         MEDIA_VALUES[media.getSelectedItemPosition()], AFTER_VALUES[after.getSelectedItemPosition()]);
                 LabelCommandRenderer.render(candidate, sampleTemplateForValidation());
+                for (LabelElement item : canvasView.template().elements)
+                    if (!item.editable() && (item.xMm + item.widthMm > w + 0.001f || item.yMm + item.heightMm > h + 0.001f))
+                        throw new IllegalArgumentException("보호된 객체가 용지를 벗어납니다. PC에서 확인하세요.");
                 pairedAddress = radio.isChecked() ? chosen[0] : "";
                 if (!radio.isChecked()) printerIp = ip.getText().toString().trim();
                 printerPort = p;
@@ -554,6 +553,7 @@ public class MainActivity extends Activity {
     private void showPropertyDialog() {
         LabelElement selected = canvasView.template().selected();
         if (selected == null) { showError("먼저 캔버스에서 객체를 선택하세요."); return; }
+        if (!selected.editable()) { showError("잠금 또는 출력 제외 객체는 PC에서 편집하세요."); return; }
         EditText value = edit(selected.value, InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
         value.setSingleLine(false); value.setMinLines(2);
         EditText x = edit(format(selected.xMm), decimalType());
@@ -613,7 +613,7 @@ public class MainActivity extends Activity {
                 int parsed = parseInt(qty, "출력 매수");
                 if (parsed < 1 || parsed > 100) throw new IllegalArgumentException("출력 매수는 1~100 사이여야 합니다.");
                 PrinterSettings settings = collectPrinterSettings(parsed);
-                LabelTemplate template = resolvedTemplate();
+                LabelTemplate template = resolvedTemplate().forOutput();
                 RenderedCommand command = LabelCommandRenderer.render(settings, template);
                 String device = pairedAddress;
                 StringBuilder summary = new StringBuilder(BRAND_LABELS[brandIndex])
@@ -748,7 +748,7 @@ public class MainActivity extends Activity {
                 Class<?> reader = Class.forName("com.geoboki.labeldesigner.DocumentReader");
                 String json = (String) reader.getMethod("decode", android.content.Context.class, byte[].class, int.class)
                         .invoke(null, this, buffer.toByteArray(), sample);
-                LabelTemplate imported = TemplateJson.decode(json);
+                LabelTemplate imported = TemplateJson.decode(json, true);
                 runOnUiThread(() -> {
                     if (isFinishing() || isDestroyed()) return;
                     loading.dismiss();
@@ -773,7 +773,7 @@ public class MainActivity extends Activity {
         String summary = format(imported.widthMm) + " × " + format(imported.heightMm) + " mm · 객체 "
                 + imported.elements.size() + "개";
         new AlertDialog.Builder(this).setTitle("도안 불러오기")
-                .setMessage(summary + (foreign ? "\n편집용 사본입니다. DB 연결은 옮겨지지 않습니다. 인쇄 전 값과 위치를 확인하세요." : "") + "\n현재 편집 내용과 선택 행이 초기화됩니다. PC 글꼴·정렬은 달라질 수 있습니다. 원본은 유지됩니다.")
+                .setMessage(summary + (foreign ? "\n편집용 사본입니다. DB 연결은 옮겨지지 않습니다. 인쇄 전 모든 문자와 바코드 값·위치를 원본과 대조하세요." : "") + "\n현재 편집 내용과 선택 행이 초기화됩니다. PC 글꼴·정렬은 달라질 수 있습니다. 원본은 유지됩니다.")
                 .setNegativeButton("취소", null).setPositiveButton("불러오기", (d,w) -> {
                     documentName = foreign ? "가져온 사본" : "PC 도안";
                     canvasView.loadTemplate(imported);
@@ -872,12 +872,12 @@ public class MainActivity extends Activity {
         redo.setAlpha(redo.isEnabled()?1f:.35f);
         for(int i=1; i<editing.getChildCount(); i++) {
             View action = editing.getChildAt(i);
-            action.setEnabled(e!=null);
-            action.setAlpha(e==null?.40f:1f);
+            action.setEnabled(e!=null && e.editable());
+            action.setAlpha(e==null || !e.editable()?.40f:1f);
         }
         selectedTitle.setText(e==null ? (t.elements.isEmpty() ? "위 도구에서 객체를 추가하거나 파일을 여세요" :
                 "객체 " + t.elements.size() + "개    ·    편집할 객체를 선택하세요")
-                : (e.code39 ? "Code39" : typeLabel(e.type)) + "    X " + format(e.xMm) + "   Y " + format(e.yMm)
+                : (e.locked ? "[잠금] " : "") + (e.code39 ? "Code39" : typeLabel(e.type)) + "    X " + format(e.xMm) + "   Y " + format(e.yMm)
                 + "    W " + format(e.widthMm) + "   H " + format(e.heightMm) + " mm");
     }
 

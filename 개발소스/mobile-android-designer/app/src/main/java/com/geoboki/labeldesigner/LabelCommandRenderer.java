@@ -6,6 +6,7 @@ final class LabelCommandRenderer {
     private LabelCommandRenderer() {}
 
     static RenderedCommand render(PrinterSettings settings, LabelTemplate template) {
+        template = template.forOutput();
         validate(settings, template);
         if (PrinterSettings.BRAND_BIXOLON.equals(settings.brand)) {
             return new RenderedCommand(renderSlcs(settings, template), "CP949");

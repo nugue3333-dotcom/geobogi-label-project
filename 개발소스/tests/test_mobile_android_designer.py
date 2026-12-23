@@ -18,7 +18,7 @@ def test_designer_project_is_branded_android_lan_app():
 
     assert 'applicationId "kr.chaeumlab.mobilelabel"' in build_gradle
     assert 'namespace "com.geoboki.labeldesigner"' in build_gradle
-    assert 'versionCode 5' in build_gradle
+    assert 'versionCode 6' in build_gradle
     assert "채움LAB 모바일 라벨" in strings
     assert "android.permission.INTERNET" in manifest
     assert "ACCESS_WIFI_STATE" in manifest
