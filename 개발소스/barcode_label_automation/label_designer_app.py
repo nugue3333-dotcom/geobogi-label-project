@@ -32,6 +32,8 @@ from PIL import Image, ImageChops, ImageDraw, ImageFont, ImageOps, ImageTk
 
 from . import __version__ as APP_VERSION
 from .brand_assets import apply_window_icon, load_header_logo
+from . import ai_review
+from .ai_layout import open_layout_review, validate_layout, layout_issues
 from .designer_clipboard import encode_objects, decode_objects, clone_objects
 from .barcode_layout import render_barcode_first, symbol_geometry, measure_barcode_first
 from .designer_print_dispatch import PrintSendResult, send_prepared_jobs
@@ -896,6 +898,7 @@ def _normalize_element(element: dict[str, object]) -> dict[str, object]:
             normalized["source_path"] = str(element.get("source_path"))
         if "analysis_applied" in element:
             normalized["analysis_applied"] = bool(element.get("analysis_applied", False))
+    ai_review.keep_metadata(element, normalized)
     return normalized
 
 
@@ -1141,24 +1144,6 @@ def _barcode_type_from_zxing_format(format_value: object) -> str:
     return "code128"
 
 
-def _zxing_position_box(result: object, image_size: tuple[int, int]) -> tuple[int, int, int, int] | None:
-    position = getattr(result, "position", None)
-    if position is None:
-        return None
-    points = [getattr(position, name, None) for name in ("top_left", "top_right", "bottom_left", "bottom_right")]
-    if any(point is None for point in points):
-        return None
-    xs = [int(getattr(point, "x", 0)) for point in points]
-    ys = [int(getattr(point, "y", 0)) for point in points]
-    width, height = image_size
-    return (
-        max(0, min(xs)),
-        max(0, min(ys)),
-        min(width, max(xs) + 1),
-        min(height, max(ys) + 1),
-    )
-
-
 def _decoded_barcode_elements_from_image(
     image: Image.Image,
     label: dict[str, object],
@@ -1166,19 +1151,21 @@ def _decoded_barcode_elements_from_image(
     max_elements: int = 8,
 ) -> tuple[list[dict[str, object]], list[tuple[int, int, int, int]]]:
     try:
-        decoded = zxingcpp.read_barcodes(image.convert("RGB"))
-    except Exception:
+        from .ai_bands import detect
+        decoded = detect(image.convert("L"))
+    except (ImportError, RuntimeError, ValueError):
         decoded = []
     elements: list[dict[str, object]] = []
     boxes: list[tuple[int, int, int, int]] = []
-    for result in decoded:
+    for detection in decoded:
+        result = detection.code
         if len(elements) >= max_elements:
             break
         text = str(getattr(result, "text", "") or "").strip()
         if not text:
             continue
-        box = _zxing_position_box(result, image.size)
-        if box is None:
+        box = detection.box
+        if box[2] <= box[0] or box[3] <= box[1]:
             continue
         if any(_boxes_overlap(box, existing, pad=3) for existing in boxes):
             continue
@@ -2326,7 +2313,12 @@ def _design_template_elements_from_image(
             probe.rotate(angle, expand=True), base_dir=base_dir,
             args=["--psm", "11", "tsv"], timeout_seconds=4,
         )
-        scores[angle] = orientation_score(result[0]) if result else 0.0
+        # A timeout is not evidence that the original direction is wrong.
+        # Partial comparisons can swap width/height of every OCR row.
+        if result is None:
+            scores = {0: 0.0}
+            break
+        scores[angle] = orientation_score(result[0])
     angle = max(scores, key=scores.get)
     # Do not rotate uncertain input or replace an equally plausible baseline.
     if scores[angle] < 3 or scores[angle] < scores[0] * 1.25:
@@ -2796,7 +2788,7 @@ class LabelDesignerApp(tk.Tk):
         if self.template_path:
             name = "새 라벨" if self._is_default_template_path() else self.template_path.name
             marker = " *" if self._has_unsaved_changes() else ""
-            return f"채움랩 라벨 디자이너 - {name}{marker}"
+            return f"채움LAB  R5 내부 시험용  |  {name}{marker}"
         return "채움랩 라벨 디자이너"
 
     def _show_initial_template_error(self) -> None:
@@ -2880,13 +2872,18 @@ class LabelDesignerApp(tk.Tk):
                 ("저장(S)", self.save_template, "save", "Ctrl+S"),
                 ("다른 이름으로 저장(A)...", self.save_template_as, None, "Ctrl+Shift+S"),
                 (None, None),
+                ("Gemini 연결 시험...", self.gemini_test_dialog),
+                ("바코드 위치 대조 연습...", self.pairing_demo),
+                ("AI 사진 도안 변환...", self.start_ai_import),
                 ("인쇄(P)...", self.open_print_dialog, "print", "Ctrl+P"),
                 ("가져오기", (
                     ("JSON 파일 읽기", self.open_template, "open"),
                     (None, None),
                     ("도안 불러오기", self.add_label_image_element),
                     ("도안 적용", self.start_apply_design_template),
+                    ("AI 사진 도안 변환...", self.start_ai_import),
                     ("인식 값 전체 확인", self.open_ocr_review_dialog),
+                    ("배치 검수", self.review_layout),
                     (None, None),
                     ("이동 프로젝트 가져오기", self.import_project),
                 )),
@@ -5937,6 +5934,21 @@ class LabelDesignerApp(tk.Tk):
         guide["analysis_applied"] = False
         return [guide]
 
+    def pairing_demo(self):
+        from .ai_compare import practice
+        practice(self)
+
+    def gemini_test_dialog(self):
+        from .ai_connection import show
+        show(self)
+
+    def start_ai_import(self) -> None:
+        from .ai_ui import start_import
+        start_import(self)
+
+    def review_layout(self) -> None:
+        open_layout_review(self)
+
     def open_ocr_tools(self) -> None:
         dialog = tk.Toplevel(self)
         dialog.title("OCR 도안 인식")
@@ -5963,9 +5975,20 @@ class LabelDesignerApp(tk.Tk):
             dialog.destroy()
             self.open_ocr_review_dialog()
 
+        def import_photo() -> None:
+            self._ocr_language_label = selection.get()
+            dialog.destroy()
+            self.start_ai_import()
+
+        def layout() -> None:
+            dialog.destroy()
+            self.review_layout()
+
+        ttk.Button(body, text="AI 사진 도안 변환...", command=import_photo, style="Primary.TButton").pack(fill="x", pady=3)
         ttk.Button(body, text="이미지 선택 후 인식", command=lambda: recognize(True)).pack(fill="x", pady=3)
         ttk.Button(body, text="현재 도안 인식", command=lambda: recognize(False)).pack(fill="x", pady=3)
         ttk.Button(body, text="인식 값 전체 확인", command=review).pack(fill="x", pady=3)
+        ttk.Button(body, text="배치 검수", command=layout).pack(fill="x", pady=3)
         dialog.bind("<Escape>", lambda _event: dialog.destroy())
         dialog.grab_set()
 
@@ -6092,7 +6115,7 @@ class LabelDesignerApp(tk.Tk):
             if element.get("review_source") and str(element.get("type")) in TEXT_ELEMENT_TYPES | {"barcode", "qr"}
         ]
 
-    def confirm_recognized_values(self, values: dict[str, str]) -> int:
+    def confirm_recognized_values(self, values: dict[str, str], *, individual=False) -> int:
         """Validate the entire requested batch before changing any recognition state."""
         by_id = {str(element["id"]): element for element in self._recognition_review_candidates()}
         staged: list[tuple[dict[str, object], str]] = []
@@ -6100,13 +6123,16 @@ class LabelDesignerApp(tk.Tk):
             if key not in by_id:
                 raise ValueError("도안이 변경되었습니다. '인식 값 전체 확인'을 다시 열어 주세요.")
             element = by_id[key]
-            value = raw_value.strip()
-            if not value or (element.get("review_source") == "placeholder" and value == BARCODE_FALLBACK_VALUE):
+            value = raw_value if element.get("ai_import") else raw_value.strip()
+            ai_review.check_confirmation(element, value, individual=individual and len(values) == 1)
+            if not value.strip() or (element.get("review_source") == "placeholder" and value == BARCODE_FALLBACK_VALUE):
                 raise ValueError(f"'{element.get('text', '')}' 항목의 빈 값 또는 임시 값을 원본 값으로 수정하세요.")
             staged.append((element, value))
         for element, value in staged:
             element["text"] = value
             element["review_confirmed"] = True
+            if element.get("ai_import"):
+                element["ai_value_stamp"] = ai_review.value_stamp(element)
         if staged:
             self.load_selected_properties()
             self.redraw()
@@ -6128,7 +6154,7 @@ class LabelDesignerApp(tk.Tk):
         dialog.rowconfigure(1, weight=1)
         ttk.Label(
             dialog,
-            text="원본과 값을 대조한 뒤 '전체 값 확인'을 누르세요. 잘못된 값은 먼저 수정하세요.",
+            text="원본과 대조하세요. 개별 확인 항목은 선택해서 먼저 검토하세요. 배치 검수는 별도입니다.",
             style="Title.TLabel", wraplength=720,
         ).grid(row=0, column=0, sticky="w", padx=18, pady=(16, 10))
         body = ttk.Frame(dialog, padding=(18, 0, 18, 12))
@@ -6184,9 +6210,9 @@ class LabelDesignerApp(tk.Tk):
         for element in candidates:
             key = str(element["id"])
             tree.insert("", "end", iid=key, values=(
-                source_labels.get(str(element.get("review_source")), "추정"),
+                ai_review.source_label(element, source_labels.get(str(element.get("review_source")), "추정")),
                 str(element.get("text", "")),
-                "확인" if element.get("review_confirmed") else "미확인",
+                ai_review.state_label(element),
             ))
         value_var = tk.StringVar()
         ttk.Label(result_frame, text="선택한 값 수정").grid(row=1, column=0, sticky="w", pady=(12, 4))
@@ -6206,7 +6232,7 @@ class LabelDesignerApp(tk.Tk):
             drafts[active_key] = value
             tree.set(active_key, "value", value)
             unchanged = value == str(by_id[active_key].get("text", ""))
-            state = "확인" if by_id[active_key].get("review_confirmed") is True else "미확인"
+            state = ai_review.state_label(by_id[active_key])
             tree.set(active_key, "state", state if unchanged else "수정 중")
             # Expose the actual script of visually similar letters without changing the customer's text.
             latin = "ABCEHKMOPTXYaceopxy"
@@ -6216,7 +6242,9 @@ class LabelDesignerApp(tk.Tk):
                 letters = "".join(ch for ch in alphabet if ch in value)
                 if letters:
                     hint.append(f"{name} {letters}")
-            scripts.set("닮은 문자 구분 · " + " / ".join(hint) if hint else "")
+            role_hint = ai_review.describe(by_id[active_key], candidates)
+            script_hint = "닮은 문자 구분 · " + " / ".join(hint) if hint else ""
+            scripts.set("\n".join(s for s in (role_hint, script_hint) if s))
 
         value_var.trace_add("write", update_draft)
 
@@ -6237,7 +6265,7 @@ class LabelDesignerApp(tk.Tk):
             select_candidate()
             values = drafts.copy() if all_values else {selection[0]: drafts[selection[0]]}
             try:
-                self.confirm_recognized_values(values)
+                self.confirm_recognized_values(values, individual=not all_values)
             except ValueError as exc:
                 messagebox.showwarning("인식 값 전체 확인", str(exc), parent=dialog)
                 return
@@ -6247,16 +6275,29 @@ class LabelDesignerApp(tk.Tk):
                 tree.set(key, "state", "확인")
             if active_key in values:
                 value_var.set(drafts[active_key])
-            remaining = [item for item in candidates if not item.get("review_confirmed")]
+            remaining = [item for item in candidates if not ai_review.confirmed(item)]
             if remaining:
                 tree.selection_set(str(remaining[0]["id"]))
                 tree.see(str(remaining[0]["id"]))
             else:
-                self.status_var.set("도안 인식 값을 모두 검토했습니다. 원본과 첫 장 출력을 대조하세요.")
+                unresolved = sum(not x.approved for x in layout_issues(self.elements))
+                if unresolved:
+                    self.status_var.set(f"인식 값 확인 완료 · 겹침 {unresolved}건은 배치 검수에서 대조하세요.")
+                else:
+                    self.status_var.set("도안 인식 값을 모두 검토했습니다. 원본과 첫 장 출력을 대조하세요.")
+
+        def to_layout() -> None:
+            if any(drafts[key] != str(item.get("text", "")) for key, item in by_id.items()):
+                messagebox.showwarning("수정 중인 값", "수정한 값을 먼저 확인하거나 원래 값으로 되돌리세요.", parent=dialog)
+                return
+            dialog.destroy()
+            self.review_layout()
 
         controls = ttk.Frame(dialog, padding=(18, 0, 18, 16))
         controls.grid(row=2, column=0, sticky="ew")
         controls.columnconfigure(0, weight=1)
+        count = sum(not issue.approved for issue in layout_issues(self.elements))
+        ttk.Button(controls, text=f"배치 검수 · 미확인 {count}건", command=to_layout).grid(row=0, column=0, sticky="w", padx=(0, 8))
         ttk.Button(controls, text="전체 값 확인", command=lambda: apply_review(all_values=True), style="Primary.TButton").grid(row=0, column=1, padx=(0, 8))
         ttk.Button(controls, text="선택 값 수정·확인", command=lambda: apply_review(all_values=False), style="Secondary.TButton").grid(row=0, column=2, padx=(0, 8))
         ttk.Button(controls, text="닫기", command=dialog.destroy, style="Secondary.TButton").grid(row=0, column=3)
@@ -9884,6 +9925,8 @@ class LabelDesignerApp(tk.Tk):
         if not printable_elements:
             raise ValueError("출력 가능한 개체가 없습니다. 텍스트, 바코드, 도형 또는 그림을 먼저 추가하세요.")
 
+        if element_number is None:
+            validate_layout(printable_elements)
         label = self.template["label"]
         label_width = float(label["width_mm"])  # type: ignore[index]
         label_height = float(label["height_mm"])  # type: ignore[index]
@@ -9892,6 +9935,7 @@ class LabelDesignerApp(tk.Tk):
             if element_number is not None:
                 element_index = element_number
             element_type = str(element.get("type", "text"))
+            ai_review.validate_value(element)
             if element.get("review_source") and element.get("review_confirmed") is not True:
                 raise ValueError(f"{element_index}번 도안 인식 값이 미확인입니다. '인식 값 전체 확인'에서 원본과 비교해 확인하세요.")
             problem = element_boundary_problem(element, label_width, label_height)
@@ -10383,6 +10427,13 @@ class LabelDesignerApp(tk.Tk):
 
     def render_designer_print_command(self, config: object, row: dict[str, str], print_qty: int) -> bytes:
         from .printer_offsets import validate_offsets
+        # Also protect direct command generation, including print batches.
+        elements_for_review = [item for item in self._drawing_elements() if item.get("printable", True)]
+        validate_layout(elements_for_review)
+        for item in elements_for_review:
+            ai_review.validate_value(item)
+            if item.get("review_source") and not ai_review.confirmed(item):
+                raise ValueError("도안 인식 값이 미확인입니다. ‘인식 값 전체 확인’에서 대조하세요.")
         language = str(config.printer.language)  # type: ignore[attr-defined]
         label_settings = getattr(config, "label", None)
         template_label = getattr(self, "template", {}).get("label", {})

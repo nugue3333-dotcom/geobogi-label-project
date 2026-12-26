@@ -1,0 +1,265 @@
+"""Internal pilot. The only online entry point is the image-specific approval button."""
+from __future__ import annotations
+
+from copy import deepcopy
+import os
+from pathlib import Path
+import tkinter as tk
+from tkinter import messagebox, ttk
+from uuid import uuid4
+
+from PIL import Image, ImageDraw, ImageOps, ImageTk
+
+from .ai_import import analyze
+from .ai_layout import layout_issues
+from .ai_vision import rectify
+from .ui_style import classic_dialog_window
+
+
+def _thumb(image, bounds):
+    return ImageOps.contain(image, bounds, Image.Resampling.LANCZOS)
+
+
+def _prepare(app, original, label):
+    width, height = label["width_mm"], label["height_mm"]
+    dialog = tk.Toplevel(app)
+    classic_dialog_window(dialog)
+    dialog.title("사진 도안 변환 · 내부 시험용")
+    dialog.transient(app)
+    dialog.grab_set()
+    body = ttk.Frame(dialog, padding=14)
+    body.pack(fill="both", expand=True)
+    size = max(240, min(450, (dialog.winfo_screenwidth() - 126) // 2))
+    box = (size, min(320, max(140, dialog.winfo_screenheight() - 436)))
+    ttk.Label(body, text=f"용지  {width:g} × {height:g} mm    ·    보정 결과와 실제 규격을 확인하세요.",
+              style="Title.TLabel").grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 12))
+    ttk.Label(body, text="원본  ·  좌상 → 우상 → 우하 → 좌하 순으로 클릭").grid(row=1, column=0, sticky="w")
+    ttk.Label(body, text="분석할 이미지  ·  이 영역만 전송").grid(row=1, column=1, sticky="w")
+    panes = []
+    for col in range(2):
+        canvas = tk.Canvas(body, width=box[0], height=box[1], highlightthickness=0, background="#e7edf4")
+        canvas.grid(row=2, column=col, padx=(0, 8) if not col else 0, pady=6)
+        panes.append(canvas)
+    source = _thumb(original, box)
+    ox, oy = (box[0] - source.width) // 2, (box[1] - source.height) // 2
+    panes[0].photo = ImageTk.PhotoImage(source, master=dialog)
+    panes[0].create_image(ox, oy, anchor="nw", image=panes[0].photo)
+    info = tk.StringVar(master=dialog)
+    consent = tk.BooleanVar(master=dialog, value=False)
+    points, choice = [], []
+    prepared = None
+    connection = app.__dict__.get("_gemini_session")
+    has_key = bool(connection) or bool(os.environ.get("GEMINI_API_KEY", "").strip())
+
+    def update_buttons(*_):
+        local.configure(state="normal" if prepared is not None else "disabled")
+        cloud.configure(state="normal" if prepared is not None and has_key and consent.get() else "disabled")
+
+    def refresh(mode):
+        nonlocal prepared
+        consent.set(False)
+        prepared = None
+        panes[1].delete("all")
+        if mode != "manual":
+            points.clear()
+            panes[0].delete("mark")
+        if mode == "manual" and len(points) != 4:
+            info.set(f"네 모서리 중 {len(points)}개 지정  ·  다음은 {('좌상', '우상', '우하', '좌하')[len(points)]}입니다.")
+            update_buttons()
+            return
+        try:
+            prepared, messages = rectify(original, width, height, corners=points or None, auto=mode == "auto")
+        except (ValueError, RuntimeError) as exc:
+            info.set(str(exc))
+        else:
+            panes[1].photo = ImageTk.PhotoImage(_thumb(prepared, box), master=dialog)
+            panes[1].create_image(box[0] // 2, box[1] // 2, image=panes[1].photo)
+            info.set(" ".join(messages) or "원본 전체를 사용합니다. 여백과 주변 배경을 확인하세요.")
+        update_buttons()
+
+    def add_point(event):
+        x, y = event.x - ox, event.y - oy
+        if not (0 <= x < source.width and 0 <= y < source.height):
+            return
+        if len(points) == 4:
+            points.clear()
+            panes[0].delete("mark")
+        points.append((x * (original.width - 1) / max(1, source.width - 1),
+                       y * (original.height - 1) / max(1, source.height - 1)))
+        x, y = event.x, event.y
+        panes[0].create_oval(x-8, y-8, x+8, y+8, fill="#075bb2", outline="white", tags="mark")
+        panes[0].create_text(x, y, text=str(len(points)), fill="white", tags="mark")
+        refresh("manual")
+
+    def choose(online):
+        if prepared is None or (online and not (has_key and consent.get())):
+            return
+        choice.append((prepared, online))
+        dialog.destroy()
+
+    panes[0].bind("<Button-1>", add_point)
+    tools = ttk.Frame(body)
+    tools.grid(row=3, column=0, columnspan=2, sticky="ew")
+    ttk.Button(tools, text="자동 보정", command=lambda: refresh("auto")).pack(side="left")
+    ttk.Button(tools, text="원본 사용", command=lambda: refresh("full")).pack(side="left", padx=6)
+    ttk.Label(tools, textvariable=info, wraplength=max(260, 2*size-240)).pack(side="left", padx=6)
+    ttk.Separator(body).grid(row=4, column=0, columnspan=2, sticky="ew", pady=10)
+    detail = ("외부 전송은 비식별 시험 자료에만 사용하세요. Google Gemini API에 위 이미지와 라벨 규격을 "
+              "보냅니다. 비용이 발생할 수 있고 국외에서 처리될 수 있습니다. 고객 정보나 기밀이 있으면 로컬을 사용하세요."
+              if has_key else "키가 없습니다. 로컬 OCR을 사용하거나 파일 → Gemini 연결 시험에서 키를 설정하세요.")
+    ttk.Label(body, text=detail, wraplength=2*size-20, justify="left").grid(row=5, column=0, columnspan=2, sticky="w")
+    ttk.Checkbutton(body, variable=consent, state="normal" if has_key else "disabled",
+                    text="개인정보와 기밀이 없는 시험 자료이며 이 이미지의 외부 전송을 승인합니다.").grid(
+                        row=6, column=0, columnspan=2, sticky="w", pady=9)
+    buttons = ttk.Frame(body)
+    buttons.grid(row=7, column=0, columnspan=2, sticky="ew", pady=(4, 0))
+    ttk.Button(buttons, text="취소", command=dialog.destroy).pack(side="left")
+    cloud = ttk.Button(buttons, text="Gemini로 전송·분석", command=lambda: choose(True), style="Primary.TButton")
+    cloud.pack(side="right")
+    local = ttk.Button(buttons, text="로컬 OCR로만 분석", command=lambda: choose(False))
+    local.pack(side="right", padx=8)
+    consent.trace_add("write", update_buttons)
+    refresh("auto")
+    dialog.bind("<Escape>", lambda e: dialog.destroy())
+    app.wait_window(dialog)
+    return choice[0] if choice else None
+
+
+def _confirm(app, image, label, draft):
+    while True:
+        decision=_preview(app,image,label,draft)
+        if decision is not None:
+            return decision
+
+
+def _preview(app, image, label, draft):
+    from . import ai_compare
+    items = draft.elements
+    preview = _thumb(image, (580, 315)).convert("RGB")
+    draw = ImageDraw.Draw(preview)
+    sx, sy = preview.width / label["width_mm"], preview.height / label["height_mm"]
+    problems = layout_issues(items)
+    count = sum(e.get("type") in ("barcode", "qr") for e in items)
+    decoded = sum(e.get("review_source") == "code_read" and e.get("type") in ("barcode", "qr") for e in items)
+    groups = len({e["group_id"] for e in items if e.get("group_id")})
+    for item in items:
+        if item.get("review_source"):
+            x, y = item["x"], item["y"]
+            draw.rectangle((x*sx, y*sy, (x+item["width"])*sx, (y+item["height"])*sy),
+                           outline="#137450" if item.get("review_source") == "code_read" else "#1b6de0", width=2)
+    for issue in problems:
+        x, y, w, h = issue.box
+        draw.rectangle((x*sx, y*sy, (x+w)*sx, (y+h)*sy), outline="#cb3036", width=3)
+    dialog = tk.Toplevel(app)
+    classic_dialog_window(dialog)
+    dialog.title("도안 후보 확인")
+    dialog.transient(app)
+    dialog.grab_set()
+    body = ttk.Frame(dialog, padding=16)
+    body.pack(fill="both", expand=True)
+    ttk.Label(body, text=f"{draft.source}   ·   개체 {len(items)}개   그룹 {groups}개   코드 판독 {decoded}/{count}개   겹침 {len(problems)}건",
+              style="Title.TLabel").pack(anchor="w")
+    photo = ImageTk.PhotoImage(preview, master=dialog)
+    ttk.Label(body, image=photo).pack(pady=(10, 5))
+    ttk.Label(body, text="보정본 위 위치 비교    파랑  인식 후보      녹색  코드 판독      빨강  겹침").pack()
+    if draft.notices:
+        info = tk.Text(body, wrap="word", width=66, height=min(6, 2*len(draft.notices)), padx=6, pady=5)
+        info.insert("1.0", "\n".join(draft.notices))
+        info.configure(state="disabled")
+        info.pack(fill="x", pady=8)
+    ttk.Label(body, text="적용하면 대조용 이미지가 이 PC에 저장됩니다. 문자와 배치를 각각 확인하세요.").pack(anchor="w", pady=(8, 6))
+    accepted = []
+
+    def accept():
+        accepted.append(True)
+        dialog.destroy()
+
+    def compare():
+        changed=ai_compare.review(dialog,image,label,items)
+        if changed is None:
+            return
+        draft.elements=changed
+        pending,local=ai_compare.pending(changed)
+        manual=sum(e.get("ai_code_status")=="manual" for e in changed)
+        draft.notices=[f"수동 연결 {manual}개 · 미연결 후보 {len(pending)}개 · 단독 판독 {len(local)}개. 값과 배치를 각각 확인하세요."] + [
+                   n for n in draft.notices if not n.startswith(("코드 중복 주의","수동 연결 ","원본에서 추가 발견한 바코드","원본에서 해독하지 못한 바코드"))]
+        accepted.append(None)
+        dialog.destroy()
+
+    ttk.Button(body, text="취소", command=dialog.destroy).pack(side="left")
+    if draft.geometry and draft.geometry.get("claims"):
+        ttk.Button(body,text="자동 연결 진단",command=lambda:ai_compare.diagnostics(dialog,draft.geometry)).pack(side="left",padx=5)
+    if all(ai_compare.pending(items)):
+        ttk.Button(body,text="바코드 위치 대조",command=compare).pack(side="left")
+    ttk.Button(body, text="초안 적용", command=accept, style="Primary.TButton").pack(side="right")
+    dialog.bind("<Escape>", lambda e: dialog.destroy())
+    app.wait_window(dialog)
+    return accepted[0] if accepted else False
+
+
+def start_import(app):
+    from . import label_designer_app as host
+    if app.__dict__.get("_active_background_job"):
+        messagebox.showinfo("사진 도안 변환", "현재 작업이 끝난 뒤 다시 시도하세요.", parent=app)
+        return
+    reference = app._selected_or_latest_design_reference()
+    if reference is None:
+        if not app._add_image_template_from_dialog():
+            return
+        reference = app._selected_or_latest_design_reference()
+    if reference is None:
+        return
+    path = app._element_image_path(reference)
+    if path is None:
+        messagebox.showerror("사진 도안 변환", "참고 사진을 찾을 수 없습니다.", parent=app)
+        return
+    signature = app._current_payload_signature()
+    label = deepcopy(app.template["label"])
+    selected = app.__dict__.get("_ocr_language_label", host.DEFAULT_OCR_LABEL)
+    language = host.OCR_LANGUAGE_OPTIONS.get(selected, host.DEFAULT_OCR_LANGUAGE)
+    try:
+        original = host._design_image_on_white(host._open_design_image(path))
+        selection = _prepare(app, original, label)
+    except (ValueError, OSError, Image.DecompressionBombError):
+        messagebox.showwarning("사진 도안 변환", "원본 이미지와 라벨 크기를 확인하세요.", parent=app)
+        return
+    if selection is None:
+        return
+    image, approved = selection
+    session = app.__dict__.get("_gemini_session") if approved else None
+    base_dir = Path(app.base_dir)
+
+    def local(im, sheet):
+        token = host._OCR_LANGUAGE.set(language)
+        try:
+            from .ai_local import recognize
+            return recognize(im, sheet, base_dir=base_dir)
+        finally:
+            host._OCR_LANGUAGE.reset(token)
+
+    def worker():
+        return analyze(image, label, allow_cloud=approved, local_ocr=local, connection=session)
+
+    def apply(draft):
+        if signature != app._current_payload_signature():
+            app.status_var.set("분석 중 문서가 변경되어 초안을 적용하지 않았습니다.")
+            return
+        draft.elements = [host._normalize_element(e) for e in draft.elements]
+        if not _confirm(app, image, label, draft):
+            return
+        current = next((e for e in app.elements if e.get("id") == reference["id"]), None)
+        if current is None or signature != app._current_payload_signature():
+            app.status_var.set("원본이 변경되어 결과를 적용하지 않았습니다.")
+            return
+        relative = Path("assets") / "images" / f"review_{uuid4().hex}.png"
+        target = base_dir / relative
+        target.parent.mkdir(exist_ok=True, parents=True)
+        clean = image.convert("RGB")
+        clean.info.clear()
+        with target.open("xb") as stream:
+            clean.save(stream, format="PNG")
+        app._record_history()
+        app._apply_generated_design_template(dict(current, image_path=str(relative)), draft.elements)
+        app.status_var.set(f"{draft.source} 초안 적용 · 인식 값과 배치를 각각 확인하세요.")
+
+    app._start_background_job("사진 도안 분석", worker, apply)

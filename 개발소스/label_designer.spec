@@ -32,7 +32,7 @@ a = Analysis(
     ['label_designer_launcher.py'],
     pathex=[],
     binaries=[],
-    datas=brand_datas + font_datas + barcode_runtime_datas,
+    datas=brand_datas + font_datas + barcode_runtime_datas + [('demo/assets/images/r4_demo.png', 'demo/assets/images')],
     hiddenimports=[
         'openpyxl',
         'PIL',
@@ -46,6 +46,7 @@ a = Analysis(
         'qrcode',
         'qrcode.constants',
         'zxingcpp',
+        'scripts.make_ai_demo',
     ],
     hookspath=[],
     hooksconfig={},

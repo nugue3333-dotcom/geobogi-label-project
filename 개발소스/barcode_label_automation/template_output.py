@@ -43,6 +43,12 @@ def validate_rows(template: dict, rows: list[dict], base_dir: Path, *, dpi: int 
     elements = list(app.elements)
     if not any(bool(e.get("printable", True)) for e in elements):
         return [DataIssue(0, 0, "도안", "출력할 개체가 없습니다. 개체를 추가하세요.")]
+    # Per-element validation below cannot discover a collision between two elements.
+    from .ai_layout import validate_layout
+    try:
+        validate_layout(elements)
+    except ValueError as exc:
+        issues.append(DataIssue(0, 0, "배치 검수", str(exc)))
     for row_number, row in enumerate(rows, 1):
         for element_number, element in enumerate(elements, 1):
             if not bool(element.get("printable", True)):
