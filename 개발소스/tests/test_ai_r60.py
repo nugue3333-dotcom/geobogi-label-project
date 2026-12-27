@@ -82,6 +82,7 @@ def test_separation_and_offline_fallback(tmp_path):
     assert not any((package/(n+".py")).exists() for n in ("ai_connection","ai_bench","ai_field","ai_device"))
     host = (package/"label_designer_app.py").read_text(encoding="utf-8")
     assert "현재 도안 백업" in host and "백업에서 새 도안 복원" in host
+    assert "시험본 사용 안내" in host and "매뉴얼을 찾을 수 없음" not in host
     assert "self.hri_demo" not in host and "self.pairing_demo" not in host
     with pytest.raises(ValueError):
         customer_module("ai_import", "unexpected")
@@ -101,6 +102,30 @@ for conn in (None, object()):
     result=ai_import.analyze(im,dict(width_mm=100,height_mm=100),allow_cloud=True,
         local_ocr=lambda *_:[dict(id="t1",type="text",text="001234",x=2,y=2,width=10,height=3)],connection=conn)
     assert result.source=='로컬 OCR'
+from io import BytesIO
+from types import SimpleNamespace
+import json
+import secrets
+calls = []
+class Reply(BytesIO):
+    status = 200
+def reply(req, timeout):
+    headers = {k.lower():v for k,v in req.header_items()}
+    assert headers['x-image-consent']=='yes' and 'x-goog-api-key' not in headers
+    calls.append(req.full_url)
+    if len(calls)>1:
+        raise TimeoutError()
+    return Reply(json.dumps(dict(version=1,label=dict(width_mm=100,height_mm=100),
+        elements=[dict(type='text',text='L001',x=3,y=4,width=21,height=5,role='model',part='value',confidence=.98)])).encode())
+ai_relay.request.build_opener=lambda *_: SimpleNamespace(open=reply)
+client=ai_relay.Relay('https://lab.example','clt_'+secrets.token_urlsafe(32))
+def run(approved):
+    return ai_import.analyze(im,dict(width_mm=100,height_mm=100),allow_cloud=approved,connection=client,
+            local_ocr=lambda *_:[dict(id='t1',type='text',text='001234',x=2,y=2,width=10,height=3)])
+assert run(False).source=='로컬 OCR' and not calls
+answer=run(True)
+assert answer.source=='Gemini' and answer.elements[0]['review_confirmed'] is False
+assert run(True).source=='로컬 OCR' and calls==['https://lab.example/v1/label']*2
 """
     subprocess.run([sys.executable,"-B","-X","utf8","-c",script], cwd=out, check=True,
                    env=dict(os.environ, GEMINI_API_KEY="must-be-ignored"), timeout=60)
@@ -163,7 +188,12 @@ def test_native_launch_install_remove(tmp_path, monkeypatch):
         shutil.copyfile(prefix/name, runtime/name)
     for dll in prefix.glob("vcruntime*.dll"):
         shutil.copyfile(dll, runtime/dll.name)
-    shutil.copytree(prefix/"tcl", runtime/"tcl", ignore=shutil.ignore_patterns("*.lib"))
+    # Like the redistributable ZIP, materialize only paths containing a payload file.
+    for file in (prefix/"tcl").rglob("*"):
+        if file.is_file() and file.suffix.lower() != ".lib":
+            dest = runtime/file.relative_to(prefix)
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(file,dest)
     paths = ["../app",str(prefix/"Lib"),str(prefix/"DLLs"),str(prefix/"Lib/site-packages"),"import site"]
     (runtime/"python312._pth").write_text("\n".join(paths)+"\n",encoding="utf-8")
     launchers(source)

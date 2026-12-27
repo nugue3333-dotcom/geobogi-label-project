@@ -87,6 +87,18 @@ def remove(source, target):
     expected = (source/INDEX).read_bytes()
     verify(source, expected, source=True)
     verify(target, expected)
+    # Refuse a locked running program before removing any component on Windows.
+    if os.name == "nt":
+        from ctypes import wintypes
+        create = ctypes.WinDLL("kernel32", use_last_error=True).CreateFileW
+        create.restype = wintypes.HANDLE
+        create.argtypes = (wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID,
+                           wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE)
+        # Request DELETE access with no sharing. Never modify or truncate the executable.
+        handle = create(str(target/EXE), 0x10000, 0, None, 3, 0, None)
+        if handle == wintypes.HANDLE(-1).value:
+            raise ctypes.WinError(ctypes.get_last_error())
+        ctypes.windll.kernel32.CloseHandle(wintypes.HANDLE(handle))
     # Do not recursively delete new files that appeared after verification.
     for name in json.loads(expected):
         (target/name).unlink()
@@ -188,7 +200,10 @@ if __name__ == "__main__":
         else:
             designer(local)
     except Exception as exc:
-        if "--self-test" not in sys.argv:
+        if "--self-test" in sys.argv and sys.stderr is not None:
+            import traceback
+            traceback.print_exc()
+        elif "--self-test" not in sys.argv:
             ctypes.windll.user32.MessageBoxW(None, "작업 중단 · "+type(exc).__name__+
                 "\n디자이너를 닫고 새 폴더에 전체 압축을 푼 뒤 다시 실행하세요. 설치 폴더의 추가·변경 파일도 확인하세요.",
                 "채움LAB R6.0 RC1", 0x10)

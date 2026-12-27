@@ -30,6 +30,17 @@ def customer_module(name, text):
         configure_relay(self, executable_dir())
 
 ''')
+        text = text.replace('("고객용 매뉴얼", self.open_customer_manual)', '("시험본 사용 안내", self.open_customer_manual)')
+        text = splice(text, '    def open_customer_manual(', '    def open_printer_settings(', r"""    def open_customer_manual(self):
+        messagebox.showinfo("채움LAB 디자이너 R6.0 RC1",
+            "1. 용지 규격을 확인하고 파일 → AI 사진 도안 변환에서 사진을 선택하세요.\n"
+            "2. 기본 인식은 로컬 OCR입니다. 중계 서버가 설정된 경우에만 이용 코드를 입력할 수 있습니다.\n"
+            "3. 인식 값 전체 확인에서 문자와 바코드를 대조한 뒤 별도로 배치 검수를 진행하세요.\n"
+            "4. 파일 → 현재 도안 백업으로 검수 사진이 포함된 프로젝트를 보관하세요.\n"
+            "5. 백업에서 새 도안 복원 후 엑셀과 프린터를 다시 연결하세요. 발행 이력은 옮겨지지 않습니다.\n\n"
+            "첫 장을 출력하기 전에 DPI와 일련번호 중복을 확인하세요.", parent=self)
+
+""")
         text = text.replace("register_file_association: bool = True", "register_file_association: bool = False")
     elif name == "ai_relay":
         # Reuse the very same session dialog without a second app subclass.
