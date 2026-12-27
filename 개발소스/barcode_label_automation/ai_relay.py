@@ -25,10 +25,37 @@ class Relay:
     host: str
     token: str = field(repr=False)
 
+    job: str = ""
+
     def __post_init__(self):
+        if self.job and not re.fullmatch("[a-f0-9]{32}", self.job):
+            raise ValueError("잘못된 변환 번호입니다.")
         origin(self.host)
         if not re.fullmatch(r"clt_[A-Za-z0-9_-]{43}", self.token):
             raise ValueError("발급된 중계 이용 코드를 확인하세요. Gemini 키는 입력하지 마세요.")
+
+    def credits(self, action="balance"):
+        if action not in ("balance","commit","cancel") or (action != "balance" and not self.job):
+            raise ValueError("잘못된 이용권 요청입니다.")
+        req = request.Request(self.host+"/v2/"+action, data=b"", headers={
+            "Authorization":"Bearer "+self.token, "X-CL-Job":self.job})
+        try:
+            with request.build_opener(_NoRedirect).open(req,timeout=8) as res:
+                data = json.loads(res.read(4097))
+                if res.status != 200 or not isinstance(data,dict):
+                    raise ValueError
+                if not all(type(data.get(k)) is int and data[k]>=0 for k in ("available","held","spent","total")):
+                    raise ValueError
+                if data["available"]+data["held"]+data["spent"] != data["total"]:
+                    raise ValueError
+                if action == "commit" and data.get("state") != "used":
+                    raise ValueError
+                return data
+        except error.HTTPError as exc:
+            exc.close()
+        except (OSError,ValueError,HTTPException,RecursionError):
+            pass
+        raise GeminiUnavailable("이용권 상태를 확인하지 못했습니다. 파일 메뉴에서 잔여 횟수를 조회하세요.")
 
     def analyze(self, image, w, h, *, approved=False):
         if approved is not True or not (1 <= w <= 300 and 1 <= h <= 300):
@@ -40,9 +67,11 @@ class Relay:
         rgb.save(buf, "PNG")
         if buf.tell() > LIMIT:
             raise GeminiUnavailable("이미지 용량을 줄여 주세요.")
-        req = request.Request(self.host+ROUTE, data=buf.getvalue(), headers={
+        req = request.Request(self.host+("/v2/label" if self.job else ROUTE), data=buf.getvalue(), headers={
             "Content-Type":"image/png", "Authorization":"Bearer "+self.token,
             "X-Label-Width":str(w), "X-Label-Height":str(h), "X-Image-Consent":"yes"})
+        if self.job:
+            req.add_header("X-CL-Job", self.job)
         try:
             with request.build_opener(_NoRedirect).open(req, timeout=135) as res:
                 data = res.read(2_000_001)
@@ -54,7 +83,7 @@ class Relay:
                 return draft
         except error.HTTPError as exc:
             exc.close()
-            reason = {401:"중계 이용 코드를 확인하세요.", 429:"중계 호출 한도에 도달했습니다.",
+            reason = {402:"사용 가능한 AI 이용권이 없습니다.", 401:"중계 이용 코드를 확인하세요.", 429:"중계 호출 한도에 도달했습니다.",
                       413:"전송 이미지가 너무 큽니다."}.get(exc.code, "중계 요청에 실패했습니다.")
         except (OSError, ValueError, HTTPException, RecursionError):
             reason = "중계 연결 또는 응답 오류입니다."

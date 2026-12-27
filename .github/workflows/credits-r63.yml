@@ -1,0 +1,31 @@
+name: R6.3 credit pilot and customer installer
+on:
+  push:
+    branches: ["codex/chaeumlab-r6-3"]
+permissions:
+  contents: read
+jobs:
+  relay:
+    runs-on: windows-2022
+    timeout-minutes: 10
+    env:
+      PYTHONUTF8: "1"
+      PYTHONDONTWRITEBYTECODE: "1"
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: 개발소스
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          architecture: x64
+      - name: Install test dependencies
+        run: python -m pip install -r requirements.txt ziglang==0.14.1
+      - name: Check billing estimates, consent, limits, TLS and legacy client
+        run: python -B -m pytest -q -rs --tb=short tests/test_ai_r63.py tests/test_ai_r62.py tests/test_ai_r61.py tests/test_ai_r59.py tests/test_ai_connection_r5.py
+      - name: Verify customer separation and old project files
+        run: python -B -m pytest -q --tb=short tests/test_ai_r60.py tests/test_portable_project.py

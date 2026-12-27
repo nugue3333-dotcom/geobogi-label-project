@@ -12,9 +12,10 @@ from barcode_label_automation import ai_gemini as provider
 from barcode_label_automation.ai_relay import LIMIT, ROUTE
 
 from .relay_cost import MODEL, Meter
+from .relay_credits import CreditBook, Refused
 
 
-def create_service(*, key, clients, meter, generate=None, diagnostic=None):
+def create_service(*, key, clients, meter, generate=None, diagnostic=None, credits=None):
     api_key = provider.key_for_call(key)
     if provider.DEFAULT_MODEL != MODEL:
         raise ValueError("model price must be reviewed before switching models")
@@ -24,7 +25,9 @@ def create_service(*, key, clients, meter, generate=None, diagnostic=None):
         raise ValueError("token digest and pseudonymous account required")
 
     def execute(env):
-        if env.get("PATH_INFO") != ROUTE or env.get("QUERY_STRING"):
+        path = env.get("PATH_INFO")
+        permitted = ("/v2/label","/v2/balance","/v2/commit","/v2/cancel") if credits else (ROUTE,)
+        if path not in permitted or env.get("QUERY_STRING"):
             return 404, None
         if env.get("REQUEST_METHOD") != "POST":
             return 405, None
@@ -32,6 +35,11 @@ def create_service(*, key, clients, meter, generate=None, diagnostic=None):
         account = clients.get(sha256(auth[1].encode()).hexdigest()) if auth else None
         if not account:
             return 401, None
+        job = env.get("HTTP_X_CL_JOB", "")
+        if credits and path != "/v2/label":
+            if env.get("CONTENT_LENGTH","") not in ("", "0"):
+                return 400, None
+            return 200, json.dumps(credits.act(account,path.split("/")[-1],job)).encode()
         if env.get("HTTP_X_IMAGE_CONSENT") != "yes":
             return 403, None
         if env.get("CONTENT_TYPE") != "image/png":
@@ -53,7 +61,22 @@ def create_service(*, key, clients, meter, generate=None, diagnostic=None):
                 image.info.clear()
         except (ValueError, KeyError, TypeError, OSError, SyntaxError, Image.DecompressionBombError):
             return 400, None
-        # Charge once before sending. A timeout may have been processed upstream.
+        if not credits:
+            return generate_once(account,image,w,h)
+        credits.act(account,"hold",job)
+        ready = False
+        try:
+            status, body = generate_once(account,image,w,h)
+            if status == 200:
+                credits.act(account,"ready",job)
+                ready = True
+            return status, body
+        finally:
+            if not ready:
+                credits.act(account,"cancel",job)
+
+    def generate_once(account,image,w,h):
+        # Server costs are independent of the user's later decision to apply the draft.
         ticket = meter.reserve(account)
         if not ticket:
             return 429, None
@@ -67,7 +90,7 @@ def create_service(*, key, clients, meter, generate=None, diagnostic=None):
                 draft = generate(image, w, h, **args)
             if (not isinstance(draft, dict) or draft.get("version") != 1 or
                 draft["label"]["width_mm"] != w or draft["label"]["height_mm"] != h
-                or not isinstance(draft["elements"], list)):
+                or not isinstance(draft["elements"], list) or (credits and not draft["elements"])):
                 return 502, None
             payload = json.dumps(draft, ensure_ascii=False, allow_nan=False).encode()
             if len(payload) > 2_000_000:
@@ -89,6 +112,8 @@ def create_service(*, key, clients, meter, generate=None, diagnostic=None):
     def application(environ, start_response):
         try:
             status, body = execute(environ)
+        except Refused as exc:
+            status, body = exc.status, None
         except Exception:
             status, body = 503, None
         body = body or b'{"error":"request_failed"}'
@@ -102,7 +127,10 @@ def create_service(*, key, clients, meter, generate=None, diagnostic=None):
 def from_env():
     """No default account, database, credentials or quota. Configure on the server only."""
     e = os.environ
-    return create_service(key=e["GEMINI_API_KEY"], clients=json.loads(e["CL_RELAY_CLIENTS"]),
+    mode = e.get("CL_CREDITS","off")
+    if mode not in ("off","pilot"):
+        raise ValueError("invalid credit mode")
+    return create_service(credits=CreditBook(e["CL_RELAY_DB"]) if mode=="pilot" else None, key=e["GEMINI_API_KEY"], clients=json.loads(e["CL_RELAY_CLIENTS"]),
         meter=meter_from_env())
 
 

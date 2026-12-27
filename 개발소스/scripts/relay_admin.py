@@ -62,7 +62,7 @@ def secret(name, prompt):
 
 
 def interactive():
-    print("채움LAB R6.1  |  운영자 전용 연결 시험")
+    print("채움LAB R6.3  |  운영자 전용 연결 시험")
     print("고객 사진을 사용하지 않습니다. 내장 합성 라벨 1장을 Google Gemini로 전송합니다.")
     print("유료 호출이 발생할 수 있습니다. 실제 청구액은 Google 사용 내역에서 확인하세요.")
     if input("한 번 실행하려면 Y를 입력하세요.  ").strip().upper() != "Y":
@@ -108,7 +108,12 @@ def main(argv=None):
             ok = result["http"] == 200 and result["elements"] > 0 and result["measured"] == 1
         else:
             relay = Relay(os.environ["CL_RELAY_ORIGIN"],secret("CL_PROBE_TOKEN","중계 이용 코드  "))
+            if os.environ.get("CL_CREDITS")=="pilot":
+                from dataclasses import replace
+                relay = replace(relay,job=secrets.token_hex(16))
             draft = relay.analyze(sample(),100,100,approved=True)
+            if relay.job:
+                relay.credits("cancel")
             ok = (draft.get("version")==1 and draft["label"]["width_mm"]==draft["label"]["height_mm"]==100
                   and isinstance(draft.get("elements"),list) and len(draft["elements"])>0)
             result = {"https_response_valid":ok}

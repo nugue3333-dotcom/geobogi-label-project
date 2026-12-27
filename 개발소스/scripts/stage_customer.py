@@ -23,8 +23,14 @@ def customer_module(name, text):
         text = splice(text, '                ("Gemini 연결 시험...', '                ("AI 사진 도안 변환...", self.start_ai_import),\n                ("인쇄', '''                ("현재 도안 백업...", self.export_project),
                 ("백업에서 새 도안 복원...", self.import_project),
                 ("AI 이용 코드...", self.gemini_test_dialog),
+                ("AI 이용권 조회...", self.show_ai_credits),
 ''')
         text = splice(text, '    def hri_demo(', '    def start_ai_import(', '''    _relay_mode = True
+    _credit_mode = True
+
+    def show_ai_credits(self):
+        from .ai_ui import show_credits
+        show_credits(self)
 
     def gemini_test_dialog(self):
         from .ai_relay import configure_relay
@@ -33,7 +39,7 @@ def customer_module(name, text):
 ''')
         text = text.replace('("고객용 매뉴얼", self.open_customer_manual)', '("시험본 사용 안내", self.open_customer_manual)')
         text = splice(text, '    def open_customer_manual(', '    def open_printer_settings(', r"""    def open_customer_manual(self):
-        messagebox.showinfo("채움LAB 디자이너 R6.0 RC1",
+        messagebox.showinfo("채움LAB 디자이너 R6.3 RC1",
             "1. 용지 규격을 확인하고 파일 → AI 사진 도안 변환에서 사진을 선택하세요.\n"
             "2. 기본 인식은 로컬 OCR입니다. 중계 서버가 설정된 경우에만 이용 코드를 입력할 수 있습니다.\n"
             "3. 인식 값 전체 확인에서 문자와 바코드를 대조한 뒤 별도로 배치 검수를 진행하세요.\n"
@@ -42,6 +48,7 @@ def customer_module(name, text):
             "첫 장을 출력하기 전에 DPI와 일련번호 중복을 확인하세요.", parent=self)
 
 """)
+        text = text.replace('            if job["cancelled"]:', '            if job["cancelled"]:\n                if job.get("release_credit"):\n                    job["release_credit"]()')
         text = text.replace("register_file_association: bool = True", "register_file_association: bool = False")
     elif name == "ai_relay":
         # Reuse the very same session dialog without a second app subclass.
@@ -68,6 +75,8 @@ def customer_module(name, text):
         text = splice(text, '    relay_mode = ', '    def update_buttons(', '    has_key = isinstance(connection, Relay)\n\n')
         text = splice(text, '    detail = ("외부 전송은', 'detail = (f"이 이미지와 규격을', '    ')
         text = text.replace("Gemini 연결 시험", "AI 이용 코드")
+        text = text.replace("중계 이용 코드가 없습니다. 파일 → AI 이용 코드에서 코드를 입력하거나 로컬 OCR을 사용하세요.",
+                            "무료 편집·저장·출력과 로컬 OCR을 이용할 수 있습니다. AI 변환은 파일 → AI 이용 코드에서 연결하세요.")
     elif name in ("ai_compare", "ai_hri_dialog", "ai_proof"):
         text = splice(text, "def practice(" if name == "ai_proof" else "def practice_data(", None)
     if any(word in text for word in ("call_gemini", "key_for_call", "generativelanguage.googleapis.com",

@@ -23,7 +23,7 @@ def _prepare(app, original, label):
     width, height = label["width_mm"], label["height_mm"]
     dialog = tk.Toplevel(app)
     classic_dialog_window(dialog)
-    dialog.title("사진 도안 변환 · 내부 시험용")
+    dialog.title("사진 도안 변환")
     dialog.transient(app)
     dialog.grab_set()
     body = ttk.Frame(dialog, padding=14)
@@ -119,9 +119,9 @@ def _prepare(app, original, label):
     buttons = ttk.Frame(body)
     buttons.grid(row=7, column=0, columnspan=2, sticky="ew", pady=(4, 0))
     ttk.Button(buttons, text="취소", command=dialog.destroy).pack(side="left")
-    cloud = ttk.Button(buttons, text="Gemini로 전송·분석", command=lambda: choose(True), style="Primary.TButton")
+    cloud = ttk.Button(buttons, text="AI 변환 · 적용 시 1회" if getattr(type(app),"_credit_mode",False) else "Gemini로 전송·분석", command=lambda: choose(True), style="Primary.TButton")
     cloud.pack(side="right")
-    local = ttk.Button(buttons, text="로컬 OCR로만 분석", command=lambda: choose(False))
+    local = ttk.Button(buttons, text="무료 · 로컬 OCR", command=lambda: choose(False))
     local.pack(side="right", padx=8)
     consent.trace_add("write", update_buttons)
     refresh("auto")
@@ -206,7 +206,8 @@ def _preview(app, image, label, draft):
             dialog.destroy()
 
     ttk.Button(body, text="원본·초안 비교", command=restore).pack(side="left", padx=4)
-    ttk.Button(body, text="초안 적용", command=accept, style="Primary.TButton").pack(side="right")
+    billed = draft.source=="Gemini" and getattr(type(app),"_credit_mode",False)
+    ttk.Button(body, text="적용 · 1회 사용" if billed else "초안 적용", command=accept, style="Primary.TButton").pack(side="right")
     dialog.bind("<Escape>", lambda e: dialog.destroy())
     app.wait_window(dialog)
     return accepted[0] if accepted else False
@@ -256,10 +257,33 @@ def start_import(app):
         finally:
             host._OCR_LANGUAGE.reset(token)
 
+    credit = approved and getattr(type(app), "_credit_mode", False)
+    if credit:
+        from dataclasses import replace
+        from uuid import uuid4
+        session = replace(session, job=uuid4().hex)
+
     def worker():
-        return analyze(image, label, allow_cloud=approved, local_ocr=local, connection=session)
+        try:
+            result = analyze(image, label, allow_cloud=approved, local_ocr=local, connection=session)
+        except Exception:
+            if credit:
+                _release(session)
+            raise
+        if credit and result.source != "Gemini":
+            _release(session)
+        return result
 
     def apply(draft):
+        if not credit or draft.source != "Gemini":
+            return apply_to_document(draft)
+        applied = False
+        try:
+            applied = bool(apply_to_document(draft))
+        finally:
+            _settle(app, session, applied)
+
+    def apply_to_document(draft):
         if signature != app._current_payload_signature():
             app.status_var.set("분석 중 문서가 변경되어 초안을 적용하지 않았습니다.")
             return
@@ -276,8 +300,66 @@ def start_import(app):
         except (OSError, ValueError):
             messagebox.showerror("초안 적용", "사진 저장 실패 · 저장 공간과 폴더 권한을 확인하세요.", parent=app)
             return
+        if not prepared:
+            return False
         app._record_history()
         app._apply_generated_design_template(dict(current, image_path=relative), prepared)
         app.status_var.set(f"{draft.source} 초안 적용 · 인식 값과 배치를 각각 확인하세요.")
 
+        return True
+
     app._start_background_job("사진 도안 분석", worker, apply)
+    if credit:
+        running = app.__dict__.get("_active_background_job")
+        if running is not None:
+            running["release_credit"] = lambda: _settle(app,session,False)
+
+
+def _release(session):
+    from .ai_gemini import GeminiUnavailable
+    try:
+        session.credits("cancel")
+    except GeminiUnavailable:
+        pass  # Lost connection or already released. The server expires unused holds.
+
+
+def _settle(app, session, applied):
+    from threading import Thread
+    from queue import SimpleQueue
+    from .ai_gemini import GeminiUnavailable
+    if not applied:
+        Thread(target=_release,args=(session,),daemon=True).start()
+        return
+    results = SimpleQueue()
+
+    def submit():
+        try:
+            data = session.credits("commit")
+            results.put(f"AI 변환 1회 사용 · 남은 이용권 {data['available']}회")
+        except GeminiUnavailable as exc:
+            results.put(str(exc))
+
+    def poll():
+        if results.empty():
+            app.after(100,poll)
+        else:
+            app.status_var.set(results.get())
+
+    Thread(target=submit,daemon=True).start()
+    app.after(100,poll)
+
+
+def show_credits(app):
+    from .ai_relay import Relay
+    session = app.__dict__.get("_gemini_session")
+    if not isinstance(session,Relay):
+        messagebox.showinfo("AI 이용권", "무료 편집·저장·출력과 로컬 OCR에는 이용권이 필요 없습니다.\n"
+            "파일 → AI 이용 코드에서 로그인한 뒤 잔여 횟수를 확인하세요.",parent=app)
+        return
+
+    def display(info):
+        messagebox.showinfo("AI 이용권", f"사용 가능 {info['available']}회   ·   처리 중 {info['held']}회\n"
+            f"누적 지급 {info['total']}회   ·   사용 {info['spent']}회\n\n"
+            "AI 초안을 적용하면 1회 사용합니다. 미리보기 취소와 로컬 OCR은 무료입니다.\n"
+            "연결이 끊기면 미확정 예약은 최대 15분 후 해제됩니다.",parent=app)
+    app._start_background_job("이용권 확인",session.credits,display)
