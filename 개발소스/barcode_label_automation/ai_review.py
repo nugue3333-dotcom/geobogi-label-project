@@ -33,6 +33,8 @@ def confirmed(e):
 
 def keep_metadata(src, dst):
     """Explicit whitelist. Called from the .cllabel normalizer, after host defaults."""
+    if src.get("ai_restored") is True and dst.get("type") in ("image", "line"):
+        dst["ai_restored"] = True
     saved = src.get("layout_review")
     if isinstance(saved, dict):
         pairs = {k: v for k, v in saved.items() if isinstance(k, str) and isinstance(v, str)

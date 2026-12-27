@@ -9,7 +9,7 @@ typedef int (__cdecl *PythonMain)(int, wchar_t **);
 static int failure(const wchar_t *what) {
     wchar_t line[800];
     swprintf(line, 800, L"%ls\n\n압축을 모두 풀고 실행 파일과 app, runtime, tools 폴더를 함께 두세요.", what);
-    MessageBoxW(NULL,line,L"채움LAB R5.5  |  실행 점검",MB_ICONERROR|MB_OK);
+    MessageBoxW(NULL,line,L"채움LAB R5.6  |  실행 점검",MB_ICONERROR|MB_OK);
     return 2;
 }
 int WINAPI wWinMain(HINSTANCE instance,HINSTANCE previous,PWSTR args,int show) {

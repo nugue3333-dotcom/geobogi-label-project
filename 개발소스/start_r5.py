@@ -1,4 +1,4 @@
-"""R5.5 pilot entry point. Never accepts a print request or an API key as an argument."""
+"""R5.6 pilot entry point. Never accepts a print request or an API key as an argument."""
 from pathlib import Path
 import os
 import sys
@@ -38,7 +38,7 @@ def configure():
 
 
 def local_dir():
-    return Path(os.environ.get("LOCALAPPDATA") or Path.home())/"ChaeumLAB"/"LabelPilotR55"
+    return Path(os.environ.get("LOCALAPPDATA") or Path.home())/"ChaeumLAB"/"LabelPilotR56"
 
 
 def report(status, stage, checks):
@@ -48,11 +48,11 @@ def report(status, stage, checks):
         folder = local_dir()/"diagnostics"
         folder.mkdir(parents=True, exist_ok=True)
         with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=folder,
-                                        prefix="R54_",suffix=".json", delete=False) as stream:
+                                        prefix="R56_",suffix=".json", delete=False) as stream:
             json.dump(dict(version="5.4", utc=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
                            windows=os.name=="nt", bits=ctypes.sizeof(ctypes.c_void_p)*8,
                            result=status, stage=stage, passed=checks),stream,indent=2)
-        return "\n%LOCALAPPDATA%\\ChaeumLAB\\LabelPilotR55\\diagnostics\\\n" + Path(stream.name).name
+        return "\n%LOCALAPPDATA%\\ChaeumLAB\\LabelPilotR56\\diagnostics\\\n" + Path(stream.name).name
     except OSError:
         return "\n진단 결과를 저장할 수 없습니다. 사용자 폴더 쓰기 권한을 확인하세요."
 
@@ -167,7 +167,7 @@ def start():
             json.dump({"version":1,"label":{"width_mm":100,"height_mm":100},"elements":[]},stream)
     app=host.LabelDesignerApp(local, initial_template_path=first, print_on_open=False,
                               register_file_association=False)
-    app.status_var.set("R5.5 내부 시험용    |    파일 → Gemini 연결 시험    |    기본값은 로컬 OCR")
+    app.status_var.set("R5.6 내부 시험용    |    파일 → Gemini 연결 시험    |    기본값은 로컬 OCR")
     if "--gemini" in sys.argv:
         app.after(1100,app.gemini_test_dialog)
     elif "--hri-demo" in sys.argv:
@@ -181,7 +181,7 @@ def start():
 
 
 def message(text, error=False):
-    ctypes.windll.user32.MessageBoxW(None,text,"채움LAB R5.5  |  실행 점검",0x10 if error else 0x40)
+    ctypes.windll.user32.MessageBoxW(None,text,"채움LAB R5.6  |  실행 점검",0x10 if error else 0x40)
 
 
 if __name__ == "__main__":

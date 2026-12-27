@@ -16,6 +16,8 @@ from .font_assets import APP_FONT_FAMILY
 
 
 _KINDS = {"text": "문자", "field": "필드", "multiline_text": "여러 줄", "barcode": "바코드", "qr": "QR"}
+_DECORATIONS = {"image": "복원 그림", "line": "복원 선"}
+_KINDS.update(_DECORATIONS)
 _EPSILON_MM = 1e-7
 # Same effective defaults as _normalize_barcode_options. Importing the Windows
 # designer here would prevent headless use and introduce a circular dependency.
@@ -36,10 +38,12 @@ class LayoutIssue:
 
 
 def _tracked(item):
-    return bool(item.get("review_source")) or item.get("ai_import") is True
+    return item.get("ai_restored") is True or bool(item.get("review_source")) or item.get("ai_import") is True
 
 
 def _eligible(item):
+    if item.get("type") in _DECORATIONS and item.get("ai_restored") is not True:
+        return False
     return item.get("type") in _KINDS and item.get("printable", True)
 
 
@@ -65,6 +69,8 @@ def _fingerprint(item, rect):
         *(bool(item.get(k)) for k in ("bold", "italic", "underline", "strikethrough", "reverse")),
         bool(item.get("fit_text_to_box", True)), item.get("serialization"),
     ]
+    if item["type"] in _DECORATIONS:
+        values.extend((item.get("stroke_width"), item.get("image_path"), item.get("image_fit")))
     if item["type"] in {"barcode", "qr"}:
         options = item.get("barcode_options") or {}
         layout = item.get("barcode_layout")
@@ -96,6 +102,10 @@ def layout_issues(elements: list[dict]) -> list[LayoutIssue]:
         for j, (u, v, s, t) in boxes[pos + 1:]:
             b = elements[j]
             if not (_tracked(a) or _tracked(b)):
+                continue
+            # Two perpendicular restored dividers intentionally meet at a grid junction.
+            if (a["type"] == b["type"] == "line"
+                    and int(a.get("rotation", 0)) % 180 != int(b.get("rotation", 0)) % 180):
                 continue
             x0, y0 = max(x, u), max(y, v)
             dw, dh = min(x + w, u + s) - x0, min(y + h, v + t) - y0

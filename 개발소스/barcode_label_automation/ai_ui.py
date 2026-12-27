@@ -6,7 +6,6 @@ import os
 from pathlib import Path
 import tkinter as tk
 from tkinter import messagebox, ttk
-from uuid import uuid4
 
 from PIL import Image, ImageDraw, ImageOps, ImageTk
 
@@ -144,7 +143,7 @@ def _preview(app, image, label, draft):
     decoded = sum(e.get("review_source") == "code_read" and e.get("type") in ("barcode", "qr") for e in items)
     groups = len({e["group_id"] for e in items if e.get("group_id")})
     for item in items:
-        if item.get("review_source"):
+        if item.get("review_source") or item.get("ai_restored"):
             x, y = item["x"], item["y"]
             draw.rectangle((x*sx, y*sy, (x+item["width"])*sx, (y+item["height"])*sy),
                            outline="#137450" if item.get("review_source") == "code_read" else "#1b6de0", width=2)
@@ -193,7 +192,14 @@ def _preview(app, image, label, draft):
         ttk.Button(body,text="자동 연결 진단",command=lambda:ai_compare.diagnostics(dialog,draft.geometry)).pack(side="left",padx=5)
     if all(ai_compare.pending(items)):
         ttk.Button(body,text="바코드 위치 대조",command=compare).pack(side="left")
-    ttk.Button(body, text="원본·초안 비교", command=lambda: ai_proof.show(dialog, image, label, items, app.base_dir)).pack(side="left", padx=4)
+    def restore():
+        result = ai_proof.show(dialog, image, label, items, app.base_dir)
+        if result is not None:
+            draft.elements = result
+            accepted.append(None)
+            dialog.destroy()
+
+    ttk.Button(body, text="원본·초안 비교", command=restore).pack(side="left", padx=4)
     ttk.Button(body, text="초안 적용", command=accept, style="Primary.TButton").pack(side="right")
     dialog.bind("<Escape>", lambda e: dialog.destroy())
     app.wait_window(dialog)
@@ -254,15 +260,14 @@ def start_import(app):
         if current is None or signature != app._current_payload_signature():
             app.status_var.set("원본이 변경되어 결과를 적용하지 않았습니다.")
             return
-        relative = Path("assets") / "images" / f"review_{uuid4().hex}.png"
-        target = base_dir / relative
-        target.parent.mkdir(exist_ok=True, parents=True)
-        clean = image.convert("RGB")
-        clean.info.clear()
-        with target.open("xb") as stream:
-            clean.save(stream, format="PNG")
+        from .ai_restore import persist
+        try:
+            relative, prepared = persist(base_dir, image, draft.elements)
+        except (OSError, ValueError):
+            messagebox.showerror("초안 적용", "사진 저장 실패 · 저장 공간과 폴더 권한을 확인하세요.", parent=app)
+            return
         app._record_history()
-        app._apply_generated_design_template(dict(current, image_path=str(relative)), draft.elements)
+        app._apply_generated_design_template(dict(current, image_path=relative), prepared)
         app.status_var.set(f"{draft.source} 초안 적용 · 인식 값과 배치를 각각 확인하세요.")
 
     app._start_background_job("사진 도안 분석", worker, apply)
