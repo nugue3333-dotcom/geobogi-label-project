@@ -12,7 +12,7 @@ from tempfile import TemporaryDirectory
 
 from PIL import Image
 
-from barcode_label_automation.ai_relay import Relay, ROUTE
+from barcode_label_automation.ai_relay import GeminiUnavailable, Relay, ROUTE
 from .relay_service import Meter, create_service, from_env, meter_from_env
 
 
@@ -89,8 +89,55 @@ def check_model(key):
         return dict(model=DEFAULT_MODEL, http=exc.code, can_generate=False, images_sent=0)
 
 
+def check_https(relay):
+    """Relay.credits validates the nonnegative counters and their sum."""
+    print("시험 계정의 이용권만 조회합니다. 첫 인증 시 무료 체험 이용권이 지급될 수 있습니다.",
+          file=sys.stderr)
+    info = relay.credits()
+    recovery = info.get("recovery") is True
+    return dict(https_ready=recovery and info["available"] > 0, recovery=recovery,
+                available=info["available"], images_sent=0, provider_called=False)
+
+
+def _release_probe(relay):
+    # A lost cancellation response does not tell us whether the server released the job.
+    try:
+        relay.credits("cancel")
+    finally:
+        try:
+            state = relay.credits("status")["state"]
+        except (GeminiUnavailable, OSError, ValueError, KeyError):
+            state = None
+        if state != "cancelled":
+            if state != "expired":
+                print("이용권 취소 미확인 · 운영자 대조 필요 · 작업번호", relay.job, file=sys.stderr)
+            raise ValueError("probe cancellation not confirmed")
+
+
+class _PilotProbe(Relay):
+    # Observe Relay.analyze's preflight so a rejected balance check creates no phantom job.
+    can_reserve = False
+
+    def credits(self, action="balance"):
+        info = super().credits(action)
+        if action == "balance":
+            self.can_reserve = info.get("recovery") is True and info["available"] > 0
+        return info
+
+    def run(self, image):
+        try:
+            draft = self.analyze(image, 100, 100, approved=True)
+            self.credits("arm")
+            if self.credits("status")["state"] != "armed":
+                raise ValueError("probe not armed")
+            return draft
+        finally:
+            if self.can_reserve:
+                _release_probe(self)
+
+
 def interactive():
-    print("채움LAB R6.4  |  운영자 전용 연결 시험")
+    print("채움LAB R6.5  |  운영자 전용 연결 시험")
     print("고객 사진을 사용하지 않습니다. 내장 합성 라벨 1장을 Google Gemini로 전송합니다.")
     print("유료 호출이 발생할 수 있습니다. 실제 청구액은 Google 사용 내역에서 확인하세요.")
     if input("한 번 실행하려면 Y를 입력하세요.  ").strip().upper() != "Y":
@@ -114,7 +161,8 @@ def interactive():
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description="중계 운영자 전용 · 실제 청구서는 공급자에서 대조하세요.")
-    parser.add_argument("action", choices=("check","report","probe","https-probe","interactive","model-check"))
+    parser.add_argument("action", choices=("check","report","probe","https-check","https-probe","interactive","model-check"),
+                        help="https-check는 CL_CREDITS=pilot 전용입니다. 첫 인증 시 무료 체험이 지급될 수 있습니다.")
     parser.add_argument("--month")
     parser.add_argument("--account", default="*")
     parser.add_argument("--approve-one-call", action="store_true")
@@ -137,19 +185,19 @@ def main(argv=None):
             with TemporaryDirectory() as folder:
                 result = probe(secret("GEMINI_API_KEY","Gemini API 키 (저장 안 함)  "), Path(folder)/"probe.db", pilot=True)
             ok = result["http"] == 200 and result["elements"] > 0 and result["measured"] == 1
+        elif args.action == "https-check":
+            if os.environ.get("CL_CREDITS") != "pilot":
+                print("https-check는 CL_CREDITS=pilot 설정이 필요합니다.", file=sys.stderr)
+                return 2
+            result = check_https(Relay(os.environ["CL_RELAY_ORIGIN"], secret("CL_PROBE_TOKEN","중계 이용 코드  ")))
+            ok = result["https_ready"]
         else:
-            relay = Relay(os.environ["CL_RELAY_ORIGIN"],secret("CL_PROBE_TOKEN","중계 이용 코드  "))
-            if os.environ.get("CL_CREDITS")=="pilot":
-                from dataclasses import replace
-                relay = replace(relay,job=secrets.token_hex(16))
-            draft = relay.analyze(sample(),100,100,approved=True)
-            if relay.job:
-                try:
-                    relay.credits("arm")
-                    if relay.credits("status")["state"] != "armed":
-                        raise ValueError
-                finally:
-                    relay.credits("cancel")
+            host = os.environ["CL_RELAY_ORIGIN"]
+            token = secret("CL_PROBE_TOKEN","중계 이용 코드  ")
+            if os.environ.get("CL_CREDITS") == "pilot":
+                draft = _PilotProbe(host, token, job=secrets.token_hex(16)).run(sample())
+            else:
+                draft = Relay(host, token).analyze(sample(),100,100,approved=True)
             ok = (draft.get("version")==1 and draft["label"]["width_mm"]==draft["label"]["height_mm"]==100
                   and isinstance(draft.get("elements"),list) and len(draft["elements"])>0)
             result = {"https_response_valid":ok}
