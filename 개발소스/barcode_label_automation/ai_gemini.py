@@ -285,7 +285,9 @@ def call_gemini(image, width_mm, height_mm, *, approved=False, api_key=None, mod
             with exc:
                 delay = _retry_delay(exc.headers, attempt)
                 if exc.code not in (429, 503) or attempt + 1 >= tries or delay > 15:
-                    raise GeminiUnavailable(f"Gemini 호출 실패 (HTTP {exc.code}) · {_error_hint(exc.code)}") from None
+                    failure = GeminiUnavailable(f"Gemini 호출 실패 (HTTP {exc.code}) · {_error_hint(exc.code)}")
+                    failure.http_status = exc.code
+                    raise failure from None
             time.sleep(delay)
         except (OSError, HTTPException, ValueError) as exc:
             if isinstance(exc, TimeoutError) or isinstance(getattr(exc, "reason", None), TimeoutError):
@@ -297,6 +299,19 @@ def call_gemini(image, width_mm, height_mm, *, approved=False, api_key=None, mod
         if len(data) > 2_000_000:
             raise ValueError
         obj = json.loads(data)
+        if usage is not None:
+            counts = obj.get("usageMetadata", {})
+            if isinstance(counts, dict):
+                for name in ("promptTokenCount", "candidatesTokenCount", "totalTokenCount",
+                             "thoughtsTokenCount", "cachedContentTokenCount", "toolUsePromptTokenCount"):
+                    if name not in counts:
+                        continue
+                    value = counts.get(name)
+                    if type(value) is int and 0 <= value <= 100_000_000:
+                        usage[name] = value
+                    else:
+                        usage.clear()
+                        break
         candidate = obj["candidates"][0]
         if candidate.get("finishReason") != "STOP":
             raise ValueError
@@ -304,13 +319,6 @@ def call_gemini(image, width_mm, height_mm, *, approved=False, api_key=None, mod
         draft = json.loads(raw)
         if not isinstance(draft, dict):
             raise ValueError
-        if usage is not None:
-            counts = obj.get("usageMetadata", {})
-            if isinstance(counts, dict):
-                for name in ("promptTokenCount", "candidatesTokenCount", "totalTokenCount"):
-                    value = counts.get(name)
-                    if type(value) is int and 0 <= value <= 100_000_000:
-                        usage[name] = value
         return draft
     except (KeyError, IndexError, TypeError, AttributeError, ValueError, RecursionError):
         raise GeminiUnavailable("Gemini 결과가 잘렸거나 형식이 맞지 않습니다.") from None

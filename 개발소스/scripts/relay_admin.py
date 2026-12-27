@@ -1,0 +1,123 @@
+"""Operator-only reporting and explicit single-call probe. No keys on the command line."""
+import argparse
+from getpass import getpass
+from hashlib import sha256
+from io import BytesIO
+import json
+import os
+from pathlib import Path
+import secrets
+import sys
+from tempfile import TemporaryDirectory
+
+from PIL import Image
+
+from barcode_label_automation.ai_relay import Relay, ROUTE
+from .relay_service import Meter, create_service, from_env, meter_from_env
+
+
+def sample():
+    raw = (Path(__file__).resolve().parents[1]/"demo/assets/images/r4_demo.png").read_bytes()
+    if sha256(raw).hexdigest() != "ba0229996e682ba589fc1f3308743bbfdd706494807dd224d7388fafce185cd2":
+        raise ValueError("invalid probe asset")
+    with Image.open(BytesIO(raw)) as image:
+        return image.convert("RGB")
+
+
+def request_once(app, token):
+    buf = BytesIO()
+    sample().save(buf,"PNG")
+    data = buf.getvalue()
+    env = {"PATH_INFO": ROUTE, "REQUEST_METHOD": "POST", "HTTP_AUTHORIZATION":"Bearer "+token,
+           "HTTP_X_IMAGE_CONSENT":"yes", "CONTENT_TYPE":"image/png", "CONTENT_LENGTH":str(len(data)),
+           "HTTP_X_LABEL_WIDTH":"100", "HTTP_X_LABEL_HEIGHT":"100","wsgi.input":BytesIO(data)}
+    result = []
+    body = b"".join(app(env, lambda status, headers:result.append(int(status[:3]))))
+    count = len(json.loads(body)["elements"]) if result[0] == 200 else 0
+    return result[0], count
+
+
+def probe(key, db):
+    # A private test meter. The synthetic test never grants access to an operational account.
+    token = "clt_"+secrets.token_urlsafe(32)
+    meter = Meter(db, 1, 1, 1, budget="0.05")
+    diagnostic = {}
+    app = create_service(key=key, clients={sha256(token.encode()).hexdigest():"probe"},
+                         meter=meter, diagnostic=diagnostic)
+    status, count = request_once(app, token)
+    return dict(http=status, elements=count, **diagnostic, **meter.report())
+
+
+def secret(name, prompt):
+    value = os.environ.get(name)
+    if not value:
+        if not sys.stdin.isatty():
+            raise ValueError("missing credentials")
+        import warnings
+        from getpass import GetPassWarning
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", GetPassWarning)
+            value = getpass(prompt)
+    return value
+
+
+def interactive():
+    print("채움LAB R6.1  |  운영자 전용 연결 시험")
+    print("고객 사진을 사용하지 않습니다. 내장 합성 라벨 1장을 Google Gemini로 전송합니다.")
+    print("유료 호출이 발생할 수 있습니다. 실제 청구액은 Google 사용 내역에서 확인하세요.")
+    if input("한 번 실행하려면 Y를 입력하세요.  ").strip().upper() != "Y":
+        print("취소했습니다. 전송 0건")
+        return 0
+    with TemporaryDirectory() as folder:
+        result = probe(secret("GEMINI_API_KEY","운영자 API 키를 입력하세요. 화면에 표시되지 않습니다.  "),
+                       Path(folder)/"probe.db")
+    if result.get("provider_http"):
+        print("Gemini HTTP",result["provider_http"],"· 인증과 모델 권한, 사용 한도를 확인하세요.")
+    print("중계 응답",result["http"],"· 인식 개체",result["elements"],"개")
+    if result["measured"]:
+        print("입력",result["prompt"],"· 캐시",result["cached"],"· 출력",result["output"],"· 추론",result["thought"])
+        print("표준 요금 기준 예상액  $"+result["estimate_usd"])
+    else:
+        print("사용량이 확인되지 않았습니다. 과금 여부는 미확인입니다.")
+    ok = result["http"] == 200 and result["elements"] > 0 and result["measured"] == 1
+    print("시험 통과" if ok else "시험 미통과 · 자동 재시도하지 않습니다.")
+    return 0 if ok else 1
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="중계 운영자 전용 · 실제 청구서는 공급자에서 대조하세요.")
+    parser.add_argument("action", choices=("check","report","probe","https-probe","interactive"))
+    parser.add_argument("--month")
+    parser.add_argument("--account", default="*")
+    parser.add_argument("--approve-one-call", action="store_true")
+    args = parser.parse_args(argv)
+    if args.action in ("probe","https-probe") and not args.approve_one_call:
+        parser.error("외부 전송과 유료 호출 1건을 승인하려면 --approve-one-call 옵션을 사용하세요.")
+    try:
+        ok = True
+        if args.action == "interactive":
+            return interactive()
+        if args.action == "report":
+            result = meter_from_env().report(args.month, args.account)
+        elif args.action == "check":
+            from_env()
+            result = {"configuration":"ok","provider_called":False}
+        elif args.action == "probe":
+            with TemporaryDirectory() as folder:
+                result = probe(secret("GEMINI_API_KEY","Gemini API 키 (저장 안 함)  "), Path(folder)/"probe.db")
+            ok = result["http"] == 200 and result["elements"] > 0 and result["measured"] == 1
+        else:
+            relay = Relay(os.environ["CL_RELAY_ORIGIN"],secret("CL_PROBE_TOKEN","중계 이용 코드  "))
+            draft = relay.analyze(sample(),100,100,approved=True)
+            ok = (draft.get("version")==1 and draft["label"]["width_mm"]==draft["label"]["height_mm"]==100
+                  and isinstance(draft.get("elements"),list) and len(draft["elements"])>0)
+            result = {"https_response_valid":ok}
+        print(json.dumps(result,ensure_ascii=False,sort_keys=True))
+        return 0 if ok else 1
+    except Exception:
+        print("검사 실패 · 운영 설정, 인증, 네트워크, 사용량을 확인하세요. 자동 재시도하지 않습니다.",file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())
