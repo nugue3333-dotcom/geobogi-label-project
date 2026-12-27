@@ -12,7 +12,7 @@ from barcode_label_automation import ai_gemini as provider
 from barcode_label_automation.ai_relay import LIMIT, ROUTE
 
 from .relay_cost import MODEL, Meter
-from .relay_credits import CreditBook, Refused
+from .relay_credits import CreditBook, Refused, PACKS
 
 
 def create_service(*, key, clients, meter, generate=None, diagnostic=None, credits=None):
@@ -26,7 +26,7 @@ def create_service(*, key, clients, meter, generate=None, diagnostic=None, credi
 
     def execute(env):
         path = env.get("PATH_INFO")
-        permitted = ("/v2/label","/v2/balance","/v2/commit","/v2/cancel") if credits else (ROUTE,)
+        permitted = ("/v2/label","/v2/balance","/v2/arm","/v2/status","/v2/commit","/v2/cancel") if credits else (ROUTE,)
         if path not in permitted or env.get("QUERY_STRING"):
             return 404, None
         if env.get("REQUEST_METHOD") != "POST":
@@ -37,9 +37,13 @@ def create_service(*, key, clients, meter, generate=None, diagnostic=None, credi
             return 401, None
         job = env.get("HTTP_X_CL_JOB", "")
         if credits and path != "/v2/label":
-            if env.get("CONTENT_LENGTH","") not in ("", "0"):
+            if env.get("CONTENT_LENGTH","") not in ("", "0") or env.get("HTTP_TRANSFER_ENCODING"):
                 return 400, None
-            return 200, json.dumps(credits.act(account,path.split("/")[-1],job)).encode()
+            result = credits.act(account, path.split("/")[-1], job)
+            if path == "/v2/balance" and env.get("HTTP_X_CL_CATALOG") == "pilot":
+                result["recovery"] = True
+                result["offers"] = [[units, price] for units, price in PACKS.values() if price > 0]
+            return 200, json.dumps(result).encode()
         if env.get("HTTP_X_IMAGE_CONSENT") != "yes":
             return 403, None
         if env.get("CONTENT_TYPE") != "image/png":

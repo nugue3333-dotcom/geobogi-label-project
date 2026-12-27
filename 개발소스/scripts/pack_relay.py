@@ -12,12 +12,12 @@ FILES = ("scripts/relay_service.py","scripts/relay_cost.py","scripts/relay_credi
 
 
 def package(destination, pilot=None):
-    kit = "ChaeumLAB_R63_Operator_Win64" if pilot else "ChaeumLAB_R63_Relay_Server"
+    kit = "ChaeumLAB_R64_Operator_Win64" if pilot else "ChaeumLAB_R64_Relay_Server"
     payload = {file:(SRC/file).read_bytes() for file in FILES}
     if sha256(payload[FILES[-1]]).hexdigest()!="ba0229996e682ba589fc1f3308743bbfdd706494807dd224d7388fafce185cd2":
         raise ValueError("sample mismatch")
     payload["scripts/__init__.py"] = b""
-    files = {"R63.md":(SRC.parent/"R63.md").read_bytes()}
+    files = {name:(SRC.parent/name).read_bytes() for name in ("R61.md","R63.md","R64.md")}
     if pilot:
         files.update({"app/"+n:data for n,data in payload.items()})
         expected=(pilot/"developer/SHA256SUMS.txt").read_text(encoding="utf8")
@@ -34,7 +34,7 @@ def package(destination, pilot=None):
                 raise ValueError("runtime mismatch")
             files[name]=data
         files["runtime/python312._pth"]=b".\nDLLs\nLib\nLib/site-packages\n../app\n"
-        files["R63_API_Test.cmd"]=(
+        files["R64_API_Test.cmd"]=(
             '@echo off\r\nsetlocal\r\nchcp 65001 >nul\r\npushd "%~dp0" || exit /b 2\r\n'
             '"%~dp0runtime\\python.exe" -I -B -X utf8 -m scripts.relay_admin interactive\r\n'
             'set "rc=%errorlevel%"\r\npopd\r\npause\r\nexit /b %rc%\r\n').encode("ascii")

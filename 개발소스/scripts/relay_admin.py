@@ -24,27 +24,36 @@ def sample():
         return image.convert("RGB")
 
 
-def request_once(app, token):
+def request_once(app, token, job=""):
     buf = BytesIO()
     sample().save(buf,"PNG")
     data = buf.getvalue()
     env = {"PATH_INFO": ROUTE, "REQUEST_METHOD": "POST", "HTTP_AUTHORIZATION":"Bearer "+token,
            "HTTP_X_IMAGE_CONSENT":"yes", "CONTENT_TYPE":"image/png", "CONTENT_LENGTH":str(len(data)),
            "HTTP_X_LABEL_WIDTH":"100", "HTTP_X_LABEL_HEIGHT":"100","wsgi.input":BytesIO(data)}
+    if job:
+        env.update(PATH_INFO="/v2/label", HTTP_X_CL_JOB=job)
     result = []
     body = b"".join(app(env, lambda status, headers:result.append(int(status[:3]))))
     count = len(json.loads(body)["elements"]) if result[0] == 200 else 0
     return result[0], count
 
 
-def probe(key, db):
+def probe(key, db, *, pilot=False):
     # A private test meter. The synthetic test never grants access to an operational account.
     token = "clt_"+secrets.token_urlsafe(32)
     meter = Meter(db, 1, 1, 1, budget="0.05")
+    from .relay_credits import CreditBook
+    book = CreditBook(db) if pilot else None
+    job = secrets.token_hex(16) if pilot else ""
     diagnostic = {}
     app = create_service(key=key, clients={sha256(token.encode()).hexdigest():"probe"},
-                         meter=meter, diagnostic=diagnostic)
-    status, count = request_once(app, token)
+                         meter=meter, diagnostic=diagnostic, credits=book)
+    status, count = request_once(app, token, job)
+    if book and status == 200:
+        book.act("probe", "arm", job)
+        balance = book.act("probe", "cancel", job)
+        diagnostic["pilot_released"] = balance["held"] == balance["spent"] == 0
     return dict(http=status, elements=count, **diagnostic, **meter.report())
 
 
@@ -61,8 +70,27 @@ def secret(name, prompt):
     return value
 
 
+def check_model(key):
+    """Verify access to the configured model without uploading an image or generating content."""
+    from urllib import request, error
+    from barcode_label_automation.ai_gemini import ENDPOINT, DEFAULT_MODEL, _NoRedirect, key_for_call
+
+    req = request.Request(ENDPOINT + DEFAULT_MODEL, headers={"x-goog-api-key": key_for_call(key)})
+    try:
+        with request.build_opener(_NoRedirect).open(req, timeout=12) as response:
+            data = json.loads(response.read(65537))
+            valid = (response.status == 200 and isinstance(data, dict)
+                     and data.get("name") == "models/" + DEFAULT_MODEL
+                     and isinstance(data.get("supportedGenerationMethods"), list)
+                     and "generateContent" in data["supportedGenerationMethods"])
+            return dict(model=DEFAULT_MODEL, http=response.status, can_generate=valid, images_sent=0)
+    except error.HTTPError as exc:
+        exc.close()
+        return dict(model=DEFAULT_MODEL, http=exc.code, can_generate=False, images_sent=0)
+
+
 def interactive():
-    print("채움LAB R6.3  |  운영자 전용 연결 시험")
+    print("채움LAB R6.4  |  운영자 전용 연결 시험")
     print("고객 사진을 사용하지 않습니다. 내장 합성 라벨 1장을 Google Gemini로 전송합니다.")
     print("유료 호출이 발생할 수 있습니다. 실제 청구액은 Google 사용 내역에서 확인하세요.")
     if input("한 번 실행하려면 Y를 입력하세요.  ").strip().upper() != "Y":
@@ -70,7 +98,7 @@ def interactive():
         return 0
     with TemporaryDirectory() as folder:
         result = probe(secret("GEMINI_API_KEY","운영자 API 키를 입력하세요. 화면에 표시되지 않습니다.  "),
-                       Path(folder)/"probe.db")
+                       Path(folder)/"probe.db", pilot=True)
     if result.get("provider_http"):
         print("Gemini HTTP",result["provider_http"],"· 인증과 모델 권한, 사용 한도를 확인하세요.")
     print("중계 응답",result["http"],"· 인식 개체",result["elements"],"개")
@@ -86,7 +114,7 @@ def interactive():
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description="중계 운영자 전용 · 실제 청구서는 공급자에서 대조하세요.")
-    parser.add_argument("action", choices=("check","report","probe","https-probe","interactive"))
+    parser.add_argument("action", choices=("check","report","probe","https-probe","interactive","model-check"))
     parser.add_argument("--month")
     parser.add_argument("--account", default="*")
     parser.add_argument("--approve-one-call", action="store_true")
@@ -97,14 +125,17 @@ def main(argv=None):
         ok = True
         if args.action == "interactive":
             return interactive()
-        if args.action == "report":
+        if args.action == "model-check":
+            result = check_model(secret("GEMINI_API_KEY","Gemini API 키 (저장 안 함)  "))
+            ok = result["can_generate"]
+        elif args.action == "report":
             result = meter_from_env().report(args.month, args.account)
         elif args.action == "check":
             from_env()
             result = {"configuration":"ok","provider_called":False}
         elif args.action == "probe":
             with TemporaryDirectory() as folder:
-                result = probe(secret("GEMINI_API_KEY","Gemini API 키 (저장 안 함)  "), Path(folder)/"probe.db")
+                result = probe(secret("GEMINI_API_KEY","Gemini API 키 (저장 안 함)  "), Path(folder)/"probe.db", pilot=True)
             ok = result["http"] == 200 and result["elements"] > 0 and result["measured"] == 1
         else:
             relay = Relay(os.environ["CL_RELAY_ORIGIN"],secret("CL_PROBE_TOKEN","중계 이용 코드  "))
@@ -113,7 +144,12 @@ def main(argv=None):
                 relay = replace(relay,job=secrets.token_hex(16))
             draft = relay.analyze(sample(),100,100,approved=True)
             if relay.job:
-                relay.credits("cancel")
+                try:
+                    relay.credits("arm")
+                    if relay.credits("status")["state"] != "armed":
+                        raise ValueError
+                finally:
+                    relay.credits("cancel")
             ok = (draft.get("version")==1 and draft["label"]["width_mm"]==draft["label"]["height_mm"]==100
                   and isinstance(draft.get("elements"),list) and len(draft["elements"])>0)
             result = {"https_response_valid":ok}

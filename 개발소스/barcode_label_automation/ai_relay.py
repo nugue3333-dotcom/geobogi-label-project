@@ -35,10 +35,12 @@ class Relay:
             raise ValueError("발급된 중계 이용 코드를 확인하세요. Gemini 키는 입력하지 마세요.")
 
     def credits(self, action="balance"):
-        if action not in ("balance","commit","cancel") or (action != "balance" and not self.job):
+        if action not in ("balance","arm","commit","cancel","status") or (action != "balance" and not self.job):
             raise ValueError("잘못된 이용권 요청입니다.")
         req = request.Request(self.host+"/v2/"+action, data=b"", headers={
             "Authorization":"Bearer "+self.token, "X-CL-Job":self.job})
+        if action == "balance":
+            req.add_header("X-CL-Catalog", "pilot")
         try:
             with request.build_opener(_NoRedirect).open(req,timeout=8) as res:
                 data = json.loads(res.read(4097))
@@ -48,7 +50,9 @@ class Relay:
                     raise ValueError
                 if data["available"]+data["held"]+data["spent"] != data["total"]:
                     raise ValueError
-                if action == "commit" and data.get("state") != "used":
+                expected = {"arm": ("armed",), "commit": ("used",), "cancel": ("cancelled",),
+                            "status": ("held", "ready", "armed", "used", "expired", "cancelled")}
+                if action in expected and data.get("state") not in expected[action]:
                     raise ValueError
                 return data
         except error.HTTPError as exc:
@@ -60,6 +64,13 @@ class Relay:
     def analyze(self, image, w, h, *, approved=False):
         if approved is not True or not (1 <= w <= 300 and 1 <= h <= 300):
             raise GeminiUnavailable("이미지 전송 동의와 규격을 확인하세요.")
+        if self.job:
+            # No image leaves the PC until the pilot relay confirms recovery support.
+            info = self.credits()
+            if info.get("recovery") is not True:
+                raise GeminiUnavailable("서버의 이용권 복구 기능을 확인할 수 없어 사진을 전송하지 않았습니다.")
+            if info["available"] == 0:
+                raise GeminiUnavailable("사용 가능한 AI 이용권이 없습니다. 사진을 전송하지 않았습니다.")
         rgb = image.convert("RGB")
         rgb.info.clear()
         rgb.thumbnail((3200,3200), Image.Resampling.LANCZOS)
@@ -103,7 +114,7 @@ def relay_designer(base, folder):
                 messagebox.showinfo("로컬 OCR 전용", "중계 주소가 설정되지 않았습니다. 외부 전송은 비활성 상태입니다.", parent=self)
                 return
             token = simpledialog.askstring("채움LAB 중계 이용 코드",
-                f"전송 서버 {host}\n발급받은 이용 코드만 입력하세요. 취소하면 로컬 OCR만 사용합니다.",
+                f"전송 서버 {host}\n발급받은 이용 코드만 입력하세요. 입력하면 이용권과 이전 적용 결과를 확인합니다.",
                 show="*", parent=self)
             if not token:
                 self.status_var.set("중계 연결 해제 · 로컬 OCR 전용")
@@ -113,5 +124,9 @@ def relay_designer(base, folder):
             except ValueError as exc:
                 messagebox.showwarning("중계 사용 불가", str(exc), parent=self)
                 return
-            self.status_var.set("중계 이용 코드 입력 완료 · 사진별 전송 동의 후 서버에서 인증합니다.")
+            if getattr(type(self), "_credit_mode", False):
+                from .ai_ui import show_credits
+                show_credits(self)
+            else:
+                self.status_var.set("중계 이용 코드 입력 완료 · 사진별 전송 동의 후 서버에서 인증합니다.")
     return RelayDesigner

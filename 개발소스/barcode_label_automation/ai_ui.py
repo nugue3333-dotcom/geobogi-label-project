@@ -275,25 +275,28 @@ def start_import(app):
         return result
 
     def apply(draft):
-        if not credit or draft.source != "Gemini":
-            return apply_to_document(draft)
-        applied = False
+        paid = credit and draft.source == "Gemini"
+        accepted = False
         try:
-            applied = bool(apply_to_document(draft))
+            if signature != app._current_payload_signature():
+                app.status_var.set("분석 중 문서가 변경되어 초안을 적용하지 않았습니다.")
+                return
+            draft.elements = [host._normalize_element(e) for e in draft.elements]
+            accepted = _confirm(app, image, label, draft)
         finally:
-            _settle(app, session, applied)
+            if paid and not accepted:
+                _settle(app, session, False)
+        if accepted:
+            if paid:
+                _guarded_apply(app, session, lambda: install(draft))
+            elif install(draft):
+                app.status_var.set(f"{draft.source} 초안 적용 · 인식 값과 배치를 각각 확인하세요.")
 
-    def apply_to_document(draft):
-        if signature != app._current_payload_signature():
-            app.status_var.set("분석 중 문서가 변경되어 초안을 적용하지 않았습니다.")
-            return
-        draft.elements = [host._normalize_element(e) for e in draft.elements]
-        if not _confirm(app, image, label, draft):
-            return
+    def install(draft):
         current = next((e for e in app.elements if e.get("id") == reference["id"]), None)
         if current is None or signature != app._current_payload_signature():
             app.status_var.set("원본이 변경되어 결과를 적용하지 않았습니다.")
-            return
+            return False
         from .ai_restore import persist
         try:
             relative, prepared = persist(base_dir, image, draft.elements)
@@ -303,16 +306,89 @@ def start_import(app):
         if not prepared:
             return False
         app._record_history()
-        app._apply_generated_design_template(dict(current, image_path=relative), prepared)
-        app.status_var.set(f"{draft.source} 초안 적용 · 인식 값과 배치를 각각 확인하세요.")
-
+        original = app.elements
+        selected = app.__dict__.get("selected_id")
+        try:
+            app._apply_generated_design_template(dict(current, image_path=relative), prepared)
+        except Exception:
+            # The editor replaces its list before redrawing. Undo that replacement on failure.
+            if app.elements is not original:
+                app.elements = original
+                app.selected_id = selected
+                app.load_selected_properties()
+                app.redraw()
+            raise
         return True
 
+    if app.__dict__.get("_active_background_job") is not None:
+        app.status_var.set("현재 작업이 끝난 뒤 다시 시도하세요.")
+        return
     app._start_background_job("사진 도안 분석", worker, apply)
     if credit:
         running = app.__dict__.get("_active_background_job")
         if running is not None:
             running["release_credit"] = lambda: _settle(app,session,False)
+
+
+def _guarded_apply(app, session, install):
+    from .ai_outbox import Outbox, settle
+    from .ai_gemini import GeminiUnavailable
+    box = Outbox(app.base_dir, session)
+
+    def reserve():
+        try:
+            box.stage(session.job)
+        except GeminiUnavailable:
+            _release(session)
+            raise
+        try:
+            session.credits("arm")
+        except GeminiUnavailable:
+            box.decide(session.job, False)
+            try:
+                settle(app.base_dir, session, "cancel")
+            except GeminiUnavailable:
+                pass
+            raise GeminiUnavailable("이용권 예약을 확인하지 못해 적용하지 않았습니다. 이용권을 조회하세요.") from None
+
+    def finish(applied):
+        try:
+            box.decide(session.job, applied)
+        except GeminiUnavailable:
+            messagebox.showwarning("이용권 확인 필요",
+                "적용 결과 기록 실패 · 운영자 확인이 필요합니다. 작업번호 " + session.job, parent=app)
+            return False
+        _settle(app, session, applied)
+        return True
+
+    def ready(_):
+        try:
+            current = app.__dict__.get("_gemini_session")
+            if current is None or (current.host, current.token) != (session.host, session.token):
+                app.status_var.set("이용 코드가 변경되어 적용하지 않았습니다.")
+                applied = False
+            else:
+                applied = bool(install())
+        except Exception:
+            finish(False)
+            raise
+        if finish(applied) and applied:
+            app.status_var.set("AI 초안 적용 · 인식 값과 배치를 각각 확인하세요. 이용권 확인 중입니다.")
+
+    if app.__dict__.get("_active_background_job") is not None:
+        _settle(app, session, False)
+        return
+    app._start_background_job("이용권 예약 확인", reserve, ready)
+    running = app.__dict__.get("_active_background_job")
+    if running is not None:
+        # On failure reserve() already requested cancellation. Only finish a live review.
+        def cancelled():
+            try:
+                if (session.job, "review") in box.pending():
+                    finish(False)
+            except GeminiUnavailable as exc:
+                app.status_var.set(str(exc))
+        running["release_credit"] = cancelled
 
 
 def _release(session):
@@ -327,15 +403,14 @@ def _settle(app, session, applied):
     from threading import Thread
     from queue import SimpleQueue
     from .ai_gemini import GeminiUnavailable
-    if not applied:
-        Thread(target=_release,args=(session,),daemon=True).start()
-        return
+    from .ai_outbox import settle
+    folder = app.base_dir
     results = SimpleQueue()
 
     def submit():
         try:
-            data = session.credits("commit")
-            results.put(f"AI 변환 1회 사용 · 남은 이용권 {data['available']}회")
+            data = settle(folder, session, "commit" if applied else "cancel")
+            results.put(f"AI 변환 1회 사용 · 남은 이용권 {data['available']}회" if applied else None)
         except GeminiUnavailable as exc:
             results.put(str(exc))
 
@@ -343,10 +418,25 @@ def _settle(app, session, applied):
         if results.empty():
             app.after(100,poll)
         else:
-            app.status_var.set(results.get())
+            notice = results.get()
+            current = app.__dict__.get("_gemini_session")
+            if notice and current and (current.host, current.token) == (session.host, session.token):
+                app.status_var.set(notice)
 
     Thread(target=submit,daemon=True).start()
     app.after(100,poll)
+
+
+def _offer_text(offers):
+    if not isinstance(offers, list) or not 1 <= len(offers) <= 4:
+        return ""
+    choices = []
+    for pair in offers:
+        if (not isinstance(pair, list) or len(pair) != 2 or
+                not all(type(n) is int and 0 < n <= 99999999 for n in pair)):
+            return ""
+        choices.append(f"{pair[0]:,}회   {pair[1]:,}원")
+    return "시험용 충전 안내  ·  결제 기능은 준비 중입니다.\n" + "     |     ".join(choices)
 
 
 def show_credits(app):
@@ -357,9 +447,17 @@ def show_credits(app):
             "파일 → AI 이용 코드에서 로그인한 뒤 잔여 횟수를 확인하세요.",parent=app)
         return
 
+    from .ai_outbox import reconcile
+    folder = app.base_dir
+
     def display(info):
+        if app.__dict__.get("_gemini_session") is not session:
+            return
+        note = (f"이 PC의 미확정 작업 {info['pending']}건 · 운영자 확인이 필요합니다.\n첫 작업번호 {info['pending_job']}" if info["pending"]
+                else "초안 적용 전 예약은 15분 뒤 해제됩니다. 적용 중인 건은 확인 후 정산합니다.")
+        offers = _offer_text(info.get("offers"))
         messagebox.showinfo("AI 이용권", f"사용 가능 {info['available']}회   ·   처리 중 {info['held']}회\n"
             f"누적 지급 {info['total']}회   ·   사용 {info['spent']}회\n\n"
             "AI 초안을 적용하면 1회 사용합니다. 미리보기 취소와 로컬 OCR은 무료입니다.\n"
-            "연결이 끊기면 미확정 예약은 최대 15분 후 해제됩니다.",parent=app)
-    app._start_background_job("이용권 확인",session.credits,display)
+            + note + ("\n\n" + offers if offers else ""), parent=app)
+    app._start_background_job("이용권 확인", lambda: reconcile(folder, session), display)

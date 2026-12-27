@@ -39,7 +39,7 @@ def customer_module(name, text):
 ''')
         text = text.replace('("고객용 매뉴얼", self.open_customer_manual)', '("시험본 사용 안내", self.open_customer_manual)')
         text = splice(text, '    def open_customer_manual(', '    def open_printer_settings(', r"""    def open_customer_manual(self):
-        messagebox.showinfo("채움LAB 디자이너 R6.3 RC1",
+        messagebox.showinfo("채움LAB 디자이너 R6.4 RC1",
             "1. 용지 규격을 확인하고 파일 → AI 사진 도안 변환에서 사진을 선택하세요.\n"
             "2. 기본 인식은 로컬 OCR입니다. 중계 서버가 설정된 경우에만 이용 코드를 입력할 수 있습니다.\n"
             "3. 인식 값 전체 확인에서 문자와 바코드를 대조한 뒤 별도로 배치 검수를 진행하세요.\n"
@@ -100,7 +100,7 @@ def stage(source, destination):
     for directory in ("resources", "vendor/zint"):
         if (src/directory).is_dir():
             shutil.copytree(src/directory, target/directory)
-    for module in ("ai_ui", "ai_import", "ai_relay", "ai_gemini", "label_designer_app", "portable_project"):
+    for module in ("ai_outbox", "ai_ui", "ai_import", "ai_relay", "ai_gemini", "label_designer_app", "portable_project"):
         if not (target / (module + ".py")).is_file():
             raise ValueError(module)
     shutil.copyfile(Path(__file__).with_name("customer_setup.py"), destination/"customer_setup.py")

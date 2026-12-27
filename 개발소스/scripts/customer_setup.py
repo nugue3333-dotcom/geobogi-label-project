@@ -1,4 +1,4 @@
-"""R6.3 RC1 designer and per-user installer. No system registration or automatic printing."""
+"""R6.4 RC1 designer and per-user installer. No system registration or automatic printing."""
 import ctypes
 import hashlib
 import json
@@ -11,7 +11,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 EXE = "ChaeumLAB_Designer.exe"
-INDEX = "R63_files.json"
+INDEX = "R64_files.json"
 FOLDERS = ("app", "assets", "runtime", "licenses", "tools")
 DLLS = []
 
@@ -69,7 +69,7 @@ def install(source, target):
         verify(target, expected)
         return False
     target.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="R63_", dir=target.parent) as work:
+    with tempfile.TemporaryDirectory(prefix="R64_", dir=target.parent) as work:
         stage = Path(work)/"stage"
         stage.mkdir()
         for name in FOLDERS:
@@ -112,7 +112,7 @@ def remove(source, target):
 def shortcut(target, deleting=False):
     script = r"""
 $ErrorActionPreference='Stop'
-$file=Join-Path ([Environment]::GetFolderPath('Programs')) 'ChaeumLAB R6.3 RC1.lnk'
+$file=Join-Path ([Environment]::GetFolderPath('Programs')) 'ChaeumLAB R6.4 RC1.lnk'
 $link=(New-Object -ComObject WScript.Shell).CreateShortcut($file)
 if ((Test-Path -LiteralPath $file) -and $link.TargetPath -ne $env:CL_TARGET) { exit 1 }
 if ($env:CL_ACTION -eq 'remove') {
@@ -138,10 +138,10 @@ if ($env:CL_ACTION -eq 'remove') {
 def setup(local):
     import tkinter as tk
     from tkinter import messagebox
-    target = local/"Programs/ChaeumLAB/Designer-R63-RC1"
+    target = local/"Programs/ChaeumLAB/Designer-R64-RC1"
     window = tk.Tk()
     window.withdraw()
-    title = "채움LAB 라벨디자이너 R6.3 RC1"
+    title = "채움LAB 라벨디자이너 R6.4 RC1"
     try:
         if os.path.lexists(target):
             answer = messagebox.askyesnocancel(title, "이미 설치되어 있습니다.\n\n예   실행 파일 확인 후 열기\n아니요   설치본 제거\n취소   종료", parent=window)
@@ -168,9 +168,9 @@ def setup(local):
 def designer(local, smoke=False):
     from barcode_label_automation import label_designer_app as host
     from barcode_label_automation.font_assets import register_bundled_font
-    from barcode_label_automation import ai_ui, ai_import, ai_relay
+    from barcode_label_automation import ai_ui, ai_import, ai_relay, ai_outbox
     register_bundled_font(install_dir=ROOT)
-    folder = local/"ChaeumLAB/Designer-R63-RC1"
+    folder = local/"ChaeumLAB/Designer-R64-RC1"
     (folder/"templates").mkdir(parents=True, exist_ok=True)
     first = folder/"templates/라벨_100mm.cllabel"
     if not first.exists():
@@ -178,7 +178,7 @@ def designer(local, smoke=False):
             json.dump(dict(version=1, label=dict(width_mm=100, height_mm=100), elements=[]), stream)
     app = host.LabelDesignerApp(folder, initial_template_path=first, print_on_open=False,
                                 register_file_association=False)
-    app.status_var.set("R6.3 RC1   |   파일 → AI 사진 도안 변환   |   기본 인식은 로컬 OCR입니다.")
+    app.status_var.set("R6.4 RC1   |   파일 → AI 사진 도안 변환   |   기본 인식은 로컬 OCR입니다.")
     if smoke:
         app.update_idletasks()
         app.destroy()
@@ -193,7 +193,7 @@ if __name__ == "__main__":
         if not local.is_absolute():
             raise ValueError("사용자 폴더 확인 필요")
         if "--self-test" in sys.argv:
-            with tempfile.TemporaryDirectory(prefix="R63_") as folder:
+            with tempfile.TemporaryDirectory(prefix="R64_") as folder:
                 designer(Path(folder), True)
         elif Path(sys.executable).name.casefold() == "setup.exe":
             setup(local)
@@ -206,5 +206,5 @@ if __name__ == "__main__":
         elif "--self-test" not in sys.argv:
             ctypes.windll.user32.MessageBoxW(None, "작업 중단 · "+type(exc).__name__+
                 "\n디자이너를 닫고 새 폴더에 전체 압축을 푼 뒤 다시 실행하세요. 설치 폴더의 추가·변경 파일도 확인하세요.",
-                "채움LAB R6.3 RC1", 0x10)
+                "채움LAB R6.4 RC1", 0x10)
         sys.exit(3)
