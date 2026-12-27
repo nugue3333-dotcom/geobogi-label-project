@@ -1,4 +1,4 @@
-"""Offline helpers for the ChaeumLAB R5.7 development copy."""
+"""Offline helpers for the ChaeumLAB R5.8 development copy."""
 from pathlib import Path
 from collections import Counter
 import sys
@@ -59,7 +59,7 @@ def verify():
         p = ROOT / name
         if not p.is_file() or sha(p) != h:
             changed.append(name)
-    print(f'Original R5.7 files: {len(manifest)}, changed/missing: {len(changed)}')
+    print(f'Original R5.8 files: {len(manifest)}, changed/missing: {len(changed)}')
     for name in changed:
         print('  ',name)
     print('This is a baseline comparison. Source edits are expected after starting development.')
@@ -120,13 +120,13 @@ def repro():
 def run_group(group):
     import pytest
     tests = {
-        'ai': [str(Path('tests')/name) for name in ('test_ai_connection_r5.py', 'test_ai_hri.py', 'test_ai_integration.py', 'test_ai_layout.py', 'test_ai_r52.py', 'test_ai_r54.py', 'test_ai_r55.py', 'test_ai_r56.py', 'test_ai_r57.py', 'test_ai_render.py', 'test_ai_repeated.py', 'test_ai_synthetic.py', 'test_ai_vision.py',)],
+        'ai': [str(Path('tests')/name) for name in ('test_ai_connection_r5.py', 'test_ai_hri.py', 'test_ai_integration.py', 'test_ai_layout.py', 'test_ai_r52.py', 'test_ai_r54.py', 'test_ai_r55.py', 'test_ai_r56.py', 'test_ai_r57.py', 'test_ai_r58.py', 'test_ai_render.py', 'test_ai_repeated.py', 'test_ai_synthetic.py', 'test_ai_vision.py',)],
         'designer':['tests/test_label_designer_app.py','-k',
             'ocr or recognition or normalize_template or async_ocr or design_template_import or design_template_coordinates or output_issues or multi_selection_group or design_template_analysis or design_template_barcode_label'],
         'manager':['tests/test_label_manager_app.py','-k',
             'quantity or dynamic or duplicate or selected or queue or readiness'],
-        'desktop':['tests/test_ai_r57.py'],
-        'focus':['tests/test_ai_r57.py','tests/test_ai_r56.py','tests/test_ai_r55.py','tests/test_ai_r54.py','tests/test_ai_hri.py','tests/test_ai_r52.py','tests/test_ai_connection_r5.py','tests/test_ai_vision.py','tests/test_ai_repeated.py']
+        'desktop':['tests/test_ai_r57.py','tests/test_ai_r58.py'],
+        'focus':['tests/test_ai_r58.py','tests/test_ai_r57.py','tests/test_ai_r56.py','tests/test_ai_r55.py','tests/test_ai_r54.py','tests/test_ai_hri.py','tests/test_ai_r52.py','tests/test_ai_connection_r5.py','tests/test_ai_vision.py','tests/test_ai_repeated.py']
     }
     require(tests[group], 'No tests found')
     return pytest.main(['-q','-p','no:cacheprovider','--tb=short','--disable-warnings',*tests[group]])
@@ -164,8 +164,8 @@ def package():
             compile(data,name,'exec')
         listing[name]=new
     OUT.mkdir(exist_ok=True)
-    path=OUT/('ChaeumLAB_R57_dev_'+datetime.now().strftime('%Y%m%d_%H%M%S')+'.zip')
-    root='ChaeumLAB_R57_dev/'
+    path=OUT/('ChaeumLAB_R58_dev_'+datetime.now().strftime('%Y%m%d_%H%M%S')+'.zip')
+    root='ChaeumLAB_R58_dev/'
     with ZipFile(path,'x',compression=ZIP_DEFLATED,compresslevel=5) as z:
         for name in listing:
             z.write(ROOT/name,root+name)
@@ -185,21 +185,23 @@ def main():
             print("Run desktop verification on 64-bit Windows.")
             return 2
         return run_group("desktop")
-    if action=="field":
+    if action in ("field", "device"):
         import tkinter as tk
         from tkinter import filedialog
-        from scripts.check_ai_samples import check_field
+        from scripts.check_ai_samples import check_device, check_field
         window=tk.Tk()
         window.withdraw()
         try:
             selected=filedialog.askdirectory(parent=window,title="원본·재촬영 각 30장과 counts.txt가 있는 폴더 선택",mustexist=True)
         finally:
             window.destroy()
-        return check_field(Path(selected)) if selected else 2
+        if not selected:
+            return 2
+        return check_device(Path(selected)) if action=="device" else check_field(Path(selected))
     if action in ('ai','manager','designer','focus'):
         return run_group(action)
     if action in ('verify','pack') and not PORTABLE:
-        print('This command needs the complete R5.7 portable test bundle.')
+        print('This command needs the complete R5.8 portable test bundle.')
         return 2
     if action=='verify':return verify()
     if action=='repro':return repro()
@@ -207,7 +209,7 @@ def main():
     if action=='pack':
         code = all_tests()
         return code or package()
-    print('DEV.cmd verify | repro | focus | desktop | field | test | pack')
+    print('DEV.cmd verify | repro | focus | desktop | field | device | test | pack')
     return 0 if action=='help' else 2
 
 if __name__=='__main__':

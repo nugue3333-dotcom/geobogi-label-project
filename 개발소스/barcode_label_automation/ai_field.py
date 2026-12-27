@@ -98,19 +98,27 @@ def register(folder, side, number, source):
             raise
 
 
+class _OrderedCodes(Counter):
+    order: tuple = ()
+
+
 def read_sample(folder, number):
     from .ai_bands import detect
+    from .ai_device import reading_order
     files = candidates(folder, number)
     if len(files) != 1:
         raise BadSample("동일 번호 중복" if files else "누락")
     gray = _gray(files[0])
     signature = sha256(gray.tobytes()).digest()
-    codes = Counter((d.code.format, d.code.symbology_identifier, bytes(d.code.bytes))
-                    for d in detect(gray))
+    detections = detect(gray)
+    codes = _OrderedCodes((d.code.format, d.code.symbology_identifier, bytes(d.code.bytes))
+                          for d in detections)
+    codes.order = reading_order(detections)
     return signature, codes
 
 
 def _difference(before, after, expected):
+    from .ai_device import ORDER_MISMATCH
     left, right = sum(before.values()), sum(after.values())
     if not left or not right:
         return "양쪽 미판독" if not left and not right else ("원본 미판독" if not left else "재촬영 미판독")
@@ -130,6 +138,10 @@ def _difference(before, after, expected):
             if group(before) != group(after):
                 return reason
         return "데이터·반복 횟수 불일치"
+    order_a = getattr(before, "order", None)
+    order_b = getattr(after, "order", None)
+    if order_a and order_b and order_a != order_b:
+        return ORDER_MISMATCH
     return MATCH if expected else "기준 수 입력 필요"
 
 
@@ -165,13 +177,30 @@ def compare(folder, counts, reader=read_sample, progress=None):
     return results
 
 
-def write_csv(path, rows):
+_SAFE_REVIEW_STATES = {
+    "별도 확인",
+    "기종 조건 필요",
+    "사진 변경·재실측",
+    "치수 오차 초과",
+    "스캐너 불일치",
+    "육안 불합격",
+    "실측 대기",
+    "사진 대조 확인",
+    "실측 적합",
+}
+
+
+def write_csv(path, rows, reviews=None):
     """Exclusive creation. No file locations, decoded bytes, hashes or identifiers."""
+    if reviews is not None:
+        if len(reviews) != len(rows) or any(v not in _SAFE_REVIEW_STATES for v in reviews):
+            raise ValueError("허용되지 않은 실물 검수 상태입니다.")
     with path.open("x", encoding="utf-8-sig", newline="") as stream:
         writer = csv.writer(stream)
         writer.writerow(("번호", "기준 수", "원본", "재촬영", "이미지 판독 비교", "실물 검수"))
-        for r in rows:
-            writer.writerow((r.number, r.expected, r.original, r.rescan, r.reason, "별도 확인"))
+        for idx, r in enumerate(rows):
+            verdict = reviews[idx] if reviews is not None else "별도 확인"
+            writer.writerow((r.number, r.expected, r.original, r.rescan, r.reason, verdict))
 
 
 def self_check(directory):

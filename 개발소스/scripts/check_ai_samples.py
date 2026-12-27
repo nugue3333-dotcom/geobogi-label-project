@@ -176,6 +176,30 @@ def check_field(directory):
     return 0 if matched == COUNT else 1
 
 
+def check_device(directory):
+    """Strict 30-pair device measurement gate (photo match + physical mm + scanner + visual)."""
+    from barcode_label_automation.ai_device import evaluate_all, load_profile
+    from barcode_label_automation.ai_field import compare, load_counts
+    try:
+        counts = load_counts(directory)
+        profile = load_profile(directory)
+    except (ValueError, OSError):
+        print("counts.txt 또는 기종 조건 파일 형식을 확인하세요.")
+        return 2
+    if not all(counts) or profile is None:
+        print("counts.txt 30줄과 기종 조건(device_profile.json)을 모두 먼저 설정하세요.")
+        return 2
+    rows = compare(directory, counts, reader=_read_sample)
+    _, evals = evaluate_all(directory, rows)
+    for row, ev in zip(rows, evals):
+        print(f"{row.number:02d}  사진 {row.reason}  실측 {ev.verdict}")
+    photo_ok = sum(r.matched for r in rows)
+    device_ok = sum(ev.accepted for ev in evals)
+    print(f"사진 판독 일치 {photo_ok}/{COUNT}쌍 · 기종 실측 적합 {device_ok}/{COUNT}쌍")
+    print("내부 실측 기록이며 공개 호환성 승인이 아닙니다.")
+    return 0 if (photo_ok == COUNT and device_ok == COUNT) else 1
+
+
 def check_synthetic():
     print("합성 30종 · 모서리 자동 검출과 수동 지정 중 큰 오차 · 모의 후보 · 모델 호출·실물 인쇄 없음")
     count = 0
