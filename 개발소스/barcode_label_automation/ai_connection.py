@@ -51,7 +51,7 @@ def probe(session, *, approved=False):
         if draft.get("version") != 1 or any(draft["label"][k] != 100 for k in ("width_mm","height_mm")):
             raise ValueError
         trace={}
-        candidates, _ = parse_draft(draft, 100, 100, image_size=image.size,trace=trace)
+        candidates, _ = parse_draft(draft, 100, 100, image_size=api.sent_size(image),trace=trace)
         if not any(e.get("type") in {"text","multiline_text"} for e in candidates):
             raise ValueError
         checked, _ = reconcile(image, candidates, 100, 100,trace=trace)

@@ -2874,6 +2874,7 @@ class LabelDesignerApp(tk.Tk):
                 (None, None),
                 ("Gemini 연결 시험...", self.gemini_test_dialog),
                 ("바코드 위치 대조 연습...", self.pairing_demo),
+                ("바코드 표기 대조 연습...", self.hri_demo),
                 ("AI 사진 도안 변환...", self.start_ai_import),
                 ("인쇄(P)...", self.open_print_dialog, "print", "Ctrl+P"),
                 ("가져오기", (
@@ -5934,6 +5935,10 @@ class LabelDesignerApp(tk.Tk):
         guide["analysis_applied"] = False
         return [guide]
 
+    def hri_demo(self):
+        from .ai_hri_dialog import practice
+        practice(self)
+
     def pairing_demo(self):
         from .ai_compare import practice
         practice(self)
@@ -6117,14 +6122,23 @@ class LabelDesignerApp(tk.Tk):
 
     def confirm_recognized_values(self, values: dict[str, str], *, individual=False) -> int:
         """Validate the entire requested batch before changing any recognition state."""
-        by_id = {str(element["id"]): element for element in self._recognition_review_candidates()}
+        from . import ai_hri
+        items = self._recognition_review_candidates()
+        by_id = {str(element["id"]): element for element in items}
+        if len(by_id) != len(items):
+            raise ValueError("도안에 중복된 항목 ID가 있어 확인할 수 없습니다. 원본을 다시 분석하세요.")
         staged: list[tuple[dict[str, object], str]] = []
         for key, raw_value in values.items():
             if key not in by_id:
                 raise ValueError("도안이 변경되었습니다. '인식 값 전체 확인'을 다시 열어 주세요.")
             element = by_id[key]
             value = raw_value if element.get("ai_import") else raw_value.strip()
-            ai_review.check_confirmation(element, value, individual=individual and len(values) == 1)
+            single = individual and len(values) == 1
+            ai_review.check_confirmation(element, value, individual=single)
+            if not single and element.get("ai_hri_ref") and not ai_review.confirmed(element):
+                code = ai_hri.paired_symbol(element, self.elements)
+                if code is None or code["text"] != value:
+                    raise ValueError("바코드와 표기 연결 또는 값이 변경되었습니다. 원본과 개별 확인하세요.")
             if not value.strip() or (element.get("review_source") == "placeholder" and value == BARCODE_FALLBACK_VALUE):
                 raise ValueError(f"'{element.get('text', '')}' 항목의 빈 값 또는 임시 값을 원본 값으로 수정하세요.")
             staged.append((element, value))
@@ -6140,11 +6154,16 @@ class LabelDesignerApp(tk.Tk):
 
     def open_ocr_review_dialog(self) -> None:
         candidates = self._recognition_review_candidates()
+        if len({str(e["id"]) for e in candidates}) != len(candidates):
+            messagebox.showwarning("인식 값 전체 확인", "중복된 항목 ID가 있습니다. 원본을 다시 분석하세요.", parent=self)
+            return
         if not candidates:
             messagebox.showinfo("인식 값 전체 확인", "검토할 도안 인식 값이 없습니다.", parent=self)
             return
 
         dialog = tk.Toplevel(self)
+        from . import ai_hri, ai_hri_dialog
+        candidates.sort(key=lambda e: not (e.get("ai_hri_conflict") and not ai_review.confirmed(e)))
         dialog.title("인식 값 전체 확인")
         classic_dialog_window(dialog)
         dialog.transient(self)
@@ -6171,12 +6190,14 @@ class LabelDesignerApp(tk.Tk):
         image_label = ttk.Label(image_frame, text="원본 이미지를 찾을 수 없습니다.", anchor="center")
         image_label.grid(row=0, column=0, sticky="nsew")
         shown_path = None
+        source = None
 
         def show_source(raw_path: str) -> None:
-            nonlocal shown_path
+            nonlocal shown_path, source
             if raw_path == shown_path:
                 return
             shown_path = raw_path
+            source = None
             image_label.configure(image="", text="원본 이미지를 찾을 수 없습니다.")
             dialog._review_image = None
             if not raw_path:
@@ -6184,7 +6205,8 @@ class LabelDesignerApp(tk.Tk):
             image_path = self.base_dir / Path(raw_path)
             try:
                 original = _open_design_image(image_path)
-                preview = ImageOps.contain(_design_image_on_white(original), (460, 500), Image.Resampling.LANCZOS)
+                source = _design_image_on_white(original)
+                preview = ImageOps.contain(source, (460, 500), Image.Resampling.LANCZOS)
                 dialog._review_image = ImageTk.PhotoImage(preview, master=dialog)
                 image_label.configure(image=dialog._review_image, text="")
             except (OSError, ValueError):
@@ -6248,6 +6270,27 @@ class LabelDesignerApp(tk.Tk):
 
         value_var.trace_add("write", update_draft)
 
+        def compare_caption() -> None:
+            key = active_key
+            if key is None:
+                return
+            item = by_id[key]
+            original = drafts[key]
+            text = ai_hri_dialog.review(dialog, source, item, self.elements, original, self.base_dir)
+            if text is None:
+                return
+            latest = ai_hri.comparison(source, item, self.elements)
+            if (active_key != key or tree.selection() != (key,) or drafts[key] != original
+                    or latest is None or latest[1] != text):
+                messagebox.showwarning("표기 대조", "선택된 행 또는 도안이 변경되었습니다. 다시 대조하세요.", parent=dialog)
+                return
+            value_var.set(text)
+            value_entry.focus_set()
+
+        compare_button = ttk.Button(result_frame, text="원본 확대·표기 대조", command=compare_caption)
+        compare_button.grid(row=1, column=0, sticky="e", pady=(4, 2))
+        compare_button.grid_remove()
+
         def select_candidate(_event: tk.Event | None = None) -> None:
             nonlocal active_key
             selection = tree.selection()
@@ -6255,6 +6298,10 @@ class LabelDesignerApp(tk.Tk):
                 active_key = selection[0]
                 value_var.set(drafts[active_key])
                 show_source(str(by_id[active_key].get("review_image_path", "")))
+                if ai_hri.comparison(source, by_id[active_key], self.elements) is not None:
+                    compare_button.grid()
+                else:
+                    compare_button.grid_remove()
 
         tree.bind("<<TreeviewSelect>>", select_candidate)
 

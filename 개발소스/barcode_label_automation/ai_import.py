@@ -16,6 +16,7 @@ from uuid import uuid4
 from . import ai_gemini as gemini
 from .ai_vision import reconcile
 from . import ai_geometry as geometry
+from . import ai_hri
 
 SYMBOLS = ("qr", "barcode")
 WORDS = ("text", "field", "multiline_text")
@@ -117,11 +118,21 @@ def parse_draft(raw, width_mm, height_mm, *, image_size=None, trace=None):
 
 
 def _crosscheck_hri(elements, notices):
-    codes = {e["group_id"]: e for e in elements if e.get("group_id") and e["type"] in SYMBOLS}
+    codes = defaultdict(list)
+    for element in elements:
+        if element.get("group_id") and element.get("type") in SYMBOLS:
+            codes[element["group_id"]].append(element)
     conflicts = 0
     for item in elements:
-        code = codes.get(item.get("group_id"))
-        if code is None or item.get("part") != "hri" or code.get("review_source") != "code_read":
+        group = codes.get(item.get("group_id"), ())
+        if item.get("part") != "hri" or not group:
+            continue
+        if len(group) != 1:
+            item["ai_hri_conflict"] = True
+            conflicts += 1
+            continue
+        code = group[0]
+        if code.get("review_source") != "code_read":
             continue
         if item["text"] != code["text"]:
             item["ai_hri_conflict"] = True
@@ -221,4 +232,5 @@ def analyze(image, label, *, allow_cloud=False, local_ocr=None, mock_response=No
         count = sum(1 for e in elements if e.get(attr))
         if count:
             notices.append(f"{name} {count}건을 개별 대조하세요.")
+    ai_hri.bind(image, label, elements)
     return Draft(elements, source, list(dict.fromkeys(notices)),trace)

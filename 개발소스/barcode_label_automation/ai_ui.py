@@ -133,7 +133,8 @@ def _confirm(app, image, label, draft):
 
 
 def _preview(app, image, label, draft):
-    from . import ai_compare
+    from . import ai_compare, ai_hri
+    from . import ai_proof
     items = draft.elements
     preview = _thumb(image, (580, 315)).convert("RGB")
     draw = ImageDraw.Draw(preview)
@@ -178,6 +179,7 @@ def _preview(app, image, label, draft):
         changed=ai_compare.review(dialog,image,label,items)
         if changed is None:
             return
+        ai_hri.bind(image, label, changed)
         draft.elements=changed
         pending,local=ai_compare.pending(changed)
         manual=sum(e.get("ai_code_status")=="manual" for e in changed)
@@ -191,6 +193,7 @@ def _preview(app, image, label, draft):
         ttk.Button(body,text="자동 연결 진단",command=lambda:ai_compare.diagnostics(dialog,draft.geometry)).pack(side="left",padx=5)
     if all(ai_compare.pending(items)):
         ttk.Button(body,text="바코드 위치 대조",command=compare).pack(side="left")
+    ttk.Button(body, text="원본·초안 비교", command=lambda: ai_proof.show(dialog, image, label, items, app.base_dir)).pack(side="left", padx=4)
     ttk.Button(body, text="초안 적용", command=accept, style="Primary.TButton").pack(side="right")
     dialog.bind("<Escape>", lambda e: dialog.destroy())
     app.wait_window(dialog)

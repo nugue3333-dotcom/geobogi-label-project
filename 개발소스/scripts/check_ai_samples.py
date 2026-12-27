@@ -2,7 +2,7 @@
 
 실물은 DIR/original/01.png ~ 30.png, DIR/rescan/01.png ~ 30.png로 구성합니다.
 각 쌍은 같은 값을 인쇄한 고정 샘플이어야 합니다. jpg, jpeg, tif, tiff, bmp도 지원합니다.
-DIR/counts.txt에 사람이 센 바코드 개수를 01부터 순서대로 한 줄에 하나씩 쓰면
+DIR/counts.txt에 사람이 센 바코드 개수를 01부터 순서대로 한 줄에 하나씩 적어야
 양쪽에서 같은 바코드가 누락된 경우도 확인할 수 있습니다. 코드 위치, 문자 및
 실제 스캐너 검수는 별도입니다. 이 도구는 파일 쓰기, 전송, 인쇄를 하지 않습니다.
 """
@@ -176,7 +176,8 @@ def check_field(directory):
             print("counts.txt에 01~30 순서로 개수를 한 줄에 양의 정수 하나씩 입력하세요.")
             return 2
     else:
-        print("counts.txt 없음. 양쪽에서 같은 코드가 누락돼도 검출하지 못합니다.")
+        print("counts.txt 없음. 원본 30장의 바코드 개수를 순서대로 적어 주세요.")
+        return 2
     seen = set()
     matched = 0
     for i in range(1, COUNT + 1):

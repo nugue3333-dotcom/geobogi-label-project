@@ -38,13 +38,33 @@ def convert(raw, width, height, image_size):
         sx,sy=1.,1.
     return unit,(sx,sy,sx,sy)
 
+def _from_corners(item, unit, xywh):
+    corners = item["box_2d"]
+    if (unit != "normalized_1000" or not isinstance(corners, list) or len(corners) != 4
+            or any(type(v) not in (int, float) or not 0 <= v <= 1000 for v in corners)):
+        raise CoordinateError("모서리 좌표의 단위 또는 범위가 잘못되었습니다.")
+    top, left, bottom, right = corners
+    w, h = right-left, bottom-top
+    if min(w,h) < 0 or (min(w,h)==0 and item.get("type")!="line"):
+        raise CoordinateError("모서리 좌표의 순서가 잘못되었습니다.")
+    # Only accept redundant fields that describe the same rectangle.
+    # Allow a single normalized unit for rounding, never a nearest-row search.
+    canonical = [left, top, w, h]
+    forms = [canonical, [left, top, right, bottom], [top, left, h, w],
+             [top, left, bottom, right], [top, left, w, h]]
+    if not any(all(abs(a-b)<=1 for a,b in zip(xywh, form)) for form in forms):
+        raise CoordinateError("모서리와 위치·크기 좌표가 서로 다릅니다.")
+    return canonical
+
+
 def scale(item, unit, factors, width, height):
     if any(k in item for k in ('coordinate_unit','unit','coordinate_system','bbox_format')):
         raise CoordinateError('개별 항목에 다른 좌표 단위가 있습니다.')
     box=[item.get(k) for k in XYWH]
     if any(type(n) not in (int,float) or abs(n)>10_000_000 or not isfinite(n) for n in box):
         raise CoordinateError('숫자가 아닌 좌표 또는 범위를 벗어난 좌표입니다.')
-    mm=[round(v*f,8) for v,f in zip(box,factors)]
+    canonical = _from_corners(item, unit, box) if "box_2d" in item else box
+    mm=[round(v*f,8) for v,f in zip(canonical,factors)]
     x,y,w,h=mm
     if (w<0 or h<0 or (item.get('type')!='line' and min(w,h)<=0)
             or x+w<0 or y+h<0 or x>width or y>height

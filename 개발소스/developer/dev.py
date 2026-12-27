@@ -1,4 +1,4 @@
-"""Offline helpers for the ChaeumLAB R5.2 development copy."""
+"""Offline helpers for the ChaeumLAB R5.5 development copy."""
 from pathlib import Path
 from collections import Counter
 import sys
@@ -59,7 +59,7 @@ def verify():
         p = ROOT / name
         if not p.is_file() or sha(p) != h:
             changed.append(name)
-    print(f'Original R5.2 files: {len(manifest)}, changed/missing: {len(changed)}')
+    print(f'Original R5.5 files: {len(manifest)}, changed/missing: {len(changed)}')
     for name in changed:
         print('  ',name)
     print('This is a baseline comparison. Source edits are expected after starting development.')
@@ -120,12 +120,12 @@ def repro():
 def run_group(group):
     import pytest
     tests = {
-        'ai': [str(Path('tests')/name) for name in ('test_ai_connection_r5.py', 'test_ai_integration.py', 'test_ai_layout.py', 'test_ai_r52.py', 'test_ai_render.py', 'test_ai_repeated.py', 'test_ai_synthetic.py', 'test_ai_vision.py',)],
+        'ai': [str(Path('tests')/name) for name in ('test_ai_connection_r5.py', 'test_ai_hri.py', 'test_ai_integration.py', 'test_ai_layout.py', 'test_ai_r52.py', 'test_ai_r54.py', 'test_ai_r55.py', 'test_ai_render.py', 'test_ai_repeated.py', 'test_ai_synthetic.py', 'test_ai_vision.py',)],
         'designer':['tests/test_label_designer_app.py','-k',
             'ocr or recognition or normalize_template or async_ocr or design_template_import or design_template_coordinates or output_issues or multi_selection_group or design_template_analysis or design_template_barcode_label'],
         'manager':['tests/test_label_manager_app.py','-k',
             'quantity or dynamic or duplicate or selected or queue or readiness'],
-        'focus':['tests/test_ai_r52.py','tests/test_ai_connection_r5.py','tests/test_ai_vision.py','tests/test_ai_repeated.py']
+        'focus':['tests/test_ai_r55.py','tests/test_ai_r54.py','tests/test_ai_hri.py','tests/test_ai_r52.py','tests/test_ai_connection_r5.py','tests/test_ai_vision.py','tests/test_ai_repeated.py']
     }
     require(tests[group], 'No tests found')
     return pytest.main(['-q','-p','no:cacheprovider','--tb=short','--disable-warnings',*tests[group]])
@@ -163,8 +163,8 @@ def package():
             compile(data,name,'exec')
         listing[name]=new
     OUT.mkdir(exist_ok=True)
-    path=OUT/('ChaeumLAB_R52_dev_'+datetime.now().strftime('%Y%m%d_%H%M%S')+'.zip')
-    root='ChaeumLAB_R52_dev/'
+    path=OUT/('ChaeumLAB_R55_dev_'+datetime.now().strftime('%Y%m%d_%H%M%S')+'.zip')
+    root='ChaeumLAB_R55_dev/'
     with ZipFile(path,'x',compression=ZIP_DEFLATED,compresslevel=5) as z:
         for name in listing:
             z.write(ROOT/name,root+name)
@@ -179,10 +179,21 @@ def package():
 
 def main():
     action=sys.argv[1] if len(sys.argv)==2 else 'help'
+    if action=="field":
+        import tkinter as tk
+        from tkinter import filedialog
+        from scripts.check_ai_samples import check_field
+        window=tk.Tk()
+        window.withdraw()
+        try:
+            selected=filedialog.askdirectory(parent=window,title="원본·재촬영 각 30장과 counts.txt가 있는 폴더 선택",mustexist=True)
+        finally:
+            window.destroy()
+        return check_field(Path(selected)) if selected else 2
     if action in ('ai','manager','designer','focus'):
         return run_group(action)
     if action in ('verify','pack') and not PORTABLE:
-        print('This command needs the complete R5.2 portable test bundle.')
+        print('This command needs the complete R5.5 portable test bundle.')
         return 2
     if action=='verify':return verify()
     if action=='repro':return repro()
@@ -190,7 +201,7 @@ def main():
     if action=='pack':
         code = all_tests()
         return code or package()
-    print('DEV.cmd verify | repro | focus | test | pack')
+    print('DEV.cmd verify | repro | focus | field | test | pack')
     return 0 if action=='help' else 2
 
 if __name__=='__main__':

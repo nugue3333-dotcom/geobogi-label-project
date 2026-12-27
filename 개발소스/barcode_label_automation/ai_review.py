@@ -20,6 +20,8 @@ def value_stamp(e):
     """Expire confirmation after a change to content, symbology or data binding."""
     values = [str(e.get(k, "")) for k in ("type", "text", "field", "prefix", "suffix", "barcode_type")]
     values += [e.get(k) or None for k in ("gs1_elements", "serialization", "udi_data", "barcode_recognition")]
+    if e.get("ai_hri_ref"):
+        values += [e.get("id"), e.get("group_id"), e["ai_hri_ref"]]
     return sha256(json.dumps(values, sort_keys=True, allow_nan=False).encode()).hexdigest()
 
 
@@ -44,6 +46,11 @@ def keep_metadata(src, dst):
     for key, choices, default in (("role", ROLES, "other"), ("part", PARTS, "note")):
         name = str(src.get(key))
         dst[key] = name if name in choices else default
+    if dst["part"] == "hri" and dst.get("type") == "text":
+        from .ai_hri import reference
+        ref = reference(src.get("ai_hri_ref"))
+        if ref:
+            dst["ai_hri_ref"] = ref
     for key in FLAGS:
         if src.get(key) is True:
             dst[key] = True
@@ -77,6 +84,8 @@ def check_confirmation(e, value, *, individual):
     _check_symbol(e)
     if e["type"] in CODES and value != e["text"]:
         raise ValueError("판독된 코드는 여기서 바꿀 수 없습니다. 원본을 확인하세요.")
+    if e.get("part") == "hri" and value != e.get("text") and not individual:
+        raise ValueError("바코드 표기를 수정한 행은 개별 확인하세요.")
     careful = (e.get("ai_code_status") in ("corrected", "local_only", "manual")
                or any(e.get(f) for f in FLAGS))
     if careful and not individual and (not confirmed(e) or value != e["text"]):
@@ -108,8 +117,8 @@ def describe(e, candidates=()):
     if e.get("ai_separated"):
         notes.append("반복 코드 분리 판독 · 행과 위치 확인")
     if e.get("part") == "hri" and e.get("group_id"):
-        linked = [c for c in candidates if c.get("group_id") == e["group_id"]
-                  and c.get("type") in CODES and c.get("ai_code_status") in LOCAL_READS
+        group = [c for c in candidates if c.get("group_id") == e["group_id"] and c.get("type") in CODES]
+        linked = [c for c in group if len(group) == 1 and c.get("ai_code_status") in LOCAL_READS
                   and c.get("review_source") == "code_read"
                   and c.get("ai_original_stamp") == value_stamp(c)]
         if len(linked) == 1:
@@ -136,7 +145,7 @@ def source_label(e, default):
     if e.get("type") in CODES:
         return STATUS.get(e.get("ai_code_status"), "미확인")
     if e.get("ai_hri_conflict"):
-        return "표기 불일치"
+        return "최초 불일치" if confirmed(e) else "표기 불일치"
     return ROLES.get(e.get("role"), "일반")
 
 
