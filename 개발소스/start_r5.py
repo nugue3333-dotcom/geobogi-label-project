@@ -1,4 +1,4 @@
-"""R5.6 pilot entry point. Never accepts a print request or an API key as an argument."""
+"""R5.7 pilot entry point. Never accepts a print request or an API key as an argument."""
 from pathlib import Path
 import os
 import sys
@@ -38,7 +38,7 @@ def configure():
 
 
 def local_dir():
-    return Path(os.environ.get("LOCALAPPDATA") or Path.home())/"ChaeumLAB"/"LabelPilotR56"
+    return Path(os.environ.get("LOCALAPPDATA") or Path.home())/"ChaeumLAB"/"LabelPilotR57"
 
 
 def report(status, stage, checks):
@@ -48,11 +48,11 @@ def report(status, stage, checks):
         folder = local_dir()/"diagnostics"
         folder.mkdir(parents=True, exist_ok=True)
         with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=folder,
-                                        prefix="R56_",suffix=".json", delete=False) as stream:
-            json.dump(dict(version="5.4", utc=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                                        prefix="R57_",suffix=".json", delete=False) as stream:
+            json.dump(dict(version="5.7", utc=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
                            windows=os.name=="nt", bits=ctypes.sizeof(ctypes.c_void_p)*8,
                            result=status, stage=stage, passed=checks),stream,indent=2)
-        return "\n%LOCALAPPDATA%\\ChaeumLAB\\LabelPilotR56\\diagnostics\\\n" + Path(stream.name).name
+        return "\n%LOCALAPPDATA%\\ChaeumLAB\\LabelPilotR57\\diagnostics\\\n" + Path(stream.name).name
     except OSError:
         return "\n진단 결과를 저장할 수 없습니다. 사용자 폴더 쓰기 권한을 확인하세요."
 
@@ -127,6 +127,9 @@ def offline_checks():
     yield "Excel", "엑셀 모듈을 확인하세요."
     import openpyxl
     require(len(openpyxl.Workbook().sheetnames)==1)
+    yield "Field", "실물 대조 모듈과 반복 코드 판독을 확인하세요."
+    from barcode_label_automation.ai_field import self_check
+    require(self_check(folder))
     yield "Review", "합성 도안 저장·재열기 및 미검수 출력 차단을 확인하세요."
     require(roundtrip(folder))
 
@@ -167,7 +170,7 @@ def start():
             json.dump({"version":1,"label":{"width_mm":100,"height_mm":100},"elements":[]},stream)
     app=host.LabelDesignerApp(local, initial_template_path=first, print_on_open=False,
                               register_file_association=False)
-    app.status_var.set("R5.6 내부 시험용    |    파일 → Gemini 연결 시험    |    기본값은 로컬 OCR")
+    app.status_var.set("R5.7 내부 시험용    |    파일 → Gemini 연결 시험    |    기본값은 로컬 OCR")
     if "--gemini" in sys.argv:
         app.after(1100,app.gemini_test_dialog)
     elif "--hri-demo" in sys.argv:
@@ -181,7 +184,7 @@ def start():
 
 
 def message(text, error=False):
-    ctypes.windll.user32.MessageBoxW(None,text,"채움LAB R5.6  |  실행 점검",0x10 if error else 0x40)
+    ctypes.windll.user32.MessageBoxW(None,text,"채움LAB R5.7  |  실행 점검",0x10 if error else 0x40)
 
 
 if __name__ == "__main__":
@@ -189,7 +192,11 @@ if __name__ == "__main__":
         configure()
         if "--check" in sys.argv:
             sys.exit(run_check())
-        start()
+        if "--field" in sys.argv:
+            from barcode_label_automation.ai_field_ui import run
+            run()
+        else:
+            start()
     except Exception:
         message("실행 중단 [Startup]\n새 폴더에 압축 전체를 풀고 R5_Check.cmd를 실행하세요."
                 +report("failed","Startup",[]),True)

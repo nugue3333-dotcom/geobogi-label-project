@@ -152,53 +152,25 @@ def synthetic_case(index):
 
 
 def _read_sample(directory, number):
-    paths = [p for p in directory.glob(f"{number:02d}.*")
-             if p.suffix.lower() in {".png", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff"}]
-    if len(paths) != 1:
-        raise ValueError("파일 누락 또는 중복")
-    with Image.open(paths[0]) as image:
-        if getattr(image, "n_frames", 1) != 1:
-            raise ValueError("한 장씩 저장 필요")
-        gray = ImageOps.exif_transpose(image).convert("L")
-        return hashlib.sha256(gray.tobytes()).digest(), _codes(gray)
+    from barcode_label_automation.ai_field import read_sample
+    return read_sample(directory, number)
 
 
 def check_field(directory):
-    """Count all symbologies, AIM identifiers and payloads including duplicates."""
-    counts = None
-    expected = directory / "counts.txt"
-    if expected.exists():
-        try:
-            counts = [int(line) for line in expected.read_text(encoding="utf-8-sig").splitlines()]
-            if len(counts) != COUNT or min(counts) < 1:
-                raise ValueError
-        except (OSError, ValueError):
-            print("counts.txt에 01~30 순서로 개수를 한 줄에 양의 정수 하나씩 입력하세요.")
-            return 2
-    else:
-        print("counts.txt 없음. 원본 30장의 바코드 개수를 순서대로 적어 주세요.")
+    """Strict CLI. Partial results are available in the field window."""
+    from barcode_label_automation.ai_field import load_counts, compare
+    try:
+        counts = load_counts(directory)
+    except (ValueError, OSError):
+        print("counts.txt 형식 오류 · 양의 정수를 한 줄에 하나씩 30줄 입력하세요.")
         return 2
-    seen = set()
-    matched = 0
-    for i in range(1, COUNT + 1):
-        try:
-            before, original = _read_sample(directory / "original", i)
-            after, printed = _read_sample(directory / "rescan", i)
-            if before == after or before in seen or after in seen:
-                reason = "이미지 재사용"
-            elif not original or not printed:
-                reason = "미판독"
-            elif counts and counts[i - 1] != sum(original.values()):
-                reason = "기준 개수 불일치"
-            elif original != printed:
-                reason = "종류·AIM·원문·개수 불일치"
-            else:
-                matched += 1
-                reason = "판독 결과 일치"
-            seen.update((before, after))
-        except (OSError, ValueError, RuntimeError, Image.DecompressionBombError):
-            reason = "파일 누락·중복 또는 이미지 읽기 실패"
-        print(f"{i:02d}  {reason}")
+    if not all(counts):
+        print("counts.txt에 원본별 바코드 수 30개를 입력하세요.")
+        return 2
+    rows = compare(directory, counts, reader=_read_sample)
+    for row in rows:
+        print(f"{row.number:02d}  원본 {row.original}  재촬영 {row.rescan}  {row.reason}")
+    matched = sum(r.matched for r in rows)
     print(f"원본과 출력 재스캔 이미지의 판독 결과 일치 {matched}/{COUNT}쌍")
     print("실물 위치·문자와 현장 스캐너 판독은 별도 확인이 필요합니다.")
     return 0 if matched == COUNT else 1
