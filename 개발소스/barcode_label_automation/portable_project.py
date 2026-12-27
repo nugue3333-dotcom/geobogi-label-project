@@ -78,7 +78,9 @@ def export_portable_project(
         for element in elements
         if isinstance(element, dict) and element.get("font_name")
     })
+    label_bytes = _json_bytes(portable)
     manifest = {
+        "label_sha256": hashlib.sha256(label_bytes).hexdigest(),
         "format": "chaeumlab-portable-label",
         "version": PROJECT_VERSION,
         "assets": {name: name.split("/")[-1].split(".")[0] for name in assets},
@@ -94,9 +96,14 @@ def export_portable_project(
     try:
         with ZipFile(temporary, "w", compression=ZIP_DEFLATED) as archive:
             archive.writestr("project.json", _json_bytes(manifest))
-            archive.writestr("label.gblabel", _json_bytes(portable))
+            archive.writestr("label.gblabel", label_bytes)
             for name, source in assets.items():
-                archive.write(source, name)
+                data = source.read_bytes()
+                if hashlib.sha256(data).hexdigest() != manifest["assets"][name]:
+                    raise ValueError("저장 중 이미지가 변경되어 백업을 중단했습니다.")
+                archive.writestr(name, data)
+            if sum(info.file_size for info in archive.infolist()) > MAX_TOTAL_BYTES:
+                raise ValueError("프로젝트 전체 크기가 150MB를 넘습니다.")
         os.replace(temporary, target)
     finally:
         temporary.unlink(missing_ok=True)
@@ -116,9 +123,14 @@ def import_portable_project(source: Path, base_dir: Path) -> tuple[Path, dict[st
             if sum(entry.file_size for entry in entries) > MAX_TOTAL_BYTES:
                 raise ValueError("프로젝트 전체 크기가 150MB를 넘습니다.")
             manifest = json.loads(archive.read("project.json"))
-            template = json.loads(archive.read("label.gblabel"))
+            label_bytes = archive.read("label.gblabel")
+            template = json.loads(label_bytes)
             if not isinstance(manifest, dict) or manifest.get("format") != "chaeumlab-portable-label" or manifest.get("version") != PROJECT_VERSION:
                 raise ValueError("지원하지 않는 프로젝트 파일입니다.")
+            # Legacy v1 documents predate the label checksum. This detects accidental changes,
+            # not the identity of the author. Image digests are still validated separately.
+            if "label_sha256" in manifest and manifest["label_sha256"] != hashlib.sha256(label_bytes).hexdigest():
+                raise ValueError("백업 도안의 내용이 변경되었거나 손상되었습니다.")
             if not isinstance(template, dict) or not isinstance(template.get("elements"), list):
                 raise ValueError("라벨 내용이 올바르지 않습니다.")
             assets = manifest.get("assets")

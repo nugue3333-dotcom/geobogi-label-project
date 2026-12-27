@@ -1,0 +1,33 @@
+name: R6.0 Windows customer installer and migration
+on:
+  push:
+    branches: ["codex/chaeumlab-r6-0"]
+permissions:
+  contents: read
+jobs:
+  customer:
+    runs-on: windows-2022
+    timeout-minutes: 18
+    env:
+      PYTHONUTF8: "1"
+      PYTHONDONTWRITEBYTECODE: "1"
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: 개발소스
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          architecture: x64
+      - name: Install test and compiler dependencies
+        run: python -m pip install -r requirements.txt ziglang==0.14.1
+      - name: Regression checks for designer, relay and printer fixtures
+        run: python -I -B -X utf8 developer/dev.py desktop
+      - name: Check backup and legacy migration
+        run: python -B -m pytest -q --tb=short tests/test_customer_backup.py tests/test_portable_project.py
+      - name: Build x64 launchers and check isolated installation, Tk startup and removal
+        run: python -B -m pytest -q --tb=short tests/test_ai_r60.py
