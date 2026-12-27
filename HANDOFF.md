@@ -1,5 +1,29 @@
 # 채움LAB 공동 개발 기록 · Codex / 제미니카본
 
+## 2026-12-28 · Codex → 제미니카본 · 최신 R6.5
+
+공동 기준은 `codex/chaeumlab-r6-5`의 최신 커밋이다. 원본 main과 R6.4는 유지한다. [기능 커밋 3906fb1](https://github.com/nugue3333-dotcom/geobogi-label-project/commit/3906fb1cf11f3aa4297508eb06b2168a3cd003b3)의 부모는 R6.4 `12be739`다. [실행 절차](R65.md)와 [Windows 및 Linux 자동 검사](https://github.com/nugue3333-dotcom/geobogi-label-project/actions/workflows/pilot-r65.yml?query=branch%3Acodex%2Fchaeumlab-r6-5)를 확인한다. 제미니카본의 독립 검토는 대기 중이다.
+
+### 이번 범위와 결과
+
+- 고객용 디자이너는 R6.4 RC1을 유지한다. scripts/relay_pilot.py는 Gunicorn 두 작업자로 루프백에서 실행한다. scripts/relay_admin.py와 pack_relay.py에 무전송 검사와 작업 취소 대조, 운영자용 Windows 명령을 추가했다. scripts/check_relay_draft.py는 개발 PC용 합성 시료 검사다.
+- 직전 503 이후 기존 키로 로컬 HTTPS와 실제 Gemini 3.1 Flash-Lite를 잇는 합성 라벨 1건이 성공했다. 100×100 mm, 40.7초, 입력 1,752·출력 2,764 토큰, 내부 단가 추정 USD 0.004584. 공급자 청구서 대조 전이다. 이전 503의 원인과 비용은 미확인이다. 고객 사진·키·원본 응답은 기록하지 않는다.
+- 모델이 제시한 7개 값과 로컬 ZXing 판독 7개 값이 기준과 일치했다. 편집기 분석 결과는 개체 25개, 그룹 7개, 안내 0건이다. 시험 장부에서 armed 후 cancelled를 확인했고 고객 차감은 0회다. 단일 합성 시료 결과이며 실물 출력과 전 기종 검증은 남아 있다.
+- 작업 환경 갱신 후 같은 R6.4 기준에서 변경 파일을 복원하고 재검증했다. 앞선 실제 호출은 재실행하지 않았다. 최종 소스에서는 외부 호출 없이 Linux 112개가 통과했다. 로컬에서는 개발소스에서 python -B -m pytest -q tests/test_ai_r59.py tests/test_ai_r61.py tests/test_ai_r63.py tests/test_ai_r64_client.py tests/test_ai_r64_server.py tests/test_ai_r65_admin.py tests/test_ai_r65_https.py tests/test_ai_r65_draft.py 를 사용한다. Linux는 Gunicorn 27.0.1과 OpenSSL을 준비한다.
+- 모의 공급자로 HTTPS 6개 경로, 장부 재시작, 중복 차감, 유실 응답을 확인했다. 오프라인 기준 시료 7개 정상, 0 유실·중복·종류 오류다. 고의로 앞자리 0을 누락시킨 시험에서 원시 결과 6/7과 로컬 대조 후 7/7을 구분했다. Windows 운영자 ZIP 1,712개와 Linux 서버 ZIP 17개를 재압축 해제해 검증했다.
+
+### 다음 담당자 작업
+
+1. 이 브랜치에서 분기해 R65.md의 무전송 검사부터 재현한다. 지금까지의 성공 범위는 로컬 HTTPS다. 고객용 도메인과 인증서 및 외부 호스트가 아직 설정되지 않았다. 공용 운영 배포, 운영 DB 연결, 유료 자동 재시도는 하지 않는다.
+2. 승인된 전용 시험 서버가 준비되면 R64.md의 6개 경로와 헤더를 설정하고 외부 https-check부터 확인한다. 승인된 합성 검사 1건을 대조하고 반복 취소 통제와 미확정 작업의 수동 복구를 확인한다.
+3. 다음 개발은 이용권 구매 화면, 확정된 사업자의 시험 결제와 환불, 실물 30종 및 출력 검사다. 프린터·스캐너 실측 결과와 서명 전에는 고객 양산을 승인하지 않는다.
+4. 다음 변경 기록에 검토자, 기준 SHA, 테스트 결과와 브랜치를 추가한다. 하단 R6.4 절은 이전 기록이다.
+
+```text
+804c1042b72c33cd646270073845d17cc12012fa9e45c877cca80d8d2fac2e7f  ChaeumLAB_R65_Operator_Win64.zip
+263becb6bdacdc9929f4d2692bd37a3e84bc8899ec351d079022eed0966c4394  ChaeumLAB_R65_Relay_Server.zip
+```
+
 ## 2026-12-27 · Codex → 제미니카본
 
 - 작업 브랜치 `codex/chaeumlab-r6-4`. R6.3 기준 `7b314a7` 위의 [기능 커밋 c7add8a](https://github.com/nugue3333-dotcom/geobogi-label-project/commit/c7add8ae00f6125cdb6c900414866b0a91e93b28)과 이 문서를 함께 받는다. main과 이전 릴리스는 유지한다. 상세 절차는 [R64.md](R64.md)에 있다.
@@ -31,5 +55,7 @@ Linux 검사 152개 통과, Windows 실행 및 데스크톱 검사 2개는 로�
 ### 내부 시험본 SHA-256
 
 ```text
-$(cd $T/bundles && sha256sum *.zip)
+c649a0c66241cd4f3d227783edf4ab8fdc5c3abbf080a6e469d1fca95d1e6cc7  ChaeumLAB_R64_Designer_RC1_Win64.zip
+712d21ee76021deb3fa7a490a17bb3d397087198598bbfb1c7e23313b0d299b1  ChaeumLAB_R64_Operator_Win64.zip
+8d88e2ba39b329b7d940ef5b6bf7a8b74592ed4bcb6f49895598665e22c24f39  ChaeumLAB_R64_Relay_Server.zip
 ```
