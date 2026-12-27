@@ -120,13 +120,13 @@ def repro():
 def run_group(group):
     import pytest
     tests = {
-        'ai': [str(Path('tests')/name) for name in ('test_ai_connection_r5.py', 'test_ai_hri.py', 'test_ai_integration.py', 'test_ai_layout.py', 'test_ai_r52.py', 'test_ai_r54.py', 'test_ai_r55.py', 'test_ai_r56.py', 'test_ai_r57.py', 'test_ai_r58.py', 'test_ai_bench.py', 'test_ai_r59.py', 'test_ai_render.py', 'test_ai_repeated.py', 'test_ai_synthetic.py', 'test_ai_vision.py',)],
+        'ai': [str(Path('tests')/name) for name in ('test_ai_connection_r5.py', 'test_ai_hri.py', 'test_ai_integration.py', 'test_ai_layout.py', 'test_ai_r52.py', 'test_ai_r54.py', 'test_ai_r55.py', 'test_ai_r56.py', 'test_ai_r57.py', 'test_ai_r58.py', 'test_ai_bench.py', 'test_ai_r59.py', 'test_ai_r62.py', 'test_ai_render.py', 'test_ai_repeated.py', 'test_ai_synthetic.py', 'test_ai_vision.py',)],
         'designer':['tests/test_label_designer_app.py','-k',
             'ocr or recognition or normalize_template or async_ocr or design_template_import or design_template_coordinates or output_issues or multi_selection_group or design_template_analysis or design_template_barcode_label'],
         'manager':['tests/test_label_manager_app.py','-k',
             'quantity or dynamic or duplicate or selected or queue or readiness'],
-        'desktop':['tests/test_ai_r57.py','tests/test_ai_r58.py','tests/test_ai_bench.py','tests/test_ai_r59.py'],
-        'focus':['tests/test_ai_r59.py','tests/test_ai_bench.py','tests/test_ai_r58.py','tests/test_ai_r57.py','tests/test_ai_r56.py','tests/test_ai_r55.py','tests/test_ai_r54.py','tests/test_ai_hri.py','tests/test_ai_r52.py','tests/test_ai_connection_r5.py','tests/test_ai_vision.py','tests/test_ai_repeated.py']
+        'desktop':['tests/test_ai_r57.py','tests/test_ai_r58.py','tests/test_ai_bench.py','tests/test_ai_r59.py','tests/test_ai_r62.py'],
+        'focus':['tests/test_ai_r62.py','tests/test_ai_r59.py','tests/test_ai_bench.py','tests/test_ai_r58.py','tests/test_ai_r57.py','tests/test_ai_r56.py','tests/test_ai_r55.py','tests/test_ai_r54.py','tests/test_ai_hri.py','tests/test_ai_r52.py','tests/test_ai_connection_r5.py','tests/test_ai_vision.py','tests/test_ai_repeated.py']
     }
     require(tests[group], 'No tests found')
     return pytest.main(['-q','-p','no:cacheprovider','--tb=short','--disable-warnings',*tests[group]])
@@ -185,18 +185,25 @@ def main():
             print("Run desktop verification on 64-bit Windows.")
             return 2
         return run_group("desktop")
-    if action in ("field", "device"):
+    if action in ("field", "device", "migration"):
         import tkinter as tk
         from tkinter import filedialog
-        from scripts.check_ai_samples import check_device, check_field
+        from scripts.check_ai_samples import check_device, check_field, check_migration
+        titles = {
+            "field": "원본·재촬영 각 30장과 counts.txt가 있는 폴더 선택",
+            "device": "원본·재촬영 30쌍 및 device_profile.json이 있는 폴더 선택",
+            "migration": "이전 도안 슬롯(slots/)과 migration_plan.json이 있는 폴더 선택",
+        }
         window=tk.Tk()
         window.withdraw()
         try:
-            selected=filedialog.askdirectory(parent=window,title="원본·재촬영 각 30장과 counts.txt가 있는 폴더 선택",mustexist=True)
+            selected=filedialog.askdirectory(parent=window,title=titles[action],mustexist=True)
         finally:
             window.destroy()
         if not selected:
             return 2
+        if action=="migration":
+            return check_migration(Path(selected))
         return check_device(Path(selected)) if action=="device" else check_field(Path(selected))
     if action in ('ai','manager','designer','focus'):
         return run_group(action)
@@ -209,7 +216,7 @@ def main():
     if action=='pack':
         code = all_tests()
         return code or package()
-    print('DEV.cmd verify | repro | focus | desktop | field | device | test | pack')
+    print('DEV.cmd verify | repro | focus | desktop | field | device | migration | test | pack')
     return 0 if action=='help' else 2
 
 if __name__=='__main__':

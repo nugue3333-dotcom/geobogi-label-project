@@ -6,7 +6,8 @@ import sys
 
 PACKAGE = "barcode_label_automation"
 EXCLUDE = {"ai_connection", "ai_field", "ai_field_ui", "ai_device", "ai_device_ui",
-           "ai_bench", "ai_bench_ui", "customer_backup", "customer_deployment",
+           "ai_bench", "ai_bench_ui", "ai_migration", "ai_migration_ui",
+           "customer_backup", "customer_deployment",
            "customer_preflight", "customer_guide_package", "job_runner", "release_manifest", "__main__"}
 
 

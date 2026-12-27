@@ -1,0 +1,33 @@
+name: R6.2 template migration, portable reopen, customer separation and desktop checks
+on:
+  push:
+    branches: ["codex/chaeumlab-r6-2"]
+permissions:
+  contents: read
+jobs:
+  migration:
+    runs-on: windows-2022
+    timeout-minutes: 15
+    env:
+      PYTHONUTF8: "1"
+      PYTHONDONTWRITEBYTECODE: "1"
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: 개발소스
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          architecture: x64
+      - name: Install test dependencies
+        run: python -m pip install -r requirements.txt ziglang==0.14.1
+      - name: Run R5.7-R6.2 Windows desktop tests including Tk, Korean paths, device, bench, relay and migration
+        run: python -I -B -X utf8 developer/dev.py desktop
+      - name: Check R6.1 relay billing estimates, consent, limits and loopback TLS
+        run: python -B -m pytest -q -rs --tb=short tests/test_ai_r61.py tests/test_ai_r59.py tests/test_ai_connection_r5.py
+      - name: Verify R6.0 customer separation and R6.2 portable/backup template migration
+        run: python -B -m pytest -q --tb=short tests/test_ai_r60.py tests/test_ai_r62.py tests/test_portable_project.py tests/test_customer_backup.py

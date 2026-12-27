@@ -133,6 +133,9 @@ def offline_checks():
     yield "Device", "기종별 실측·위치 순서 대조·스캐너 검증 모듈을 확인하세요."
     from barcode_label_automation.ai_device import self_check as device_self_check
     require(device_self_check(folder))
+    yield "Migration", "도안 이전·휴대용 재열기·엑셀 선행 0 검증 모듈을 확인하세요."
+    from barcode_label_automation.ai_migration import self_check as migration_self_check
+    require(migration_self_check(folder))
     yield "Review", "합성 도안 저장·재열기 및 미검수 출력 차단을 확인하세요."
     require(roundtrip(folder))
 
@@ -155,7 +158,7 @@ def run_check():
     except Exception:
         message(f"점검 중단 [{stage}]\n{hint}"+report("failed",stage,done),True)
         return 3
-    message("오프라인 점검 통과 · 한글 경로 저장·기종 실측 및 검수 차단 확인\n실제 API와 인쇄는 별도입니다."+report("passed","Complete",done))
+    message("오프라인 점검 통과 · 한글 경로 저장·기종 실측·도안 이전 및 검수 차단 확인\n실제 API와 인쇄는 별도입니다."+report("passed","Complete",done))
     return 0
 
 
@@ -205,6 +208,9 @@ if __name__ == "__main__":
             sys.exit(run_check())
         if "--bench" in sys.argv:
             from barcode_label_automation.ai_bench_ui import run
+            run()
+        elif "--migration" in sys.argv:
+            from barcode_label_automation.ai_migration_ui import run
             run()
         elif "--field" in sys.argv or "--device" in sys.argv:
             from barcode_label_automation.ai_field_ui import run

@@ -79,7 +79,7 @@ def test_separation_and_offline_fallback(tmp_path):
     stage(SOURCE, out)
     assert not (out/"scripts").exists()
     package = out/"barcode_label_automation"
-    assert not any((package/(n+".py")).exists() for n in ("ai_connection","ai_bench","ai_field","ai_device"))
+    assert not any((package/(n+".py")).exists() for n in ("ai_connection","ai_bench","ai_field","ai_device","ai_migration"))
     host = (package/"label_designer_app.py").read_text(encoding="utf-8")
     assert "현재 도안 백업" in host and "백업에서 새 도안 복원" in host
     assert "시험본 사용 안내" in host and "매뉴얼을 찾을 수 없음" not in host

@@ -43,6 +43,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE previous,PWSTR args,int show) {
     if(!wcscmp(args,L"--device")) argv[argc++]=L"--device";
     if(!wcscmp(args,L"--bench")) argv[argc++]=L"--bench";
     if(!wcscmp(args,L"--relay")) argv[argc++]=L"--relay";
+    if(!wcscmp(args,L"--migration")) argv[argc++]=L"--migration";
     int rc=run(argc,argv);
     if(rc && rc!=3) return failure(L"시험본을 시작하지 못했습니다. R5_Check.cmd로 구성 요소를 확인하세요.");
     return rc;

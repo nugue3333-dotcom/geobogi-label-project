@@ -292,11 +292,43 @@ def photo_dialog(files):
     return check_photos(files, count)
 
 
+def check_migration(directory):
+    """Strict customer template migration gate (>=3 planned + software + serial resume + physical)."""
+    from barcode_label_automation.ai_migration import MIN_PLANNED, evaluate_plan
+    try:
+        plan, evals = evaluate_plan(directory)
+    except (ValueError, OSError):
+        print("migration_plan.json 형식 또는 슬롯 폴더 구성을 확인하세요.")
+        return 2
+    if plan.planned_count < MIN_PLANNED:
+        print(f"이전 검토 계획 도안 수는 최소 {MIN_PLANNED}건 이상이어야 합니다.")
+        return 2
+    registered = [ev for ev in evals if ev.has_template]
+    if not registered:
+        print("등록된 이전 도안이 없습니다.")
+        return 2
+    for ev in evals:
+        if ev.has_template or ev.slot <= plan.planned_count:
+            print(
+                f"{ev.slot:02d}  소프트웨어 {ev.software_reason}  "
+                f"번호대조 {ev.serial_status if ev.has_serial_rules else 'n/a'}  "
+                f"실물 {ev.physical_status}  최종 {ev.final_verdict}"
+            )
+    sw_ok = sum(ev.software_passed for ev in evals)
+    full_ok = sum(ev.fully_accepted for ev in evals)
+    print(f"검토 목표 {plan.planned_count}건 · 소프트웨어 적합 {sw_ok}건 · 번호·실물 확인 완료 {full_ok}건")
+    if any(ev.has_template and not ev.software_passed for ev in evals) or sw_ok < plan.planned_count:
+        return 2
+    return 0 if full_ok >= plan.planned_count else 1
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--synthetic", action="store_true", help="합성 라벨 30종 검사")
     group.add_argument("--field", type=Path, metavar="DIR", help="원본과 출력물 재스캔 이미지 30쌍 비교")
+    group.add_argument("--device", type=Path, metavar="DIR", help="기종별 30쌍 실물 측정·스캐너 대조")
+    group.add_argument("--migration", type=Path, metavar="DIR", help="고객 도안 이전·재열기·DB 재연결 대조")
     group.add_argument("--photo", nargs="*", type=Path, help="원본 사진 1장 또는 비교 사진 2장")
     parser.add_argument("--expected", type=int, help="라벨당 기준 개수")
     parser.add_argument("--dialog", action="store_true", help="사진·기준 개수 선택 창 표시")
@@ -305,7 +337,13 @@ def main():
         return photo_dialog(args.photo) if args.dialog else check_photos(args.photo, args.expected)
     if args.expected is not None or args.dialog:
         parser.error("--expected 또는 --dialog는 --photo와 함께 사용하세요.")
-    return check_synthetic() if args.synthetic else check_field(args.field)
+    if args.synthetic:
+        return check_synthetic()
+    if args.device is not None:
+        return check_device(args.device)
+    if args.migration is not None:
+        return check_migration(args.migration)
+    return check_field(args.field)
 
 
 if __name__ == "__main__":
