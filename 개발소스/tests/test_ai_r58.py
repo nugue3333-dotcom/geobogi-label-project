@@ -46,9 +46,9 @@ def _valid_profile(**overrides) -> dev.DeviceProfile:
 def test_r58_diagnostics_and_device_self_check(tmp_path, monkeypatch):
     monkeypatch.setattr(start_r5, "local_dir", lambda: tmp_path)
     start_r5.report("passed", "Complete", ["Field", "Device"])
-    record, = tmp_path.rglob("R58_*.json")
+    record, = tmp_path.rglob("R59_*.json")
     payload = json.loads(record.read_text(encoding="utf-8"))
-    assert payload["version"] == "5.8" and payload["passed"] == ["Field", "Device"]
+    assert payload["version"] == "5.9" and payload["passed"] == ["Field", "Device"]
 
     work_dir = tmp_path / "self_check"
     work_dir.mkdir()

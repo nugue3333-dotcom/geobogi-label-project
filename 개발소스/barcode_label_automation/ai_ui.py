@@ -48,7 +48,10 @@ def _prepare(app, original, label):
     points, choice = [], []
     prepared = None
     connection = app.__dict__.get("_gemini_session")
-    has_key = bool(connection) or bool(os.environ.get("GEMINI_API_KEY", "").strip())
+    from .ai_relay import Relay
+    relay_mode = getattr(type(app), "_relay_mode", False)
+    has_key = isinstance(connection, Relay) if relay_mode else (
+        bool(connection) or bool(os.environ.get("GEMINI_API_KEY", "").strip()))
 
     def update_buttons(*_):
         local.configure(state="normal" if prepared is not None else "disabled")
@@ -106,6 +109,9 @@ def _prepare(app, original, label):
     detail = ("외부 전송은 비식별 시험 자료에만 사용하세요. Google Gemini API에 위 이미지와 라벨 규격을 "
               "보냅니다. 비용이 발생할 수 있고 국외에서 처리될 수 있습니다. 고객 정보나 기밀이 있으면 로컬을 사용하세요."
               if has_key else "키가 없습니다. 로컬 OCR을 사용하거나 파일 → Gemini 연결 시험에서 키를 설정하세요.")
+    if relay_mode:
+        detail = (f"이 이미지와 규격을 {connection.host} 경유로 Google Gemini에 전송합니다. 국외 처리와 비용이 발생할 수 있습니다. 비식별 자료만 사용하세요."
+                  if has_key else "중계 이용 코드가 없습니다. 파일 → Gemini 연결 시험에서 코드를 입력하거나 로컬 OCR을 사용하세요.")
     ttk.Label(body, text=detail, wraplength=2*size-20, justify="left").grid(row=5, column=0, columnspan=2, sticky="w")
     ttk.Checkbutton(body, variable=consent, state="normal" if has_key else "disabled",
                     text="개인정보와 기밀이 없는 시험 자료이며 이 이미지의 외부 전송을 승인합니다.").grid(
@@ -236,6 +242,10 @@ def start_import(app):
         return
     image, approved = selection
     session = app.__dict__.get("_gemini_session") if approved else None
+    if approved and getattr(type(app), "_relay_mode", False):
+        from .ai_relay import Relay
+        if not isinstance(session, Relay):
+            approved, session = False, None
     base_dir = Path(app.base_dir)
 
     def local(im, sheet):

@@ -1,4 +1,4 @@
-"""Offline helpers for the ChaeumLAB R5.8 development copy."""
+"""Offline helpers for the ChaeumLAB R5.9 development copy."""
 from pathlib import Path
 from collections import Counter
 import sys
@@ -59,7 +59,7 @@ def verify():
         p = ROOT / name
         if not p.is_file() or sha(p) != h:
             changed.append(name)
-    print(f'Original R5.8 files: {len(manifest)}, changed/missing: {len(changed)}')
+    print(f'Original R5.9 files: {len(manifest)}, changed/missing: {len(changed)}')
     for name in changed:
         print('  ',name)
     print('This is a baseline comparison. Source edits are expected after starting development.')
@@ -120,13 +120,13 @@ def repro():
 def run_group(group):
     import pytest
     tests = {
-        'ai': [str(Path('tests')/name) for name in ('test_ai_connection_r5.py', 'test_ai_hri.py', 'test_ai_integration.py', 'test_ai_layout.py', 'test_ai_r52.py', 'test_ai_r54.py', 'test_ai_r55.py', 'test_ai_r56.py', 'test_ai_r57.py', 'test_ai_r58.py', 'test_ai_render.py', 'test_ai_repeated.py', 'test_ai_synthetic.py', 'test_ai_vision.py',)],
+        'ai': [str(Path('tests')/name) for name in ('test_ai_connection_r5.py', 'test_ai_hri.py', 'test_ai_integration.py', 'test_ai_layout.py', 'test_ai_r52.py', 'test_ai_r54.py', 'test_ai_r55.py', 'test_ai_r56.py', 'test_ai_r57.py', 'test_ai_r58.py', 'test_ai_bench.py', 'test_ai_r59.py', 'test_ai_render.py', 'test_ai_repeated.py', 'test_ai_synthetic.py', 'test_ai_vision.py',)],
         'designer':['tests/test_label_designer_app.py','-k',
             'ocr or recognition or normalize_template or async_ocr or design_template_import or design_template_coordinates or output_issues or multi_selection_group or design_template_analysis or design_template_barcode_label'],
         'manager':['tests/test_label_manager_app.py','-k',
             'quantity or dynamic or duplicate or selected or queue or readiness'],
-        'desktop':['tests/test_ai_r57.py','tests/test_ai_r58.py'],
-        'focus':['tests/test_ai_r58.py','tests/test_ai_r57.py','tests/test_ai_r56.py','tests/test_ai_r55.py','tests/test_ai_r54.py','tests/test_ai_hri.py','tests/test_ai_r52.py','tests/test_ai_connection_r5.py','tests/test_ai_vision.py','tests/test_ai_repeated.py']
+        'desktop':['tests/test_ai_r57.py','tests/test_ai_r58.py','tests/test_ai_bench.py','tests/test_ai_r59.py'],
+        'focus':['tests/test_ai_r59.py','tests/test_ai_bench.py','tests/test_ai_r58.py','tests/test_ai_r57.py','tests/test_ai_r56.py','tests/test_ai_r55.py','tests/test_ai_r54.py','tests/test_ai_hri.py','tests/test_ai_r52.py','tests/test_ai_connection_r5.py','tests/test_ai_vision.py','tests/test_ai_repeated.py']
     }
     require(tests[group], 'No tests found')
     return pytest.main(['-q','-p','no:cacheprovider','--tb=short','--disable-warnings',*tests[group]])
@@ -164,8 +164,8 @@ def package():
             compile(data,name,'exec')
         listing[name]=new
     OUT.mkdir(exist_ok=True)
-    path=OUT/('ChaeumLAB_R58_dev_'+datetime.now().strftime('%Y%m%d_%H%M%S')+'.zip')
-    root='ChaeumLAB_R58_dev/'
+    path=OUT/('ChaeumLAB_R59_dev_'+datetime.now().strftime('%Y%m%d_%H%M%S')+'.zip')
+    root='ChaeumLAB_R59_dev/'
     with ZipFile(path,'x',compression=ZIP_DEFLATED,compresslevel=5) as z:
         for name in listing:
             z.write(ROOT/name,root+name)
@@ -201,7 +201,7 @@ def main():
     if action in ('ai','manager','designer','focus'):
         return run_group(action)
     if action in ('verify','pack') and not PORTABLE:
-        print('This command needs the complete R5.8 portable test bundle.')
+        print('This command needs the complete R5.9 portable test bundle.')
         return 2
     if action=='verify':return verify()
     if action=='repro':return repro()

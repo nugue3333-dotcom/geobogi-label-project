@@ -1,0 +1,28 @@
+name: R5.9 Windows relay and printer checks
+on:
+  push:
+    branches: ["codex/chaeumlab-r5-9"]
+permissions:
+  contents: read
+jobs:
+  field:
+    runs-on: windows-2022
+    timeout-minutes: 12
+    env:
+      PYTHONUTF8: "1"
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: 개발소스
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          architecture: x64
+      - name: Install test dependencies
+        run: python -m pip install -r requirements.txt
+      - name: Verify relay limits, printer fixtures, device checks and Tk
+        run: python -I -B -X utf8 developer/dev.py desktop

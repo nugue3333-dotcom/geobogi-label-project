@@ -17,9 +17,9 @@ from scripts import check_ai_samples as checks
 def test_fresh_diagnostics_version(tmp_path, monkeypatch):
     monkeypatch.setattr(start_r5, "local_dir", lambda: tmp_path)
     start_r5.report("passed", "Complete", ["Field"])
-    record, = tmp_path.rglob("R58_*.json")
+    record, = tmp_path.rglob("R59_*.json")
     result = json.loads(record.read_text())
-    assert result["version"] == "5.8" and result["passed"] == ["Field"]
+    assert result["version"] == "5.9" and result["passed"] == ["Field"]
 
 
 def test_self_check_and_cleanup(tmp_path):

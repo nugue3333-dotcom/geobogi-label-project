@@ -1,4 +1,4 @@
-"""R5.8 private field & device measurement workbench. No API, discovery or printing."""
+"""R5.9 private field & device measurement workbench. No API, discovery or printing."""
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
@@ -22,7 +22,7 @@ class Workbench:
         self.profile = None
         self.evaluations = []
         self.busy = False
-        root.title("채움LAB R5.8   ·   실물 라벨 사진 대조 및 기종별 실측")
+        root.title("채움LAB R5.9   ·   실물 라벨 사진 대조 및 기종별 실측")
         area = ttk.Frame(root, padding=14)
         area.pack(fill="both", expand=True)
         head = ttk.Frame(area)
@@ -298,7 +298,7 @@ class Workbench:
         if not self.rows:
             return
         name = filedialog.asksaveasfilename(parent=self.root, defaultextension=".csv",
-                                             initialfile=datetime.now().strftime("R58_%Y%m%d_%H%M%S.csv"),
+                                             initialfile=datetime.now().strftime("R59_%Y%m%d_%H%M%S.csv"),
                                              filetypes=[("CSV", "*.csv")])
         if name:
             try:
@@ -318,7 +318,7 @@ class Workbench:
         name = filedialog.asksaveasfilename(
             parent=self.root,
             defaultextension=".md",
-            initialfile=datetime.now().strftime("R58_DeviceRecord_%Y%m%d_%H%M%S.md"),
+            initialfile=datetime.now().strftime("R59_DeviceRecord_%Y%m%d_%H%M%S.md"),
             filetypes=[("Markdown", "*.md")],
         )
         if name:

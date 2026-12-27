@@ -490,7 +490,7 @@ def write_acceptance_markdown(
     device_ok = sum(1 for e in evaluations if e.accepted)
 
     lines = [
-        "# 기종별 실물 라벨 실측 기록 (R5.8 내부 검수용)",
+        "# 기종별 실물 라벨 실측 기록 (R5.9 내부 검수용)",
         "",
         "**주의: 본 문서는 내부 기종별 실측 기록이며 공개 호환성 승인이나 인증 결과가 아닙니다.**",
         "**현재 공개 승인 모델은 없습니다 (`docs/PRODUCT_PACKAGES.md` 기준).**",

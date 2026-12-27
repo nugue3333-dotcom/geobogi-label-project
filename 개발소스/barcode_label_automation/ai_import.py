@@ -17,6 +17,7 @@ from . import ai_gemini as gemini
 from .ai_vision import reconcile
 from . import ai_geometry as geometry
 from . import ai_hri
+from .ai_relay import Relay
 
 SYMBOLS = ("qr", "barcode")
 WORDS = ("text", "field", "multiline_text")
@@ -174,8 +175,11 @@ def analyze(image, label, *, allow_cloud=False, local_ocr=None, mock_response=No
             if connection is None:
                 raw = gemini.call_gemini(image, w, h, approved=True)
             else:
-                raw = gemini.call_gemini(image, w, h, approved=True, api_key=connection.key,
-                                         model_id=connection.model, single_request=True)
+                if isinstance(connection, Relay):
+                    raw = connection.analyze(image, w, h, approved=True)
+                else:
+                    raw = gemini.call_gemini(image, w, h, approved=True, api_key=connection.key,
+                                             model_id=connection.model, single_request=True)
                 if (raw.get("version") != 1 or raw["label"]["width_mm"] != w
                         or raw["label"]["height_mm"] != h):
                     raise ValueError("AI 응답의 규격을 확인하세요.")
