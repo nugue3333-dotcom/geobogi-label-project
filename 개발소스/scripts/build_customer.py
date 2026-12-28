@@ -15,40 +15,41 @@ from stage_customer import stage, splice
 SOURCE = Path(__file__).resolve().parents[1]
 
 
-def launchers(target):
+def launchers(target, *, operator=False):
+    version = "6.6" if operator else "6.4"
+    edition = "Operator" if operator else "RC1"
+    title = f"R{version} {edition}"
     src = SOURCE/"developer/winbuild"
     zig = [os.environ["ZIG"]] if "ZIG" in os.environ else [sys.executable, "-m", "ziglang"]
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
         shutil.copyfile(src/"brand.ico", work/"brand.ico")
-        manifest = (src/"r5.manifest").read_text(encoding="utf-8").replace("5.9", "6.4").replace("LabelPilot", "DesignerRC1")
+        manifest = (src/"r5.manifest").read_text(encoding="utf-8").replace("5.9", version).replace("LabelPilot", "Designer"+edition)
         (work/"r5.manifest").write_text(manifest, encoding="utf-8")
-        launcher = (src/"launcher.c").read_text(encoding="utf-8").replace("start_r5.py", "customer_setup.py").replace("R5.9", "R6.4 RC1")
+        launcher = (src/"launcher.c").read_text(encoding="utf-8").replace("start_r5.py", "customer_setup.py").replace("R5.9", title)
         launcher = splice(launcher, '    if(!wcscmp(args,L"--check"))', "    return rc;", '''    if(!wcscmp(args,L"--self-test")) argv[argc++]=L"--self-test";
     else if(*args) return 2;
     int rc=run(argc,argv);
-    if(rc && rc!=3 && argc==6) return failure(L"R6.4 RC1 실행 파일을 확인하세요.");
-''')
+    if(rc && rc!=3 && argc==6) return failure(L"RELEASE_TITLE 실행 파일을 확인하세요.");
+''').replace('RELEASE_TITLE', title)
         if "customer_setup.py" not in launcher or "--gemini" in launcher:
             raise ValueError("Unexpected launcher")
         (work/"launcher.c").write_text(launcher, encoding="utf-8")
         for name, description in ((EXE, "Designer"), ("Setup.exe", "Setup")):
-            rc = (src/"launcher.rc").read_text(encoding="utf-8").replace("5,9,0,0","6,4,0,1").replace(
-                "5.9.0.0", "6.4.0.1").replace("5.9", "6.4").replace("Label Designer - R6.4 Internal Test",
-                description+" - R6.4 RC1").replace("ChaeumLAB_R5_9.exe", name)
+            rc = (src/"launcher.rc").read_text(encoding="utf-8").replace("5,9,0,0", version.replace(".", ",")+",0,1").replace(
+                "5.9.0.0", version+".0.1").replace("5.9", version).replace(f"Label Designer - R{version} Internal Test",
+                description+" - "+title).replace("ChaeumLAB_R5_9.exe", name)
             (work/"launcher.rc").write_text(rc, encoding="utf-8")
             subprocess.run([*zig, "rc", "/fo", "launcher.res", "--", "launcher.rc"], cwd=work, check=True)
             subprocess.run([*zig, "cc", "-target", "x86_64-windows-gnu", "-municode", "-Wl,--subsystem,windows",
                             "-O2", "-s", "launcher.c", "launcher.res", "-o", str(target/name)], cwd=work, check=True)
 
 
-def build(pilot, target):
+def copy_runtime(pilot, target):
     expected = {}
     for row in (pilot/"developer/SHA256SUMS.txt").read_text(encoding="utf-8").splitlines():
         digest, name = row.split("  ", 1)
         expected[name] = digest
-    target.mkdir(parents=True, exist_ok=False)
-    stage(SOURCE, target/"app")
     package = "barcode_label_automation"
     for name in ("runtime", "assets", "tools", "licenses", "app/"+package+"/resources", "app/"+package+"/vendor/zint"):
         for file in (pilot/name).rglob("*"):
@@ -62,6 +63,12 @@ def build(pilot, target):
         for file in expected:
             if file.startswith(name+"/") and not (target/file).is_file():
                 raise FileNotFoundError(file)
+
+
+def build(pilot, target):
+    target.mkdir(parents=True, exist_ok=False)
+    stage(SOURCE, target/"app")
+    copy_runtime(pilot, target)
     launchers(target)
     manifest = inventory(target, source=True)
     (target/INDEX).write_text(json.dumps(manifest, sort_keys=True, indent=2), encoding="utf-8")

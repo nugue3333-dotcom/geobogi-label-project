@@ -171,13 +171,19 @@ def test_migrate_new_and_legacy(tmp_path, extension):
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows x64 Tk and native launchers")
-def test_native_launch_install_remove(tmp_path, monkeypatch):
+@pytest.mark.parametrize("operator", [False, True])
+def test_native_launch_install_remove(tmp_path, monkeypatch, operator):
     # Use the runner's Python 3.12 and Tcl in place of the private offline redistributable.
     monkeypatch.syspath_prepend(str(SOURCE/"scripts"))
     from build_customer import launchers
     source = tmp_path/"source"
     source.mkdir()
-    stage(SOURCE, source/"app")
+    if operator:
+        from build_operator import INDEX, stage_operator
+        monkeypatch.setattr(installer, "INDEX", INDEX)
+        stage_operator(SOURCE, source/"app")
+    else:
+        stage(SOURCE, source/"app")
     for name in ("tools","licenses","assets"):
         (source/name).mkdir()
         (source/name/"fixture.txt").write_bytes(b"CI")
@@ -196,7 +202,7 @@ def test_native_launch_install_remove(tmp_path, monkeypatch):
             shutil.copyfile(file,dest)
     paths = ["../app",str(prefix/"Lib"),str(prefix/"DLLs"),str(prefix/"Lib/site-packages"),"import site"]
     (runtime/"python312._pth").write_text("\n".join(paths)+"\n",encoding="utf-8")
-    launchers(source)
+    launchers(source, operator=operator)
     (source/installer.INDEX).write_text(json.dumps(installer.inventory(source,source=True)),encoding="utf8")
     dest = tmp_path/"한글 설치"/"RC1"
     assert installer.install(source, dest)

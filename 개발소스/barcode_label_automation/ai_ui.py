@@ -49,9 +49,13 @@ def _prepare(app, original, label):
     prepared = None
     connection = app.__dict__.get("_gemini_session")
     from .ai_relay import Relay
+    configure_photo = getattr(type(app), "_configure_photo_ai", None)
     relay_mode = getattr(type(app), "_relay_mode", False)
     has_key = isinstance(connection, Relay) if relay_mode else (
         bool(connection) or bool(os.environ.get("GEMINI_API_KEY", "").strip()))
+
+    if configure_photo:
+        has_key = connection is not None
 
     def update_buttons(*_):
         local.configure(state="normal" if prepared is not None else "disabled")
@@ -112,10 +116,11 @@ def _prepare(app, original, label):
     if relay_mode:
         detail = (f"이 이미지와 규격을 {connection.host} 경유로 Google Gemini에 전송합니다. 국외 처리와 비용이 발생할 수 있습니다. 비식별 자료만 사용하세요."
                   if has_key else "중계 이용 코드가 없습니다. 파일 → Gemini 연결 시험에서 코드를 입력하거나 로컬 OCR을 사용하세요.")
-    ttk.Label(body, text=detail, wraplength=2*size-20, justify="left").grid(row=5, column=0, columnspan=2, sticky="w")
-    ttk.Checkbutton(body, variable=consent, state="normal" if has_key else "disabled",
-                    text="개인정보와 기밀이 없는 시험 자료이며 이 이미지의 외부 전송을 승인합니다.").grid(
-                        row=6, column=0, columnspan=2, sticky="w", pady=9)
+    detail_label = ttk.Label(body, text=detail, wraplength=2*size-20, justify="left")
+    detail_label.grid(row=5, column=0, columnspan=2, sticky="w")
+    approval = ttk.Checkbutton(body, variable=consent, state="normal" if has_key else "disabled",
+                    text="개인정보와 기밀이 없는 시험 자료이며 이 이미지의 외부 전송을 승인합니다.")
+    approval.grid(row=6, column=0, columnspan=2, sticky="w", pady=9)
     buttons = ttk.Frame(body)
     buttons.grid(row=7, column=0, columnspan=2, sticky="ew", pady=(4, 0))
     ttk.Button(buttons, text="취소", command=dialog.destroy).pack(side="left")
@@ -123,6 +128,27 @@ def _prepare(app, original, label):
     cloud.pack(side="right")
     local = ttk.Button(buttons, text="무료 · 로컬 OCR", command=lambda: choose(False))
     local.pack(side="right", padx=8)
+    if configure_photo:
+        def sync_session():
+            nonlocal has_key
+            has_key = app.__dict__.get("_gemini_session") is not None
+            consent.set(False)
+            approval.configure(state="normal" if has_key else "disabled")
+            connect.configure(text="연결 관리" if has_key else "Gemini 키 연결")
+            detail_label.configure(text=(
+                "Gemini 연결됨 · 아래 전송 동의 후 AI 변환을 누르세요. 사진과 규격은 Google로 전송되며 국외 처리 및 비용이 발생할 수 있습니다."
+                if has_key else "AI 변환은 ‘Gemini 키 연결’ 후 전송에 동의하면 사용할 수 있습니다. 무료 로컬 OCR은 바로 이용할 수 있습니다."))
+            update_buttons()
+
+        def reconnect():
+            configure_photo(app, dialog)
+            if dialog.winfo_exists():
+                sync_session()
+
+        connect = ttk.Button(buttons, command=reconnect)
+        connect.pack(side="left", padx=8)
+        cloud.configure(text="AI 변환")
+        sync_session()
     consent.trace_add("write", update_buttons)
     refresh("auto")
     dialog.bind("<Escape>", lambda e: dialog.destroy())

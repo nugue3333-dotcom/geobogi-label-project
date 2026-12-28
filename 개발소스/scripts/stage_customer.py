@@ -72,7 +72,8 @@ def customer_module(name, text):
                 raise ValueError("AI 응답 규격을 확인하세요.")
 ''')
     elif name == "ai_ui":
-        text = splice(text, '    relay_mode = ', '    def update_buttons(', '    has_key = isinstance(connection, Relay)\n\n')
+        text = splice(text, '    if configure_photo:\n        def sync_session():', '    consent.trace_add(')
+        text = splice(text, '    configure_photo = ', '    def update_buttons(', '    has_key = isinstance(connection, Relay)\n\n')
         text = splice(text, '    detail = ("외부 전송은', 'detail = (f"이 이미지와 규격을', '    ')
         text = text.replace("Gemini 연결 시험", "AI 이용 코드")
         text = text.replace("중계 이용 코드가 없습니다. 파일 → AI 이용 코드에서 코드를 입력하거나 로컬 OCR을 사용하세요.",
