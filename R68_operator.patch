@@ -1,0 +1,216 @@
+--- a/app/customer_setup.py
++++ b/app/customer_setup.py
+@@ -1,2 +1,2 @@
+-"""R6.7 Operator designer and per-user installer. No system registration or automatic printing."""
++"""R6.8 Operator designer and per-user installer. No system registration or automatic printing."""
+ import ctypes
+@@ -13,3 +13,3 @@
+ EXE = "ChaeumLAB_Designer.exe"
+-INDEX = "R67_files.json"
++INDEX = "R68_files.json"
+ FOLDERS = ("app", "assets", "runtime", "licenses", "tools")
+@@ -71,3 +71,3 @@
+     target.parent.mkdir(parents=True, exist_ok=True)
+-    with tempfile.TemporaryDirectory(prefix="R67_", dir=target.parent) as work:
++    with tempfile.TemporaryDirectory(prefix="R68_", dir=target.parent) as work:
+         stage = Path(work)/"stage"
+@@ -114,3 +114,3 @@
+ $ErrorActionPreference='Stop'
+-$file=Join-Path ([Environment]::GetFolderPath('Programs')) 'ChaeumLAB R6.7 Operator.lnk'
++$file=Join-Path ([Environment]::GetFolderPath('Programs')) 'ChaeumLAB R6.8 Operator.lnk'
+ $link=(New-Object -ComObject WScript.Shell).CreateShortcut($file)
+@@ -140,6 +140,6 @@
+     from tkinter import messagebox
+-    target = local/"Programs/ChaeumLAB/Designer-R67-Operator"
++    target = local/"Programs/ChaeumLAB/Designer-R68-Operator"
+     window = tk.Tk()
+     window.withdraw()
+-    title = "채움LAB 라벨디자이너 R6.7 Operator"
++    title = "채움LAB 라벨디자이너 R6.8 Operator"
+     try:
+@@ -156,3 +156,3 @@
+         elif not messagebox.askokcancel(title, "현재 Windows 계정에 시험본을 설치합니다.\n"+str(target)+
+-                                       "\n\n사진 창에서 Gemini 키를 연결하세요. 운영자 전용입니다. 이전 버전과 별도로 설치됩니다.\n설치 파일 확인과 복사에 잠시 시간이 걸립니다.", parent=window):
++                                       "\n\n무료 · 로컬 OCR R6.8을 선택하세요. 운영자 전용입니다. 이전 버전과 별도로 설치됩니다.\n설치 파일 확인과 복사에 잠시 시간이 걸립니다.", parent=window):
+             return
+@@ -173,3 +173,3 @@
+     register_bundled_font(install_dir=ROOT)
+-    folder = local/"ChaeumLAB/Designer-R67-Operator"
++    folder = local/"ChaeumLAB/Designer-R68-Operator"
+     (folder/"templates").mkdir(parents=True, exist_ok=True)
+@@ -181,3 +181,3 @@
+                                 register_file_association=False)
+-    app.status_var.set("R6.7 Operator   |   파일 → AI 사진 도안 변환   |   사진 창에서 Gemini 키를 연결하세요. 운영자 전용입니다.")
++    app.status_var.set("R6.8 Operator   |   파일 → AI 사진 도안 변환   |   무료 · 로컬 OCR R6.8을 선택하세요. 운영자 전용입니다.")
+     if smoke:
+@@ -196,3 +196,3 @@
+         if "--self-test" in sys.argv:
+-            with tempfile.TemporaryDirectory(prefix="R67_") as folder:
++            with tempfile.TemporaryDirectory(prefix="R68_") as folder:
+                 designer(Path(folder), True)
+@@ -209,3 +209,3 @@
+                 "\n디자이너를 닫고 새 폴더에 전체 압축을 푼 뒤 다시 실행하세요. 설치 폴더의 추가·변경 파일도 확인하세요.",
+-                "채움LAB R6.7 Operator", 0x10)
++                "채움LAB R6.8 Operator", 0x10)
+         sys.exit(3)
+--- a/app/barcode_label_automation/ai_ui.py
++++ b/app/barcode_label_automation/ai_ui.py
+@@ -130,3 +130,3 @@
+     cloud.pack(side="right")
+-    local = ttk.Button(buttons, text="무료 · 로컬 OCR", command=lambda: choose(False))
++    local = ttk.Button(buttons, text="무료 · 로컬 OCR R6.8", command=lambda: choose(False))
+     local.pack(side="right", padx=8)
+@@ -316,2 +316,5 @@
+                 return
++            from .table_retry import review
++            if not review(app,image,draft.elements):
++                return
+             draft.elements = [host._normalize_element(e) for e in draft.elements]
+--- a/app/barcode_label_automation/operator_table.py
++++ b/app/barcode_label_automation/operator_table.py
+@@ -294,2 +294,19 @@
+     source=("Gemini + 로컬 OCR" if filled else "Gemini") if used else "로컬 OCR"
+-    return render(grid,image,label,values,uncertain),notes,source
++    items = render(grid,image,label,values,uncertain)
++    if not allow_cloud:
++        from .table_retry import retry
++        count = 0
++        words = (e for e in items if e["type"] in ("text","multiline_text"))
++        for cell in grid.cells:
++            if cell.name not in values:
++                continue
++            e = next(words)
++            if not cell.name.startswith("r"):
++                continue
++            other = retry(image,cell,e["text"],base_dir)
++            if other and other != e["text"]:
++                e["_retry"] = (cell.name,cell.box,other)
++                e["ai_low_confidence"] = True
++                count += 1
++        notes.insert(0,f"R6.8 · 확대 재판독 차이 {count}칸 · 일치한 칸도 확인하세요.")
++    return items,notes,source
+--- a/app/barcode_label_automation/label_designer_app.py
++++ b/app/barcode_label_automation/label_designer_app.py
+@@ -1488,2 +1488,3 @@
+     timeout_seconds: int = 12,
++    prepared_input: bool = False,
+ ) -> tuple[str, tuple[int, int]] | None:
+@@ -1494,3 +1495,3 @@
+     language = _tesseract_language(tessdata_dir)
+-    prepared = _prepare_ocr_image(image)
++    prepared = image if prepared_input else _prepare_ocr_image(image)
+     try:
+--- /dev/null
++++ b/app/barcode_label_automation/table_retry.py
+@@ -0,0 +1,111 @@
++"""On-device second pass for ruled tables. No automatic substitutions."""
++import re
++import string
++import numpy as np
++from PIL import Image, ImageOps
++from .operator_table import clean
++
++
++def retry(image, cell, text, base):
++    from . import label_designer_app as host
++    gray = image.crop(cell.box).convert("L")
++    mask = np.asarray(gray) < 165
++    for i, j in ((0,1),(-1,-2)):
++        if mask[i].sum() <= 5 and not mask[j].any():
++            mask[i] = False
++    rows = np.flatnonzero(mask.any(axis=1))
++    if not rows.size:
++        return ""
++    bands = np.split(rows, np.where(np.diff(rows)>2)[0]+1)
++    block = len(bands)!=cell.lines or any(len(b)<4 for b in bands)
++    lang = host._OCR_LANGUAGE.get()
++    if lang not in ("kor+eng","eng"):
++        return ""
++    allowed = ""
++    if re.fullmatch("[0-9]+",text):
++        lang,allowed = "eng",string.digits
++    elif re.fullmatch(r"[가-힣\s]+",text):
++        lang = "kor"
++    elif text.isascii() and re.search("[A-Za-z]",text):
++        lang = "eng"
++        chars = string.ascii_letters+string.digits+" ,./()+#&-_:"
++        if re.search("[0-9]",text) and set(text)<=set(chars+"\n$|"):
++            allowed = chars
++    result = []
++    for band in ([rows] if block else bands):
++        cols = np.flatnonzero(mask[band].any(axis=0))
++        piece = gray.crop(tuple(map(int,(cols[0],band[0],cols[-1]+1,band[-1]+1))))
++        piece = ImageOps.expand(piece.resize((piece.width*2,piece.height*2),Image.Resampling.LANCZOS),14,255)
++        args = ["--psm","6" if block else "7"]
++        if allowed:
++            args.extend(["-c","tessedit_char_whitelist="+allowed])
++        token = host._OCR_LANGUAGE.set(lang)
++        try:
++            raw = host._run_tesseract_stdout(piece,base_dir=base,args=args,timeout_seconds=6,prepared_input=True)
++        finally:
++            host._OCR_LANGUAGE.reset(token)
++        line = clean(raw[0]) if raw else ""
++        if not line:
++            return ""
++        result.append(line)
++    return clean("\n".join(result))
++
++
++def review(app,image,items):
++    import tkinter as tk
++    from tkinter import ttk
++    from PIL import ImageTk
++    rows = [(e,e.pop('_retry')) for e in items if '_retry' in e]
++    if not rows:
++        return True
++    win = tk.Toplevel(app)
++    win.title("R6.8 로컬 OCR · 서로 다른 결과 검수")
++    win.transient(app)
++    index = 0
++    done = False
++    heading = ttk.Label(win,padding=10)
++    heading.pack()
++    preview = ttk.Label(win)
++    preview.pack()
++    body = ttk.Frame(win,padding=10)
++    body.pack()
++    boxes = []
++    for col,title in enumerate(("A   기존 OCR","B   확대 재판독")):
++        ttk.Label(body,text=title).grid(row=0,column=col)
++        box=tk.Text(body,width=36,height=7,wrap="char",font=("Malgun Gothic",11))
++        box.grid(row=1,column=col,padx=4,pady=6)
++        boxes.append(box)
++    def show():
++        e,(name,rect,value)=rows[index]
++        heading.configure(text=f"{index+1} / {len(rows)}     {name}  (r행 c열)     원본과 대조하세요. 숫자·기호와 줄바꿈 확인")
++        pic=image.crop(rect)
++        scale=min(3,720/pic.width,160/pic.height)
++        preview.photo=ImageTk.PhotoImage(pic.resize((max(1,int(pic.width*scale)),max(1,int(pic.height*scale))),Image.Resampling.LANCZOS),master=win)
++        preview.configure(image=preview.photo)
++        for box,s in zip(boxes,(e['text'],value)):
++            box.configure(state="normal")
++            box.delete("1.0","end")
++            box.insert("1.0",s)
++            box.configure(state="disabled")
++    def finish():
++        nonlocal done
++        done=True
++        win.destroy()
++    def choose(second):
++        nonlocal index
++        e,(_,_,value)=rows[index]
++        if second:
++            e.update(text=value,type="multiline_text" if "\n" in value else "text",review_confirmed=False)
++        index+=1
++        if index==len(rows):
++            finish()
++        else:
++            show()
++    for i,t in enumerate(("A 유지","B 사용")):
++        ttk.Button(body,text=t,command=lambda i=i:choose(i)).grid(row=2,column=i)
++    ttk.Button(win,text="남은 칸은 A 유지하고 미리보기",command=finish).pack(pady=6)
++    ttk.Button(win,text="변환 취소",command=win.destroy).pack(pady=6)
++    show()
++    win.grab_set()
++    app.wait_window(win)
++    return done
