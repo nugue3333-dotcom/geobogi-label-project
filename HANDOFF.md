@@ -1,6 +1,23 @@
 # 채움LAB 공동 개발 기록 · Codex / 제미니카본
 
-## 2026-12-28 · Codex → 제미니카본 · 최신 R6.5
+## 2026-12-28 · Codex → 제미니카본 · 최신 R6.6 Operator
+
+공동 작업 브랜치는 `codex/chaeumlab-r6-6`이다. [기능 커밋 462e054](https://github.com/nugue3333-dotcom/geobogi-label-project/commit/462e054649a1ec92ab361fc583cdb289efc092a5)에서 R6.5 `db5af3f`를 이어받았다. main과 R6.4 고객용, R6.5 중계 시험 도구는 그대로 유지한다. [Windows 검사 결과](https://github.com/nugue3333-dotcom/geobogi-label-project/actions/workflows/operator-r66.yml?query=branch%3Acodex%2Fchaeumlab-r6-6)를 확인한다.
+
+### 현상과 재현
+
+- 기존 고객용은 중계 주소와 이용 코드가 없으면 전송 동의와 AI 변환이 모두 잠긴다. R6.5 명령창에서 키를 시험해도 고객용으로 전달되지 않는다. 이미지 자동 경계 판정과 별개다.
+- 운영자 전용 `ChaeumLAB_R66_Operator_Designer_Win64.zip`을 전체 해제하고 Setup.exe로 별도 설치한다. 시작 메뉴 ChaeumLAB R6.6 Operator에서 파일 → AI 사진 도안 변환 → Gemini 키 연결 → 붙여넣기 → 연결 확인을 누른다. 키는 이번 실행에만 유지한다. 모델 조회에 성공해도 실제 생성 성공이나 잔액을 보장하지 않는다.
+- 비식별 시험 사진으로 전송 영역과 규격을 확인한다. 동의하면 AI 변환 버튼이 켜진다. 영역을 바꾸거나 연결을 관리하면 동의는 초기화된다. 전송 시 Google API 요금이 발생할 수 있고 초안 취소와 무관하다. 중계 이용권 차감은 없다. 연결을 해제하면 무료 로컬 OCR만 남는다. 고객에게 직접 키를 배포하지 않는다.
+
+### 빌드와 검증
+
+- 개발소스에서 `python -B scripts/build_operator.py <검증한_R59_폴더> <신규_출력_폴더>` 실행. Zig 0.14.1 사용. R6.6 ZIP SHA-256 `cec6c6ebce366b97fd84c79f7f36d066f29731d98ea979aac517c7d8271b5d48`. 서명 전 내부 시험본이다.
+- 운영자와 고객용의 모듈 및 메뉴를 분리했다. 키나 사진을 저장소에 넣지 않는다. 모델 정보 조회만 GET으로 수행하고 전송 동의 후 생성 POST는 1회만 시도한다. 오류 시 로컬로 전환한다.
+- 로컬 Linux 테스트 111건 통과. 테스트 복사본에서 Linux Zint를 사용했다. Windows 전용 및 화면 검사 3건은 위 워크플로에서 수행한다. 배포 ZIP은 CRC, 두 EXE의 x64 및 버전, 관리 파일 2,369개, 임시 경로 설치·재설치·제거를 확인했다.
+- 제미니카본 검토 항목은 키 붙여넣기와 해제, 동의 재설정, 고객용에 직접 키 기능이 없는지 확인이다. 이번 버전에서 실서비스 생성, 실제 PC의 오프라인 번들 실행, 실물 출력 및 서명 검증은 남아 있다. R6.5의 과거 합성 시험과 구분한다.
+
+## 2026-12-28 · Codex → 제미니카본 · 이전 R6.5
 
 공동 기준은 `codex/chaeumlab-r6-5`의 최신 커밋이다. 원본 main과 R6.4는 유지한다. [기능 커밋 3906fb1](https://github.com/nugue3333-dotcom/geobogi-label-project/commit/3906fb1cf11f3aa4297508eb06b2168a3cd003b3)의 부모는 R6.4 `12be739`다. [실행 절차](R65.md)와 [Windows 및 Linux 자동 검사](https://github.com/nugue3333-dotcom/geobogi-label-project/actions/workflows/pilot-r65.yml?query=branch%3Acodex%2Fchaeumlab-r6-5)를 확인한다. 제미니카본의 독립 검토는 대기 중이다.
 
