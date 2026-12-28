@@ -105,7 +105,6 @@ FORBIDDEN_OCR_RUNTIME_FILES = (
     "text2image.exe",
     "unicharset_extractor.exe",
     "wordlist2dawg.exe",
-    "tessdata/osd.traineddata",
 )
 FORBIDDEN_OCR_RUNTIME_SUFFIXES = {".html", ".jar"}
 
@@ -471,6 +470,18 @@ def _check_ocr_runtime_hygiene(install_dir: Path) -> CheckResult:
     if not ocr_dir.exists():
         return CheckResult("OCR 런타임 정리", True, "OCR 런타임 폴더 없음")
     problems: list[str] = []
+    # Old customer packages have no OSD. Accept only the pinned artifact in new ones.
+    osd = ocr_dir / "tessdata/osd.traineddata"
+    if osd.is_file():
+        try:
+            size = osd.stat().st_size
+            valid = size == 10562727 and hashlib.sha1(
+                f"blob {size}\0".encode() + osd.read_bytes(), usedforsecurity=False
+            ).hexdigest() == "527457ca8f8fe1fda7c2f88bce3c0e4be12be9d0"
+        except OSError:
+            valid = False
+        if not valid:
+            problems.append("tessdata/osd.traineddata")
     for relative in FORBIDDEN_OCR_RUNTIME_FILES:
         if (ocr_dir / relative).exists():
             problems.append(relative)
@@ -482,7 +493,7 @@ def _check_ocr_runtime_hygiene(install_dir: Path) -> CheckResult:
         return CheckResult(
             "OCR 런타임 정리",
             False,
-            "고객 런타임에 불필요한 OCR 훈련/문서 파일이 포함되어 있습니다: " + ", ".join(problems[:5]) + extra,
+            "OCR 데이터가 손상되었거나 불필요한 훈련/문서 파일이 있습니다: " + ", ".join(problems[:5]) + extra,
         )
     return CheckResult("OCR 런타임 정리", True, "고객 런타임 파일만 포함")
 

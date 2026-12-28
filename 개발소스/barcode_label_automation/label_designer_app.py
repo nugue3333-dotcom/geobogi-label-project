@@ -65,6 +65,7 @@ from .font_assets import APP_FONT_FAMILY, bundled_font_path, font_asset_candidat
 from .ui_window import set_initial_window_size
 from .designer_icons import designer_icon
 from .dialog_body import scrolling_body
+from . import ocr_layout
 from .ocr_review import ReviewPicture, ambiguous_words, normalized_region, review_state, second_reading
 from .ui_style import DIALOG_BG, build_suite_menu_bar, classic_dialog_window, configure_suite_style
 from .label_file_types import (
@@ -801,6 +802,8 @@ def normalize_template(template: dict[str, object]) -> dict[str, object]:
     height_mm = _normalize_label_mm(label.get("height_mm", DEFAULT_LABEL_HEIGHT_MM), DEFAULT_LABEL_HEIGHT_MM)  # type: ignore[union-attr]
     elements = template.get("elements") if isinstance(template.get("elements"), list) else []
     normalized = default_template(width_mm, height_mm)
+    if label.get("ocr_preference") in (*OCR_LANGUAGE_OPTIONS.values(), "auto"):
+        normalized["label"]["ocr_preference"] = label["ocr_preference"]
     if "print_orientation" in label:
         orientation = str(label["print_orientation"])
         if orientation not in ORIENTATIONS:
@@ -901,6 +904,11 @@ def _normalize_element(element: dict[str, object]) -> dict[str, object]:
         region = normalized_region(element.get("ocr_source_region"))
         if region and element.get("review_source") == "ocr_estimate":
             normalized["ocr_source_region"] = region
+        candidate = element.get("region_candidate")
+        if (isinstance(candidate, (list, tuple)) and len(candidate) == 2
+                and candidate[0] in OCR_LANGUAGE_OPTIONS.values()
+                and isinstance(candidate[1], str) and len(candidate[1]) <= 1024):
+            normalized["region_candidate"] = tuple(candidate)
         if element.get("ocr_language") in OCR_LANGUAGE_OPTIONS.values():
             normalized["ocr_language"] = element["ocr_language"]
         if (element_type in TEXT_ELEMENT_TYPES and element.get("review_source") == "ocr_estimate"
@@ -953,6 +961,7 @@ def _normalize_element(element: dict[str, object]) -> dict[str, object]:
             normalized["source_path"] = str(element.get("source_path"))
         if "analysis_applied" in element:
             normalized["analysis_applied"] = bool(element.get("analysis_applied", False))
+    ocr_layout.restore_review(element, normalized)
     return normalized
 
 
@@ -1515,11 +1524,9 @@ def _tesseract_data_dir(tesseract_exe: Path, base_dir: Path | None = None) -> Pa
 DEFAULT_OCR_LABEL = "한국어"
 DEFAULT_OCR_LANGUAGE = "kor+eng"
 _OCR_LANGUAGE = ContextVar("designer_ocr_language", default=DEFAULT_OCR_LANGUAGE)
-OCR_LANGUAGE_OPTIONS = {
-    DEFAULT_OCR_LABEL: DEFAULT_OCR_LANGUAGE,
-    "영어": "eng", "러시아어": "rus", "러시아어 + 영어": "eng+rus",
-    "일본어": "jpn", "중국어 (간체)": "chi_sim", "중국어 (번체)": "chi_tra",
-}
+from . import multilingual as ml
+from . import ocr_rules
+OCR_LANGUAGE_OPTIONS = ml.LANGUAGES
 _OCR_CJK_FONTS = {
     "jpn": "Noto Sans CJK JP", "chi_sim": "Noto Sans CJK SC", "chi_tra": "Noto Sans CJK TC",
 }
@@ -1531,7 +1538,7 @@ def _has_cjk(text: str) -> bool:
 
 def _prefer_ocr_text() -> bool:
     language = _OCR_LANGUAGE.get()
-    return "rus" in language.split("+") or language in _OCR_CJK_FONTS
+    return language not in ("kor+eng", "eng")
 
 
 def _has_cyrillic(text: str) -> bool:
@@ -1582,13 +1589,14 @@ def _run_tesseract_stdout(
     base_dir: Path | None,
     args: list[str],
     timeout_seconds: int = 12,
+    prepared_input: bool = False,
 ) -> tuple[str, tuple[int, int]] | None:
     tesseract_exe = _resolve_tesseract_executable(base_dir)
     if tesseract_exe is None:
         return None
     tessdata_dir = _tesseract_data_dir(tesseract_exe, base_dir)
     language = _tesseract_language(tessdata_dir)
-    prepared = _prepare_ocr_image(image)
+    prepared = image if prepared_input else _prepare_ocr_image(image)
     try:
         image_stream = io.BytesIO()
         prepared.save(image_stream, format="PNG")
@@ -1684,7 +1692,9 @@ def _ocr_tsv_text_elements_from_image(
             continue
         if len(elements) >= max_elements:
             break
-        words = sorted(words, key=lambda word: int(word["left"]))
+        rtl = any(re.search(r"[֐-ࣿ]", str(word["text"])) for word in words)
+        if not rtl:
+            words = sorted(words, key=lambda word: int(word["left"]))
         x1 = min(int(word["left"]) for word in words)
         y1 = min(int(word["top"]) for word in words)
         x2 = max(int(word["right"]) for word in words)
@@ -1692,7 +1702,8 @@ def _ocr_tsv_text_elements_from_image(
         box = (x1, y1, x2, y2)
         if any(_boxes_overlap(box, excluded, pad=4) for excluded in scaled_excludes):
             continue
-        text = _join_ocr_words(words, image=image, ocr_size=ocr_size)
+        text = (" ".join(str(w["text"]) for w in words) if rtl else
+                _join_ocr_words(words, image=image, ocr_size=ocr_size))
         if not text:
             continue
         # Never apply a barcode spelling heuristic (O -> 0, 6 -> G, taking
@@ -1701,7 +1712,7 @@ def _ocr_tsv_text_elements_from_image(
         text = _clean_ocr_text(text)
         if not text:
             continue
-        if not _is_meaningful_design_text(text):
+        if not _is_meaningful_design_text(text) and not (text_first and any(c.isalnum() for c in text)):
             continue
         x_mm, y_mm, w_mm, h_mm = _pixel_box_to_label_mm(box, ocr_size, label, pad_mm=0.08 if text_first else 0.4)
         font_size = max(6, min(48, round(h_mm * 1.75)))
@@ -1711,6 +1722,15 @@ def _ocr_tsv_text_elements_from_image(
             max(0, min(1, value / span)) for value, span in zip(box, (*ocr_size, *ocr_size))
         ]
         line["ocr_language"] = _OCR_LANGUAGE.get()
+        if ml.AUTO_ACTIVE.get():
+            from .ocr_review import line_detail
+            crop = line_detail(image, line["ocr_source_region"])
+            other = ml.select_region(crop, base_dir, _OCR_LANGUAGE.get())
+            if other != _OCR_LANGUAGE.get():
+                proposal = ml.line_read(crop, base_dir, other)
+                if proposal and proposal != text:
+                    line["ocr_min_confidence"] = 0
+                    line["region_candidate"] = (other, proposal)
         if russian_checks and any(ambiguous_words(text)):
             russian_checks -= 1
             a, b, c, d = _scale_pixel_box(box, ocr_size, image.size)
@@ -2453,9 +2473,15 @@ def _design_template_elements_from_image(
     from .ocr_orientation import clean_analysis_grid, orientation_score, restore_elements
 
     source = _design_image_on_white(image)
+    from .ocr_table import try_table
+    table = try_table(source, label, base_dir, max_elements=max_elements)
+    if table is not None:
+        return table
     if _prefer_ocr_text():
         upright = _text_first_label_elements(source, label, base_dir=base_dir, max_elements=max_elements)
         has_script = _has_cyrillic if "rus" in _OCR_LANGUAGE.get().split("+") else _has_cjk
+        if _OCR_LANGUAGE.get() not in ("rus", "eng+rus", *_OCR_CJK_FONTS):
+            has_script = lambda value: bool(value.strip())
         if any(element.get("type") in TEXT_ELEMENT_TYPES and has_script(str(element.get("text", "")))
                for element in upright):
             return upright
@@ -2592,7 +2618,7 @@ def _mark_review_candidates(elements: list[dict[str, object]], source: str) -> N
         if element.get("type") in TEXT_ELEMENT_TYPES:
             text = str(element.get("text", ""))
             if _has_cjk(text):
-                element["font_name"] = _OCR_CJK_FONTS.get(_OCR_LANGUAGE.get(), "Noto Sans CJK SC")
+                element["font_name"] = _OCR_CJK_FONTS.get(element.get("ocr_language", _OCR_LANGUAGE.get()), "Noto Sans CJK SC")
             elif _has_cyrillic(text):
                 element["font_name"] = "Arial"
 
@@ -3070,6 +3096,7 @@ class LabelDesignerApp(tk.Tk):
                     ("Label Artist-II 위치 조정용 사본...", self.open_artist_editor),
                     ("도안 적용", self.start_apply_design_template),
                     ("인식 값 전체 확인", self.open_ocr_review_dialog),
+                    ("배치 검수", lambda: ocr_layout.open_layout_review(self)),
                     (None, None),
                     ("이동 프로젝트 가져오기", self.import_project),
                 )),
@@ -3475,11 +3502,19 @@ class LabelDesignerApp(tk.Tk):
                     from .foreign_barcode import review_symbol
                     review_symbol(self, element, then_print=True)
                 return
+        for item in self.__dict__.get("elements", ()):
+            if item.get("review_source") and not ocr_layout.confirmed(item):
+                item["review_confirmed"] = False
         if any(e.get("printable", True) and e.get("review_source") and e.get("review_confirmed") is not True
                and str(e.get("type")) in TEXT_ELEMENT_TYPES | {"barcode", "qr"}
                for e in self.__dict__.get("elements", ())):
             if self.grab_current() is None:
                 self.open_ocr_review_dialog(then_print=True)
+            return
+        try:
+            ocr_layout.validate_layout(self.__dict__.get("elements", ()))
+        except ValueError:
+            ocr_layout.open_layout_review(self)
             return
         dialog = tk.Toplevel(self)
         dialog.title("인쇄")
@@ -6226,14 +6261,26 @@ class LabelDesignerApp(tk.Tk):
         classic_dialog_window(dialog)
         body = ttk.Frame(dialog, padding=16, style="Dialog.TFrame")
         body.pack(fill="both", expand=True)
-        selection = tk.StringVar(value=self.__dict__.get("_ocr_language_label", DEFAULT_OCR_LABEL))
-        ttk.Label(body, text="인식 언어", style="Dialog.TLabel").pack(anchor="w")
-        ttk.Combobox(body, textvariable=selection, values=tuple(OCR_LANGUAGE_OPTIONS),
-                     state="readonly").pack(fill="x", pady=(4, 12))
-
-        ttk.Label(body, text="러시아어·영어 혼합 도안은 ABC와 АВС처럼 모양이 같은 문자를 확인하세요.\n품번·LOT·영문 코드는 영어를 선택해 별도로 인식하면 정확도를 높일 수 있습니다.",
-                  wraplength=420, style="DialogHint.TLabel").pack(anchor="w", pady=(6, 10))
-
+        engine = _resolve_tesseract_executable(self.base_dir)
+        folder = _tesseract_data_dir(engine, self.base_dir) if engine else None
+        options = {ml.AUTO: "auto", **ml.available(folder)}
+        remembered = self.template["label"].get("ocr_preference")
+        previous = next((name for name, code in options.items() if code == remembered), ml.AUTO)
+        remember = tk.BooleanVar(value=remembered is not None)
+        ttk.Checkbutton(body, text="이 도안에 인식 언어만 기억", variable=remember).pack(anchor="w")
+        selection = tk.StringVar(value=previous if previous in options else ml.AUTO)
+        ttk.Label(body, text="인식 언어 · 이름이나 코드로 검색", style="Dialog.TLabel").pack(anchor="w")
+        chooser = ttk.Combobox(body, textvariable=selection, values=tuple(options), width=38)
+        chooser.pack(fill="x", pady=(4, 8))
+        def search(_event):
+            term = selection.get().strip().casefold()
+            chooser["values"] = tuple(k for k in options if term in k.casefold()) or tuple(options)
+        chooser.bind("<KeyRelease>", search)
+        ttk.Label(body, text="이미지는 이 PC에서만 처리합니다. 짧은 품번과 혼합 문자는 원본과 대조하세요.",
+                  wraplength=420, style="DialogHint.TLabel").pack(anchor="w", pady=(2, 8))
+        rule_entry = ttk.Entry(body)
+        ttk.Label(body, text="표 검사 (선택) · 열/글자 수/시작 문자   예) 2/10/0").pack(anchor="w")
+        rule_entry.pack(fill="x", pady=(3, 8))
         readiness = tk.StringVar(master=dialog)
 
         def check_models(*_args) -> bool:
@@ -6241,12 +6288,19 @@ class LabelDesignerApp(tk.Tk):
             if engine is None:
                 readiness.set("OCR 엔진을 찾지 못했습니다. 전체 설치 파일로 다시 설치하세요.")
                 return False
-            token = _OCR_LANGUAGE.set(OCR_LANGUAGE_OPTIONS[selection.get()])
+            if selection.get() not in options:
+                readiness.set("검색 후 목록에서 인식 언어를 선택하세요.")
+                return False
+            if selection.get() == ml.AUTO:
+                ready = not folder or (folder / "osd.traineddata").is_file()
+                readiness.set("문자 종류 자동 감지 · 혼합 문서" if ready else "감지 파일 없음 · 한영 기본 판독")
+            token = _OCR_LANGUAGE.set(DEFAULT_OCR_LANGUAGE if selection.get() == ml.AUTO else options[selection.get()])
             try:
                 folder = _tesseract_data_dir(engine, self.base_dir)
                 language = _tesseract_language(folder)
                 if folder is not None:
-                    readiness.set(f"언어 파일 확인 완료 · {language}")
+                    if selection.get() != ml.AUTO:
+                        readiness.set(f"언어 파일 확인 완료 · {language}")
                 elif engine.name.lower() == "tesseract.exe" and engine.parent.name.lower() == "ocr":
                     readiness.set("인식 언어 폴더가 없습니다. 전체 설치 파일로 복구하세요.")
                     return False
@@ -6268,11 +6322,16 @@ class LabelDesignerApp(tk.Tk):
             if not check_models():
                 messagebox.showwarning("OCR 설치 확인", readiness.get(), parent=dialog)
                 return
+            try:
+                rule = ocr_rules.parse(rule_entry.get())
+            except ValueError as exc:
+                messagebox.showwarning("표 검사", str(exc), parent=dialog)
+                return
             self._ocr_language_label = selection.get()
             dialog.destroy()
             if load_image and not self._add_image_template_from_dialog():
                 return
-            self.start_apply_design_template()
+            self.start_apply_design_template(rule=rule, remember=remember.get())
 
         def review() -> None:
             dialog.destroy()
@@ -6285,7 +6344,7 @@ class LabelDesignerApp(tk.Tk):
         dialog.bind("<Escape>", lambda _event: dialog.destroy())
         dialog.grab_set()
 
-    def start_apply_design_template(self) -> None:
+    def start_apply_design_template(self, *, rule=None, remember=None) -> None:
         reference = self._selected_or_latest_design_reference()
         if reference is None:
             messagebox.showwarning("도안 적용", "먼저 도안 템플릿으로 PSD/사진 파일을 불러오세요.")
@@ -6297,15 +6356,19 @@ class LabelDesignerApp(tk.Tk):
         label = copy.deepcopy(self.template["label"])
         reference_id = str(reference["id"])
         signature = self._current_payload_signature()
-        language = OCR_LANGUAGE_OPTIONS[self.__dict__.get("_ocr_language_label", DEFAULT_OCR_LABEL)]
+        language = OCR_LANGUAGE_OPTIONS.get(self.__dict__.get("_ocr_language_label"), "auto")
+
+        if remember is None:
+            language = label.get("ocr_preference", "auto")
 
         def analyze() -> object:
-            token = _OCR_LANGUAGE.set(language)
-            try:
-                image = _open_design_image(path)
-                return _design_template_elements_from_image(image, label, base_dir=self.base_dir)
-            finally:
-                _OCR_LANGUAGE.reset(token)
+            image = _open_design_image(path)
+            with ml.session(image, self.base_dir, language):
+                token = ocr_rules.ACTIVE_RULE.set(rule)
+                try:
+                    return _design_template_elements_from_image(image, label, base_dir=self.base_dir)
+                finally:
+                    ocr_rules.ACTIVE_RULE.reset(token)
 
         def apply_generated(result: object) -> None:
             if self._current_payload_signature() != signature:
@@ -6324,6 +6387,10 @@ class LabelDesignerApp(tk.Tk):
             if self._confirm_artwork_candidates(label, current_reference, result):
                 if self._current_payload_signature() == signature:
                     self._record_history()
+                    if remember:
+                        self.template["label"]["ocr_preference"] = language
+                    elif remember is False:
+                        self.template["label"].pop("ocr_preference", None)
                     self._apply_generated_design_template(current_reference, result)
 
         self._start_background_job("도안 분석", analyze, apply_generated)
@@ -6337,6 +6404,13 @@ class LabelDesignerApp(tk.Tk):
             return False
         try:
             original = _design_image_on_white(_open_design_image(path))
+            if any("_retry" in item for item in candidates):
+                from .table_retry import review
+                if not review(self, original, candidates):
+                    return False
+            for item in candidates:
+                if item.get("review_source") == "ocr_estimate":
+                    ml.pick_font(item, _font_registry())
             output = _render_elements_preview(label, candidates, self.base_dir)
         except (OSError, ValueError, Image.DecompressionBombError) as exc:
             messagebox.showerror("도안 후보 확인", f"비교 화면을 만들 수 없습니다.\n{exc}", parent=self)
@@ -6409,6 +6483,8 @@ class LabelDesignerApp(tk.Tk):
         for candidate in generated:
             if candidate.get("review_source"):
                 candidate["review_image_path"] = review_image_path
+                if candidate.get("type") in TEXT_ELEMENT_TYPES:
+                    ml.pick_font(candidate, _font_registry())
         reference_id = str(reference.get("id", ""))
         self.elements = [element for element in self.elements if str(element.get("id")) != reference_id]
         self.elements.extend(generated)
@@ -6463,6 +6539,7 @@ class LabelDesignerApp(tk.Tk):
         for element, value in staged:
             element["text"] = value
             element["review_confirmed"] = True
+            ocr_layout.mark_reviewed(element)
         if staged:
             self.load_selected_properties()
             self.redraw()
@@ -6470,6 +6547,9 @@ class LabelDesignerApp(tk.Tk):
 
     def open_ocr_review_dialog(self, *, then_print: bool = False) -> None:
         candidates = self._recognition_review_candidates()
+        for item in candidates:
+            if not ocr_layout.confirmed(item):
+                item["review_confirmed"] = False
         if not candidates:
             messagebox.showinfo("인식 값 전체 확인", "검토할 도안 인식 값이 없습니다.", parent=self)
             return
@@ -6578,6 +6658,44 @@ class LabelDesignerApp(tk.Tk):
         ttk.Label(result_frame, textvariable=scripts, wraplength=350,
                   style="DialogHint.TLabel").grid(row=3, column=0, sticky="w", pady=(3, 0))
 
+        retry_lang = tk.StringVar(value="영어")
+        retry_codes = {}
+        if any(c.get("ocr_source_region") for c in candidates):
+            retry_row = ttk.Frame(result_frame)
+            retry_row.grid(row=5, column=0, sticky="ew", pady=(5, 0))
+            engine = _resolve_tesseract_executable(self.base_dir)
+            options = ml.available(_tesseract_data_dir(engine, self.base_dir) if engine else None)
+            ttk.Combobox(retry_row, textvariable=retry_lang, values=tuple(options),
+                         state="readonly", width=18).pack(side="left")
+
+            def reread(use_candidate=False):
+                from .ocr_review import line_detail
+                item = by_id.get(active_key, {})
+                if not item.get("ocr_source_region") or not item.get("review_image_path") or item.get("locked"):
+                    return
+                try:
+                    if use_candidate and item.get("region_candidate"):
+                        code, result = item["region_candidate"]
+                    else:
+                        code = options.get(retry_lang.get())
+                        if not code:
+                            return
+                        image = _open_design_image(self.base_dir / Path(item["review_image_path"]))
+                        image = image.rotate(item.get("ocr_analysis_rotation", 0), expand=True)
+                        result = ml.line_read(line_detail(image, item["ocr_source_region"]), self.base_dir, code)
+                except (OSError, ValueError) as exc:
+                    messagebox.showwarning("다시 읽기", str(exc), parent=dialog)
+                    return
+                if not result:
+                    messagebox.showinfo("다시 읽기", "읽을 수 없습니다. 원본을 대조하세요.", parent=dialog)
+                elif messagebox.askyesno("검수 후보", f"{code} · {result}\n수정란에 넣을까요?", parent=dialog):
+                    retry_codes[active_key] = (code, result)
+                    value_var.set(result)
+
+            ttk.Button(retry_row, text="이 줄 다시 읽기", command=reread).pack(side="left")
+            if any(c.get("region_candidate") for c in candidates):
+                ttk.Button(retry_row, text="자동 후보", command=lambda: reread(True)).pack(side="left")
+
         def toggle_russian() -> None:
             current = by_id.get(active_key)
             if not current or current.get("locked"):
@@ -6618,6 +6736,8 @@ class LabelDesignerApp(tk.Tk):
             if re.search(r"[A-Za-z][Ѐ-ԯ]|[Ѐ-ԯ][A-Za-z]", value):
                 notes.append("한 단어 안에 영문과 키릴 문자가 섞여 있습니다.")
             current = by_id[active_key]
+            if current.get("region_candidate"):
+                notes.append("자동 후보 · " + current["region_candidate"][1])
             alt = current.get("ocr_alternative")
             different = second_reading(str(current["text"]), alt)
             if different and value in (str(current["text"]), alt) and not current.get("locked"):
@@ -6667,6 +6787,9 @@ class LabelDesignerApp(tk.Tk):
                 messagebox.showwarning("인식 값 전체 확인", str(exc), parent=dialog)
                 return
             for key in values:
+                if key in retry_codes and retry_codes[key][1] == by_id[key]["text"]:
+                    by_id[key]["ocr_language"] = retry_codes[key][0]
+                    ml.pick_font(by_id[key], _font_registry())
                 drafts[key] = str(by_id[key]["text"])
                 tree.set(key, "value", drafts[key])
                 tree.set(key, "state", "확인")
@@ -10452,6 +10575,8 @@ class LabelDesignerApp(tk.Tk):
         label = self.template["label"]
         label_width = float(label["width_mm"])  # type: ignore[index]
         label_height = float(label["height_mm"])  # type: ignore[index]
+        ocr_layout.validate_print(printable_elements)
+        ml.verify_fonts(printable_elements, _font_registry, _font_key)
         has_renderable_content = False
         for element_index, element in enumerate(printable_elements, start=1):
             if element_number is not None:
@@ -10950,6 +11075,8 @@ class LabelDesignerApp(tk.Tk):
             parser.write(config_file)
 
     def render_designer_print_command(self, config: object, row: dict[str, str], print_qty: int) -> bytes:
+        ocr_layout.validate_print(self._drawing_elements())
+        ml.verify_fonts(self._drawing_elements(), _font_registry, _font_key)
         from .printer_offsets import validate_offsets
         language = str(config.printer.language)  # type: ignore[attr-defined]
         label_settings = getattr(config, "label", None)
@@ -12262,6 +12389,7 @@ def _font_registry() -> dict[str, FontFace]:
     # font is inside the PyInstaller extraction directory.
     for candidate in font_asset_candidates():
         collection = candidate.with_name("NotoSansCJK-Regular.ttc")
+        font_paths.update((candidate.parent / "multilingual").glob("*.ttf"))
         if collection.is_file():
             font_paths.add(collection)
     for hive in (winreg.HKEY_LOCAL_MACHINE, winreg.HKEY_CURRENT_USER):
@@ -12987,11 +13115,10 @@ def _run_design_analysis_cli(args: argparse.Namespace, base_dir: Path) -> int:
         label["height_mm"] = _normalize_label_mm(args.label_height_mm, DEFAULT_LABEL_HEIGHT_MM)
     image = _open_design_image(source)
     language = getattr(args, "ocr_language", DEFAULT_OCR_LANGUAGE)
-    token = _OCR_LANGUAGE.set(language)
-    try:
+    with ml.session(image, base_dir, language) as language:
         elements = _design_template_elements_from_image(image, label, base_dir=base_dir)
-    finally:
-        _OCR_LANGUAGE.reset(token)
+    for element in elements:
+        element.pop("_retry", None)
     payload = {
         "ocr_language": language,
         "source": str(source),
@@ -13038,7 +13165,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--ui-smoke-test", action="store_true", help="Create the Tk UI once and exit without printing")
     parser.add_argument("--workflow-smoke-test", type=Path, default=None, help=argparse.SUPPRESS)
     parser.add_argument("--analyze-design", default=None, help=argparse.SUPPRESS)
-    parser.add_argument("--ocr-language", choices=tuple(OCR_LANGUAGE_OPTIONS.values()),
+    parser.add_argument("--ocr-language", choices=("auto", *OCR_LANGUAGE_OPTIONS.values()),
                         default=DEFAULT_OCR_LANGUAGE, help=argparse.SUPPRESS)
     parser.add_argument("--label-width-mm", type=float, default=None, help=argparse.SUPPRESS)
     parser.add_argument("--label-height-mm", type=float, default=None, help=argparse.SUPPRESS)

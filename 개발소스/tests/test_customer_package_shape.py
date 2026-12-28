@@ -26,7 +26,14 @@ def test_designer_spec_keeps_assets_without_embedding_external_ocr(monkeypatch) 
     assert destinations
     assert any(path.startswith("assets/brand") for path in destinations)
     assert any(path.startswith("assets/fonts") for path in destinations)
-    assert all(path.startswith(("assets/", "barcode_label_automation/resources", "barcode_label_automation/vendor/zint")) for path in destinations)
+    for src, target in captured["datas"]:
+        assert not str(src).lower().endswith(".traineddata")
+        if Path(target).as_posix() == "barcode_label_automation":
+            assert Path(src).name == "ocr_models.json"
+        else:
+            assert Path(target).as_posix().startswith(
+                ("assets/", "barcode_label_automation/resources", "barcode_label_automation/vendor/zint")
+            )
     assert any(path.startswith("barcode_label_automation/vendor/zint") for path in destinations)
     assert captured["binaries"] == []
 
@@ -190,7 +197,8 @@ def test_customer_folder_ocr_runtime_excludes_training_tools() -> None:
     }
     for name in forbidden_names:
         assert not (ocr_dir / name).exists(), name
-    assert not (ocr_dir / "tessdata" / "osd.traineddata").exists()
+    from scripts.ocr_package import verify
+    verify(ocr_dir / "tessdata")
     assert not list(ocr_dir.rglob("*.html"))
     assert not list(ocr_dir.rglob("*.jar"))
 

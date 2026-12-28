@@ -128,7 +128,6 @@ FORBIDDEN_RELATIVE_PATHS = frozenset(
         "db/123.xlsm",
         "db/test.xlsx",
         "tools/tools",
-        "tools/ocr/tessdata/osd.traineddata",
         "tesseract.exe",
         "winpath.exe",
     }

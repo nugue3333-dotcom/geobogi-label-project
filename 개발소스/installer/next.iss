@@ -2,7 +2,7 @@
 AppId=ChaeumLAB.LabelDesigner.Next
 AppName=채움랩 라벨디자이너 Next
 AppVersion=v1.00
-VersionInfoVersion=2026.12.14.4
+VersionInfoVersion=2026.12.28.1
 ChangesAssociations=yes
 VersionInfoProductVersion=1.0.0.0
 VersionInfoProductTextVersion=v1.00
@@ -20,13 +20,7 @@ Source: "..\labels.xlsx"; DestDir: "{app}"; Flags: onlyifdoesntexist
 Source: "..\assets\*"; DestDir: "{app}\assets"; Flags: recursesubdirs
 Source: "..\templates\*"; DestDir: "{app}\templates"; Flags: recursesubdirs
 Source: "..\config.example.ini"; DestDir: "{app}"; DestName: "config.ini"; Flags: onlyifdoesntexist
-Source: "..\tools\ocr\*"; DestDir: "{app}\tools\ocr"; Excludes: "_probe\*,_download\*,*.traineddata"; Flags: recursesubdirs
-Source: "..\tools\ocr\tessdata\kor.traineddata"; DestDir: "{app}\tools\ocr\tessdata"
-Source: "..\tools\ocr\tessdata\eng.traineddata"; DestDir: "{app}\tools\ocr\tessdata"
-Source: "..\tools\ocr\tessdata\rus.traineddata"; DestDir: "{app}\tools\ocr\tessdata"
-Source: "..\tools\ocr\tessdata\jpn.traineddata"; DestDir: "{app}\tools\ocr\tessdata"
-Source: "..\tools\ocr\tessdata\chi_sim.traineddata"; DestDir: "{app}\tools\ocr\tessdata"
-Source: "..\tools\ocr\tessdata\chi_tra.traineddata"; DestDir: "{app}\tools\ocr\tessdata"
+; prepare_next_payload.py includes the entire verified tools/ocr tree exactly once.
 Source: "payload\*"; DestDir: "{app}"; Excludes: "config.ini,barcode_db.xlsx,print_queue.xlsx,labels.xlsx"; Flags: recursesubdirs
 [Registry]
 Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.btw\shell\ChaeumLAB.Next.Edit"; ValueType: string; ValueName: ""; ValueData: "채움랩으로 편집"; Flags: uninsdeletekey

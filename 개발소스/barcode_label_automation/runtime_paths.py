@@ -122,7 +122,10 @@ def _copy_seed_files(source_dir: Path, target_dir: Path) -> None:
         source = source_dir / dir_name
         target = target_dir / dir_name
         if source.exists() and not target.exists():
-            shutil.copytree(source, target)
+            # Keep the immutable model bundle beside the EXE, never in writable user data.
+            skip = shutil.ignore_patterns("ocr") if dir_name == "tools" and (
+                source / "ocr/tessdata/osd.traineddata").is_file() else None
+            shutil.copytree(source, target, ignore=skip)
     for file_name in SEED_TEMPLATE_FILES:
         source = source_dir / "templates" / file_name
         target = target_dir / "templates" / file_name

@@ -87,7 +87,6 @@ function Optimize-TesseractRuntime([string]$InstallDir) {
     Get-ChildItem -LiteralPath $InstallDir -Filter '*.html' -File -ErrorAction SilentlyContinue | Remove-Item -Force
     $tessdataDir = Join-Path $InstallDir 'tessdata'
     foreach ($path in @(
-        (Join-Path $tessdataDir 'osd.traineddata'),
         (Join-Path $tessdataDir 'jaxb-api-2.3.1.jar'),
         (Join-Path $tessdataDir 'piccolo2d-core-3.0.1.jar'),
         (Join-Path $tessdataDir 'piccolo2d-extras-3.0.1.jar'),
@@ -97,16 +96,6 @@ function Optimize-TesseractRuntime([string]$InstallDir) {
             Remove-Item -LiteralPath $path -Force
         }
     }
-}
-
-function Download-TrainedData([string]$TessdataDir, [string]$Language) {
-    $target = Join-Path $TessdataDir "$Language.traineddata"
-    if (Test-Path -LiteralPath $target) {
-        return
-    }
-    $url = "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/main/$Language.traineddata"
-    Write-Step "Downloading $Language.traineddata"
-    Invoke-WebRequest -Uri $url -OutFile $target -UseBasicParsing -TimeoutSec 45
 }
 
 function Install-WithWinget([string]$InstallDir) {
@@ -154,6 +143,10 @@ function Install-WithDirectInstaller([string]$InstallDir) {
     return $false
 }
 
+$modelBuilder = Join-Path $PSScriptRoot 'ocr_package.py'
+if (-not (Test-Path -LiteralPath $modelBuilder -PathType Leaf)) {
+    throw 'Build-only script. Use the original offline Setup.exe for repair.'
+}
 $installDir = Join-Path $ProjectRoot 'tools\ocr'
 $tessdataDir = Join-Path $installDir 'tessdata'
 New-Item -ItemType Directory -Force -Path $installDir, $tessdataDir | Out-Null
@@ -181,10 +174,10 @@ if (-not (Test-TesseractExe $bundledExe)) {
     }
 }
 
-foreach ($language in @('kor', 'eng', 'rus', 'jpn', 'chi_sim', 'chi_tra')) {
-    Download-TrainedData $tessdataDir $language
-}
 Optimize-TesseractRuntime $installDir
+Write-Step 'Preparing pinned OCR models for the offline installer'
+& python $modelBuilder $tessdataDir --fetch
+if ($LASTEXITCODE -ne 0) { throw 'Offline OCR model verification failed.' }
 
 Write-Step 'Validating Tesseract OCR'
 & $bundledExe --version | Select-Object -First 1
@@ -197,12 +190,8 @@ $marker = Join-Path $installDir 'README.txt'
 This folder is used by 라벨디자이너.exe for image-to-editable-template OCR.
 Required files:
 - tesseract.exe
-- tessdata\kor.traineddata
-- tessdata\eng.traineddata
-- tessdata\rus.traineddata
-- tessdata\jpn.traineddata
-- tessdata\chi_sim.traineddata
-- tessdata\chi_tra.traineddata
+- tessdata (161 verified files including script models and osd)
+- tessdata/LICENSE.tessdata_fast
 
 The application searches this folder before the system PATH.
 "@ | Set-Content -LiteralPath $marker -Encoding UTF8

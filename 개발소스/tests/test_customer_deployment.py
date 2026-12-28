@@ -110,6 +110,7 @@ def test_create_customer_deployment_copies_clean_tree_and_regenerates_manifest(t
     result = create_customer_deployment(source, deploy_root, date_stamp="20260708")
 
     assert result.target_dir.name == "채움랩_라벨출력_고객용_20260708_01"
+    assert (result.target_dir / "tools/ocr/tessdata/osd.traineddata").read_bytes() == b"osd"
     assert (result.target_dir / "라벨디자이너.exe").is_file()
     assert (result.target_dir / "release_manifest.json").is_file()
     assert validate_release_manifest(result.target_dir) == (True, "release_manifest.json 기준 필수 파일 확인")
