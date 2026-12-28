@@ -16,7 +16,7 @@ SOURCE = Path(__file__).resolve().parents[1]
 
 
 def launchers(target, *, operator=False):
-    version = "6.6" if operator else "6.4"
+    version = "6.7" if operator else "6.4"
     edition = "Operator" if operator else "RC1"
     title = f"R{version} {edition}"
     src = SOURCE/"developer/winbuild"

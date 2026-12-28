@@ -264,13 +264,17 @@ def _error_hint(code):
 
 
 def call_gemini(image, width_mm, height_mm, *, approved=False, api_key=None, model_id=None,
-                single_request=False, usage=None):
+                single_request=False, usage=None, table_spec=None):
     """A single, explicitly approved image. Max two retries, fixed HTTPS origin."""
     if approved is not True:
         raise PermissionError("이 사진의 외부 전송을 승인하지 않았습니다.")
     key = key_for_call(api_key)
     model = model_for_call(model_id)
     payload = build_request_payload(image, width_mm, height_mm)
+    if table_spec is not None:
+        prompt, schema = table_spec
+        payload["contents"][0]["parts"][0]["text"] = prompt
+        payload["generationConfig"]["responseSchema"] = schema
     body = json.dumps(payload, ensure_ascii=False).encode()
     req = request.Request(ENDPOINT + model + ":generateContent", data=body,
                           headers={"Content-Type": "application/json", "x-goog-api-key": key})

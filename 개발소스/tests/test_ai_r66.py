@@ -31,7 +31,7 @@ def test_isolation(operator, tmp_path):
         assert ("Gemini 키 연결" in host and "Gemini 키 연결" in ui) == direct
         assert ("_configure_photo_ai" in ui) == direct
         assert ("AI 이용 코드..." in host) != direct
-        assert ("Designer-R66-Operator" in setup) == direct
+        assert ("Designer-R67-Operator" in setup) == direct
         assert ("Designer-R64-RC1" in setup) != direct
 
 
