@@ -54,14 +54,15 @@ def detect(image):
     h, w = ink.shape
     hor = cv2.morphologyEx(ink, cv2.MORPH_OPEN, np.ones((1, max(21,w//9)),np.uint8))
     ver = cv2.morphologyEx(ink, cv2.MORPH_OPEN, np.ones((max(19,h//11),1),np.uint8))
-    def centers(mask):
-        return [(a+b-1)//2 for a,b in runs(np.flatnonzero(mask)) if b-a <= 10]
-    xs = centers(ver.sum(axis=0) >= h*.25)
+    def bounds(mask):
+        return {(a+b-1)//2: (a,b) for a,b in runs(np.flatnonzero(mask)) if b-a <= 10}
+    x_bounds = bounds(ver.sum(axis=0) >= h*.25)
+    xs = list(x_bounds)
     if not 4 <= len(xs) <= 21 or xs[-1]-xs[0]<w*.40:
         return None
-    ys = centers(hor[:, xs[0]:xs[-1]].mean(axis=1) > .89)
+    y_bounds = bounds(hor[:, xs[0]:xs[-1]].mean(axis=1) > .89)
     # An underline or company rule above the grid is not a row.
-    ys = [y for y in ys if all(ver[max(y-3,0):y+4,x].any() for x in (xs[0],xs[-1]))]
+    ys = [y for y in y_bounds if all(ver[max(y-3,0):y+4,x].any() for x in (xs[0],xs[-1]))]
     if len(ys)<5 or ys[-1]-ys[0]<h*.25 or min(np.diff(xs))<10 or min(np.diff(ys))<9:
         return None
     if len(ys)>41 or (len(xs)-1)*(len(ys)-1)>160:
@@ -70,6 +71,14 @@ def detect(image):
     def region(name, box, outer=False):
         x,y,r,b=box
         crop=ink[y:b,x:r]
+        if not outer:
+            # Interpolated edges can be one pixel wider in a single row.
+            x += int(crop[:,0].mean()>.8)
+            r -= int(crop[:,-1].mean()>.8)
+            y += int(crop[0].mean()>.8)
+            b -= int(crop[-1].mean()>.8)
+            box=(x,y,r,b)
+            crop=ink[y:b,x:r]
         bands=list(runs(np.flatnonzero(crop.sum(axis=1)>0)))
         if not bands or crop.sum()<5:
             return
@@ -88,13 +97,18 @@ def detect(image):
             return None
         separators.append(walls)
         for l,r in zip(walls,walls[1:]):
-            region(f"r{row+1}c{xs.index(l)+1}",(l+2,t+2,r-1,b-1))
+            # A wide rule can extend past a two-pixel inset and look like text.
+            box=(max(l+2,x_bounds[l][1]),max(t+2,y_bounds[t][1]),
+                 min(r-1,x_bounds[r][0]),min(b-1,y_bounds[b][0]))
+            if box[2]-box[0]<3 or box[3]-box[1]<3:
+                return None
+            region(f"r{row+1}c{xs.index(l)+1}",box)
     if len(cells)<max(8,len(separators)*1.3):
         return None
     for x in xs:
         for a,b in runs([i for i,walls in enumerate(separators) if x in walls]):
             vertical.append((x,ys[a],ys[b]))
-    for y0,y1 in ((0,max(0,ys[0]-2)),(ys[-1]+3,h)):
+    for y0,y1 in ((0,y_bounds[ys[0]][0]),(y_bounds[ys[-1]][1],h)):
         for a,b in runs(np.flatnonzero(ink[y0:y1].sum(axis=1)>0)+y0):
             cols=np.flatnonzero(hor[a:b].sum(axis=0))
             if len(cols)>w*.4 and b-a<=6:

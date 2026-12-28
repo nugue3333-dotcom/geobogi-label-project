@@ -42,6 +42,8 @@ assert page.size==(600,600)
 grid=table.detect(page)
 assert len(grid.cells)==22 and len(grid.rules)==1
 assert len(grid.ys)==6 and len(grid.xs)==6
+thick=table.detect(page.resize((1200,1200),Image.Resampling.NEAREST))
+assert [c.name for c in thick.cells]==[c.name for c in grid.cells]
 assert grid.cells[-1].box[2]-grid.cells[-1].box[0]>290
 assert table.detect(Image.new('RGB',(600,600),'white')) is None
 assert not table.parse({'cells':[{'id':'r1c1','text':'a'},{'id':'r1c1','text':'b'}]},grid)
