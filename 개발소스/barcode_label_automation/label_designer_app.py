@@ -6291,15 +6291,15 @@ class LabelDesignerApp(tk.Tk):
             if selection.get() not in options:
                 readiness.set("검색 후 목록에서 인식 언어를 선택하세요.")
                 return False
-            if selection.get() == ml.AUTO:
-                ready = not folder or (folder / "osd.traineddata").is_file()
-                readiness.set("문자 종류 자동 감지 · 혼합 문서" if ready else "감지 파일 없음 · 한영 기본 판독")
             token = _OCR_LANGUAGE.set(DEFAULT_OCR_LANGUAGE if selection.get() == ml.AUTO else options[selection.get()])
             try:
                 folder = _tesseract_data_dir(engine, self.base_dir)
                 language = _tesseract_language(folder)
                 if folder is not None:
-                    if selection.get() != ml.AUTO:
+                    if selection.get() == ml.AUTO:
+                        ready = (folder / "osd.traineddata").is_file()
+                        readiness.set("문자 종류 자동 감지 · 혼합 문서" if ready else "감지 파일 없음 · 한영 기본 판독")
+                    else:
                         readiness.set(f"언어 파일 확인 완료 · {language}")
                 elif engine.name.lower() == "tesseract.exe" and engine.parent.name.lower() == "ocr":
                     readiness.set("인식 언어 폴더가 없습니다. 전체 설치 파일로 복구하세요.")
@@ -6328,10 +6328,11 @@ class LabelDesignerApp(tk.Tk):
                 messagebox.showwarning("표 검사", str(exc), parent=dialog)
                 return
             self._ocr_language_label = selection.get()
+            remember_language = remember.get()
             dialog.destroy()
             if load_image and not self._add_image_template_from_dialog():
                 return
-            self.start_apply_design_template(rule=rule, remember=remember.get())
+            self.start_apply_design_template(rule=rule, remember=remember_language)
 
         def review() -> None:
             dialog.destroy()

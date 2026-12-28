@@ -68,3 +68,53 @@ def test_review_layout_and_language_roundtrip():
 def test_missing_glyph_blocks_output():
     with pytest.raises(ValueError):
         ml.verify_fonts([dict(text="สวัสดี", review_source="ocr_estimate")], dict, str)
+
+
+@pytest.mark.parametrize("osd", [True, False])
+def test_open_automatic_dialog_checks_resolved_folder(monkeypatch, tmp_path, osd):
+    """Run the actual dialog setup and selection callback without a desktop."""
+    from unittest.mock import MagicMock
+
+    folder = tmp_path / "tessdata"
+    folder.mkdir()
+    for code in ["kor", "eng"] + (["osd"] if osd else []):
+        (folder / (code + ".traineddata")).write_bytes(b"fixture")
+    monkeypatch.setattr(host, "_resolve_tesseract_executable", lambda base: tmp_path / "tesseract.exe")
+    monkeypatch.setattr(host, "_tesseract_data_dir", lambda engine, base: folder)
+    monkeypatch.setattr(host, "classic_dialog_window", lambda dialog: None)
+    monkeypatch.setattr(host, "ttk", MagicMock())
+    fake = MagicMock()
+    variables = []
+
+    class Var:
+        def __init__(self, master=None, value=None):
+            self.value = value
+            self.callback = None
+            variables.append(self)
+
+        def set(self, value):
+            self.value = value
+            if self.callback:
+                self.callback()
+
+        def get(self):
+            return self.value
+
+        def trace_add(self, name, callback):
+            self.callback = callback
+
+    fake.StringVar = fake.BooleanVar = Var
+    monkeypatch.setattr(host, "tk", fake)
+    app = MagicMock()
+    app.base_dir = tmp_path
+    app.template = host.default_template(100, 100)
+    before = host._OCR_LANGUAGE.get()
+    host.LabelDesignerApp.open_ocr_tools(app)
+    choice = next(v for v in variables if v.callback)
+    assert choice.get() == ml.AUTO
+    status = next(v for v in variables if isinstance(v.get(), str) and v is not choice)
+    assert ("자동 감지" if osd else "한영 기본 판독") in status.get()
+    choice.set("영어")
+    assert "eng" in status.get()
+    choice.set(ml.AUTO)
+    assert host._OCR_LANGUAGE.get() == before
