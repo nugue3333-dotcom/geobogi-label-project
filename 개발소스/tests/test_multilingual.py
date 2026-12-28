@@ -116,5 +116,19 @@ def test_open_automatic_dialog_checks_resolved_folder(monkeypatch, tmp_path, osd
     assert ("자동 감지" if osd else "한영 기본 판독") in status.get()
     choice.set("영어")
     assert "eng" in status.get()
+    choice.set("러시아어 + 영어")
+    assert "rus" in status.get() and "복구" in status.get()
+    choice.set("../rus")
+    assert "목록" in status.get()
+    (folder / "eng.traineddata").write_bytes(b"")
+    choice.set("영어")
+    assert "eng" in status.get() and "복구" in status.get()
+    (folder / "eng.traineddata").write_bytes(b"fixture")
     choice.set(ml.AUTO)
+    assert "복구" not in status.get()
+    app.template["label"]["ocr_preference"] = "eng+rus"
+    variables.clear()
+    host.LabelDesignerApp.open_ocr_tools(app)
+    assert next(v for v in variables if v.callback).get() == "러시아어 + 영어"
+    assert any("rus" in str(v.get()) and "복구" in str(v.get()) for v in variables)
     assert host._OCR_LANGUAGE.get() == before

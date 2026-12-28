@@ -87,7 +87,8 @@ def test_menu_shortcuts_do_not_leak_through_modal_ocr_or_text_entry(app):
     app.open_ocr_tools()
     dialog = app.grab_current()
     assert dialog.title() == "OCR 도안 인식"
-    assert next(w for w in children(dialog) if isinstance(w, ttk.Combobox)).get() == "한국어"
+    combo = next(w for w in children(dialog) if isinstance(w, ttk.Combobox))
+    assert combo.get() == "자동 (혼합)"
     command = lambda: triggered.append("printed")
     app._run_menu_command(command)
     app._on_object_shortcut(SimpleNamespace(widget=dialog), command)

@@ -6265,16 +6265,19 @@ class LabelDesignerApp(tk.Tk):
         folder = _tesseract_data_dir(engine, self.base_dir) if engine else None
         options = {ml.AUTO: "auto", **ml.available(folder)}
         remembered = self.template["label"].get("ocr_preference")
-        previous = next((name for name, code in options.items() if code == remembered), ml.AUTO)
+        # Preserve a saved choice even when its files need repair. Only installed
+        # models are offered in the dropdown.
+        previous = next((name for name, code in OCR_LANGUAGE_OPTIONS.items() if code == remembered), ml.AUTO)
         remember = tk.BooleanVar(value=remembered is not None)
         ttk.Checkbutton(body, text="이 도안에 인식 언어만 기억", variable=remember).pack(anchor="w")
-        selection = tk.StringVar(value=previous if previous in options else ml.AUTO)
+        selection = tk.StringVar(value=previous)
         ttk.Label(body, text="인식 언어 · 이름이나 코드로 검색", style="Dialog.TLabel").pack(anchor="w")
         chooser = ttk.Combobox(body, textvariable=selection, values=tuple(options), width=38)
         chooser.pack(fill="x", pady=(4, 8))
         def search(_event):
             term = selection.get().strip().casefold()
-            chooser["values"] = tuple(k for k in options if term in k.casefold()) or tuple(options)
+            chooser["values"] = tuple(k for k, code in options.items()
+                                      if term in k.casefold() or term in code.casefold()) or tuple(options)
         chooser.bind("<KeyRelease>", search)
         ttk.Label(body, text="이미지는 이 PC에서만 처리합니다. 짧은 품번과 혼합 문자는 원본과 대조하세요.",
                   wraplength=420, style="DialogHint.TLabel").pack(anchor="w", pady=(2, 8))
@@ -6288,16 +6291,23 @@ class LabelDesignerApp(tk.Tk):
             if engine is None:
                 readiness.set("OCR 엔진을 찾지 못했습니다. 전체 설치 파일로 다시 설치하세요.")
                 return False
-            if selection.get() not in options:
+            choice = selection.get()
+            selected = DEFAULT_OCR_LANGUAGE if choice == ml.AUTO else OCR_LANGUAGE_OPTIONS.get(choice)
+            if not selected:
                 readiness.set("검색 후 목록에서 인식 언어를 선택하세요.")
                 return False
-            token = _OCR_LANGUAGE.set(DEFAULT_OCR_LANGUAGE if selection.get() == ml.AUTO else options[selection.get()])
+            token = _OCR_LANGUAGE.set(selected)
             try:
                 folder = _tesseract_data_dir(engine, self.base_dir)
                 language = _tesseract_language(folder)
                 if folder is not None:
-                    if selection.get() == ml.AUTO:
-                        ready = (folder / "osd.traineddata").is_file()
+                    empty = [code for code in language.split("+")
+                             if not (folder / f"{code}.traineddata").stat().st_size]
+                    if empty:
+                        raise ValueError("비어 있는 OCR 언어 파일 " + ", ".join(empty))
+                    if choice == ml.AUTO:
+                        osd = folder / "osd.traineddata"
+                        ready = osd.is_file() and osd.stat().st_size > 0
                         readiness.set("문자 종류 자동 감지 · 혼합 문서" if ready else "감지 파일 없음 · 한영 기본 판독")
                     else:
                         readiness.set(f"언어 파일 확인 완료 · {language}")
@@ -6307,7 +6317,7 @@ class LabelDesignerApp(tk.Tk):
                 else:
                     readiness.set("시스템 OCR 엔진 사용 · 인식할 때 언어 지원을 확인합니다.")
                 return True
-            except ValueError as exc:
+            except (OSError, ValueError) as exc:
                 readiness.set(f"{exc} · 전체 설치 파일로 복구하세요.")
                 return False
             finally:
