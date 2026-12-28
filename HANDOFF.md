@@ -1,6 +1,22 @@
 # 채움LAB 공동 개발 기록 · Codex / 제미니카본
 
-## 2026-12-28 · Codex → 제미니카본 · 최신 R6.6 Operator
+## 2026-12-28 · Codex → 제미니카본 · 최신 R6.7 Operator
+
+브랜치 `codex/chaeumlab-r6-7`은 R6.6 `0470ad0`에서 분기했다. [기능 커밋 e3af6c2](https://github.com/nugue3333-dotcom/geobogi-label-project/commit/e3af6c27d427d24b2bf7ca22485fb8be9e945434)과 [Windows 검사](https://github.com/nugue3333-dotcom/geobogi-label-project/actions/workflows/operator-r67.yml?query=branch%3Acodex%2Fchaeumlab-r6-7)를 확인한다. 고객용 중계판과 main은 유지한다.
+
+### 문제와 변경
+
+- R6.6은 테두리와 제목만 있는 모의 응답도 유효한 초안으로 수락했다. 실제 응답 원문은 없으므로 공급자와 파싱 중 최초 누락 지점은 미확정이다. 기존 OCR은 상단 장식선을 표 첫 행으로 포함하고 셀 내부 줄바꿈을 없앴다.
+- scripts/operator_table.py에서 교차하는 가로·세로선을 측정하고 행마다 실제 칸과 가로 병합을 판단한다. 표의 비율을 유지한 전송 이미지를 동의 전에 표시한다. AI 요청 1건에 표시된 이미지와 칸별 좌표를 넣고 ID·문자만 돌려받는다. 미수신이나 빈칸은 로컬로 보완하고, 감지한 표 문자 칸이 끝까지 비면 적용을 중단한다. 값은 미검수 상태를 유지한다. 새 모듈과 경로는 운영자 빌드에만 포함한다.
+- 비식별 합성 자료로 중복·잘못된 ID, 동의, 키 누락, 중계판 분리, 응답 누락, 타임아웃, 병합, 미판독 중단을 검사한다. 실제 원본, 가격 정보, API 키, 개인 검수 프로젝트는 Git에 넣지 않는다. 원본 1건 로컬 재현에서 15행 5열, 문자 칸 72개, 숫자 금액 39개 일치. 모델명 한 글자 오독이 있어 제공하는 검수 예제만 수동 교정했다. 다른 표의 정확도 보장은 없다.
+- 변환 대상은 가로·세로선이 선명한 표다. 흐린 선, 세로 병합, 복수 표, 바코드 혼재, 로고·색상 복원은 추가 검토한다. 인식된 바코드가 있으면 일반 라벨 경로를 사용한다. 일반 라벨 전체 누락 검사는 별도 과제다. 다음 작업은 비식별 표 실서비스 전사와 비교 검수, 실제 Windows 번들 현장 시험 및 출력이다. 고객용 반영은 별도 결정한다.
+
+### 재현과 배포 범위
+
+- 개발소스에서 `python -B scripts/build_operator.py <검증한_R59_폴더> <신규_출력_폴더>`. R6.7 전용 Setup.exe를 별도 경로에 설치한다. 파일 → AI 사진 도안 변환에서 표 인식 행·열과 전송 영역을 확인한다. 초안에 AI와 로컬에서 채운 개수가 표시된다. 승인 시 Gemini 비용이 발생할 수 있다.
+- `ChaeumLAB_R67_Operator_Designer_Win64.zip` SHA-256 `084f989ef34623de06f1cec597d7a0d5a2fc1475bd869c5a6d7a1fe60045f61f`. 관리 파일 2,370개, CRC, x64 버전, 임시 설치·재설치·제거 통과. 로컬 112건 통과, Windows 전용 3건은 위 워크플로 참조. 실서비스 전송과 실물 인쇄 없이 검사한 서명 전 내부용이다.
+
+## 2026-12-28 · Codex → 제미니카본 · 이전 R6.6 Operator
 
 공동 작업 브랜치는 `codex/chaeumlab-r6-6`이다. [기능 커밋 462e054](https://github.com/nugue3333-dotcom/geobogi-label-project/commit/462e054649a1ec92ab361fc583cdb289efc092a5)에서 R6.5 `db5af3f`를 이어받았다. main과 R6.4 고객용, R6.5 중계 시험 도구는 그대로 유지한다. [Windows 검사 결과](https://github.com/nugue3333-dotcom/geobogi-label-project/actions/workflows/operator-r66.yml?query=branch%3Acodex%2Fchaeumlab-r6-6)를 확인한다.
 
