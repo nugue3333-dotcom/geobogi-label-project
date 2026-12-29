@@ -1474,6 +1474,9 @@ def _looks_like_1d_barcode_box(
 
 
 def _resolve_tesseract_executable(base_dir: Path | None = None) -> Path | None:
+    if getattr(sys, "frozen", False) and (executable_dir() / "ChaeumLAB-RC1.txt").is_file():
+        engine = executable_dir() / OCR_ENGINE_DIR / "tesseract.exe"
+        return engine if engine.is_file() else None
     candidates: list[Path] = []
     for env_name in OCR_TESSERACT_ENV_VARS:
         raw_value = os.environ.get(env_name, "").strip()
@@ -1502,6 +1505,8 @@ def _resolve_tesseract_executable(base_dir: Path | None = None) -> Path | None:
 
 
 def _tesseract_data_dir(tesseract_exe: Path, base_dir: Path | None = None) -> Path | None:
+    if getattr(sys, "frozen", False) and (executable_dir() / "ChaeumLAB-RC1.txt").is_file():
+        return executable_dir() / OCR_ENGINE_DIR / "tessdata"
     candidates = [
         tesseract_exe.parent / "tessdata",
         tesseract_exe.parent.parent / "tessdata",
@@ -2790,7 +2795,8 @@ class LabelDesignerApp(tk.Tk):
         self.base_dir = base_dir
         self.install_dir = executable_dir() if getattr(sys, "frozen", False) else base_dir
         self.file_association_result = None
-        if getattr(sys, "frozen", False) and register_file_association:
+        if (getattr(sys, "frozen", False) and register_file_association
+                and not (self.install_dir / "ChaeumLAB-RC1.txt").is_file()):
             self.file_association_result = ensure_label_file_association(
                 self.install_dir / "라벨디자이너.exe",
                 icon_source=self.install_dir / "assets" / "brand" / "chaeumlab_label_file_icon_white.ico",
@@ -6216,11 +6222,26 @@ class LabelDesignerApp(tk.Tk):
         return self._add_design_reference(Path(source))
 
     def _add_design_reference(self, source: Path) -> bool:
+        original_label = self.template["label"]
         try:
+            if not self.elements and Path(source).suffix.lower() == ".btw":
+                size = read_bartender_preview(source).info.get("sheet_cell_mm")
+                if size:
+                    width, height = size
+                    if not messagebox.askyesno(
+                            "참고 도안 · 한 장 규격 확인",
+                            f"저장된 한 장의 크기는 {width:g} × {height:g} mm입니다. 이 크기로 대조할까요?\n"
+                            "서식·자동 강조·스크립트·DB는 복원되지 않습니다. 인쇄 전에 실제 용지와 값을 확인하세요.",
+                            parent=self, default="no"):
+                        return False
+                    self.template["label"] = dict(original_label, width_mm=width, height_mm=height, columns=1)
             elements = self._editable_template_elements_from_source(source)
         except (OSError, ValueError, Image.DecompressionBombError) as exc:
+            self.template["label"] = original_label
             messagebox.showerror("도안 템플릿 생성", f"도안 파일을 불러올 수 없습니다.\n{exc}")
             return False
+        if self.template["label"] is not original_label:
+            self._load_values_to_controls()
         self.elements.extend(elements)
         self.selected_id = str(elements[0]["id"]) if elements else None
         self.load_selected_properties()

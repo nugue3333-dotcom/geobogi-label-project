@@ -131,4 +131,15 @@ def read_preview_stream(source: BinaryIO) -> Image.Image:
         raise ValueError(_ERROR)
     result = Image.new("RGB", picture.size, "white")
     result.paste(picture.convert("RGB"), mask=paper)
-    return result.crop(bounds)
+    result = result.crop(bounds)
+    if legacy:
+        # Only suggest a size for a complete rectangular sheet with no gaps.
+        offset = body.index(_tag("BackgroundPicturePage")) - 87
+        if offset >= 0:
+            pw, ph, _, top, bottom, left, right, w, h, rows, cols = struct.unpack_from("<11i", body, offset)
+            if (min(top, bottom, left, right) >= 0 and 1 <= rows <= 100 and 1 <= cols <= 100
+                    and 400 <= w <= 38000 and 400 <= h <= 38000
+                    and w * cols + left + right == pw and h * rows + top + bottom == ph
+                    and abs(result.width * h / (result.height * w) - 1) < .01):
+                result.info["sheet_cell_mm"] = (round(w*.0254, 3), round(h*.0254, 3))
+    return result

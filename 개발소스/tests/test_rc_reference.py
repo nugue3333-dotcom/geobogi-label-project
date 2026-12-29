@@ -33,3 +33,44 @@ def test_bad_preview(tmp_path, data):
     f = tmp_path / "bad.btw"
     f.write_bytes(data)
     assert not preview.has_alternate_preview(f)
+
+
+def test_sheet_reference_needs_consent(tmp_path, monkeypatch):
+    from barcode_label_automation import label_designer_app as designer
+    payload = legacy()
+    page = struct.pack("<11i", 8500, 11000, 0, 500, 500, 250, 250, 4000, 2000, 5, 2)
+    stub = doc._tag("BarTender")+doc._tag("idbtlf")
+    marker = doc._tag("BackgroundPicturePage")
+    f = tmp_path / "sheet.btw"
+    f.write_bytes(payload[:-len(zlib.compress(stub+marker))] + zlib.compress(stub+page+bytes(43)+marker))
+    app = designer.LabelDesignerApp.__new__(designer.LabelDesignerApp)
+    app.template = {"label": {"width_mm": 60, "height_mm": 40}}
+    app.base_dir = tmp_path
+    app.elements = []
+    monkeypatch.setattr(designer.messagebox, "askyesno", lambda *a, **kw: False)
+    assert not app._add_design_reference(f)
+    assert app.template["label"]["width_mm"] == 60 and not app.elements
+    monkeypatch.setattr(designer.messagebox, "askyesno", lambda *a, **kw: True)
+    from types import SimpleNamespace
+    app.status_var = SimpleNamespace(set=lambda value: None)
+    for name in ("_load_values_to_controls", "load_selected_properties", "redraw", "_animate_selected_element"):
+        setattr(app, name, lambda: None)
+    assert app._add_design_reference(f)
+    assert app.template["label"] == dict(width_mm=101.6, height_mm=50.8, columns=1)
+    assert not app.elements[0]["printable"]
+
+
+def test_rc_never_uses_another_engine(tmp_path, monkeypatch):
+    from barcode_label_automation import label_designer_app as host
+    monkeypatch.setattr(host.sys, "frozen", True, raising=False)
+    monkeypatch.setattr(host, "executable_dir", lambda: tmp_path)
+    (tmp_path / "ChaeumLAB-RC1.txt").touch()
+    other = tmp_path / "other.exe"
+    other.touch()
+    monkeypatch.setenv("TESSERACT_EXE", str(other))
+    assert host._resolve_tesseract_executable() is None
+    engine = tmp_path / "tools/ocr/tesseract.exe"
+    engine.parent.mkdir(parents=True)
+    engine.touch()
+    assert host._resolve_tesseract_executable() == engine
+    assert host._tesseract_data_dir(engine) == engine.parent / "tessdata"
