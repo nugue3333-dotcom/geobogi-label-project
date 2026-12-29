@@ -70,3 +70,50 @@ def test_embedded_jpeg_only():
     assert snap._photo(payload,0,len(payload))['artist_picture_png']
     with pytest.raises(ValueError):
         snap._photo(payload,0,len(payload)-1)
+
+
+def horizontal():
+    t = runpy.run_path(str(Path(__file__).with_name('test_bartender_document.py')))
+    body = t['body']()
+    for name,val,x in [('key','번호',200),('value','0017',1100)]:
+        old=t['text'](name,val,x,900)
+        new=bytearray(old)
+        struct.pack_into('<i', new,16,0)
+        style=old.index(tag(val))+len(tag(val))
+        struct.pack_into('<ii',new,style+159,0,0)
+        struct.pack_into('<i',new,style+324,0)
+        body=body.replace(old,bytes(new))
+    return t['archive'](body)
+
+
+def test_horizontal_direct(tmp_path):
+    f=tmp_path/'landscape.btw'
+    data=horizontal()
+    f.write_bytes(data)
+    doc=app._load_editor_document(f)
+    first,second,*_=doc['elements']
+    assert first['rotation']==second['rotation']==0
+    assert second['text']=='0017' and not second['review_confirmed']
+    f.write_bytes(data[:-7])
+    with pytest.raises(ValueError,match='RC2.1') as error:
+        app._load_editor_document(f)
+    assert '88734' in str(error.value) and '0017' not in str(error.value).split('bytes')[0]
+    assert not snap.reference_available(f)
+
+
+def test_rejected_table_does_not_autoprint(tmp_path):
+    from barcode_label_automation.bartender_document import _unpack
+    head,body=_unpack(horizontal())
+    first=head.index(b'\x1a')+33
+    from PIL import ImageDraw
+    img=Image.new('RGB',(100,60),'white')
+    ImageDraw.Draw(img).rectangle((10,10,20,20),fill='black')
+    png=runpy.run_path(str(Path(__file__).with_name('test_bartender_preview.py')))['png_record']
+    head=head[:first]+png(img)+png(Image.new('L',img.size))+b'\0\1'
+    f=tmp_path/'unrecognized.btw'
+    f.write_bytes(head+zlib.compress(body.replace(b'TextData',b'UnknownX')))
+    with pytest.raises(ValueError,match='88734'):
+        app._load_editor_document(f)
+    assert snap.reference_available(f)
+    with pytest.raises(ValueError):
+        app._resolve_initial_document(f,tmp_path,print_requested=True)

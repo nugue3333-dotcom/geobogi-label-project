@@ -86,8 +86,11 @@ class Item:
     font_points: float = 12
     scale_x: float = 1
 
+    rotation: int = 270
+
     def rect(self):
-        # Only the observed counterclockwise text orientation is supported.
+        if self.kind == 'text' and self.rotation == 0:
+            return self.x, self.y, self.w, self.h
         return self.x, self.y - self.h if self.kind == 'text' else self.y, self.w, self.h
 
     def element(self):
@@ -95,7 +98,7 @@ class Item:
         d = dict(id=self.name, type=self.kind)
         if self.kind == 'text':
             d.update(text=self.value, field='', review_source='btw', review_confirmed=False,
-                     rotation=270, font_name='Noto Sans CJK KR', font_size=self.font_points,
+                     rotation=self.rotation, font_name='Noto Sans CJK KR', font_size=self.font_points,
                      text_scale_x=self.scale_x,
                      align='left', fit_text_to_box=True, bold=self.bold)
         else:
@@ -119,7 +122,7 @@ def _name(data, pos):
     return name, p + 18
 
 
-def _read_text(data, pos, start, x, y):
+def _read_text(data, pos, start, x, y, mode):
     # A single saved, short UTF-16 value. Reject multi-source and unfamiliar layouts.
     name, p = _name(data, pos)
     _check(data[p:p+13] == b'\0' + EMPTY + bytes(4) + b'\x01\x00\x03\x80')
@@ -130,11 +133,11 @@ def _read_text(data, pos, start, x, y):
     _check(data[end:end+5] == b'\x01'+EMPTY)
     size, _, _, angle, orientation, weight = struct.unpack_from('<6i', data, end+147)
     scale, = struct.unpack_from('<i', data, end+252)
-    _check(-4000 <= size <= -60 and angle == orientation == 900 and 10 <= scale <= 5000)
+    _check(-4000 <= size <= -60 and angle == orientation == mode*900 and 10 <= scale <= 5000)
     # The nested text frame carries its own translated reference point.
     frame = end + 308
     fx, fy, a, b, c = struct.unpack_from('<5i', data, frame)
-    _check((a,b,c) == (0,0,1) and abs(x-fx) <= 2000 and abs(y-fy) <= 2000)
+    _check((a,b,c) == (0,0,mode) and abs(x-fx) <= 2000 and abs(y-fy) <= 2000)
     label, p = _string(data, frame+20)
     _check(label == 'Box Options')
     _, p = _name(data, p+41)
@@ -144,7 +147,9 @@ def _read_text(data, pos, start, x, y):
     em = -size * 1000 / 1440
     advance = sum(1 if ord(ch) >= 256 else 0.56 if ch != ' ' else 0.32 for ch in value)
     width, height = round(em), max(40, round(advance * em * scale / 1000))
-    return Item(name, 'text', x, y, width, height, value=value, bold=weight >= 600,
+    if mode == 0:
+        width, height = height, width
+    return Item(name, 'text', x, y, width, height, rotation=270 if mode else 0, value=value, bold=weight >= 600,
                 coords=(start, frame), font_points=-size / 20, scale_x=scale / 1000), p+8
 
 
@@ -153,8 +158,8 @@ def _read_item(data, start, cls):
     _check(z1 == z2 == 0)
     field, pos = _string(data, start+20)
     if cls == b'TextData':
-        _check(mode == 1 and field in ('DataSource', 'Root.MasterSelectedObject.DataSourceGeneral.DataSource'))
-        return _read_text(data, pos+41, start, x, y)
+        _check(mode in (0,1) and field in ('DataSource', 'Root.MasterSelectedObject.DataSourceGeneral.DataSource'))
+        return _read_text(data, pos+41, start, x, y, mode)
     name, p = _name(data, pos+41)
     if cls == b'BoxData':
         _check(field == 'Box Options' and mode == 0)
@@ -344,7 +349,7 @@ class Document:
         if it is None or not all(math.isfinite(v) and 0 <= v <= 1000 for v in (x_mm,y_mm)):
             raise ValueError('문자 개체와 X·Y 좌표를 확인하세요.')
         x, y = round(x_mm/MM), round(y_mm/MM)
-        if x+it.w > self.width or y < it.h:
+        if x+it.w > self.width or (y < it.h if it.rotation else y+it.h > self.height):
             raise ValueError('문자 영역이 도안 밖으로 나갑니다. 위치를 조정하세요.')
         body = bytearray(self.body)
         for offset in it.coords:

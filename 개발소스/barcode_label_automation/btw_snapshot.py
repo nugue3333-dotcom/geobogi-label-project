@@ -206,7 +206,14 @@ def _grid(data, first, count, w, h):
             if mode:
                 _check('\n' not in value and len(value)<20)
         entries.append((x,y + (0 if mode else (45,0,-45)[anchor//3]),obj,mode))
-    _check(lines and entries and any(obj['type']=='image' for _,_,obj,_ in entries))
+    _check(lines and entries)
+    # A valid table need not contain a picture. Check the trailing object list
+    # even when all records happen to be text or lines.
+    total, = struct.unpack_from('<H',data,pos)
+    _check(total == count)
+    order = struct.unpack_from(f'<{count}H',data,pos+2)
+    _check(len(set(order)) == count and min(order)>1)
+    _check(data.startswith(_definition(b'BackgroundData'), pos+2+count*2+32))
     _check(data.count(BOX, first, data.index(_definition(b'BackgroundData'),pos)) == len(entries))
     _check(any(obj.get('review_source') for _,_,obj,_ in entries))
     result = _cells(lines, entries)
@@ -297,3 +304,62 @@ def editable_snapshot(path):
     except (IndexError, ValueError, StopIteration, struct.error, zlib.error, OSError,
             SyntaxError, OverflowError, Image.DecompressionBombError) as error:
         raise ValueError('저장된 개체나 데이터가 지원 범위와 다릅니다.') from error
+
+def failure_details(path):
+    """No paths, label values, or script bodies in diagnostics."""
+    import hashlib
+    import re
+    try:
+        with path.open('rb') as f:
+            data = f.read(MAX_FILE+1)
+    except OSError:
+        return "RC2.1 · 파일 읽기 실패 · 로컬 복사본과 접근 권한을 확인하세요."
+    if len(data)>MAX_FILE:
+        return "RC2.1 · 16 MiB 읽기 한도 초과"
+    line = f"RC2.1 · {len(data):,} bytes · {hashlib.sha256(data).hexdigest()[:10]}"
+    head,sep,_ = data[:8192].partition(b'\x1a')
+    if not data.startswith(b'\r\nBar Tender Format File\r\n'):
+        return line+"\n표준 BTW 시작 서명을 찾지 못했습니다."
+    match = re.search(rb'CompatibleVersion=([A-Za-z0-9. _-]{1,40}); ArchiveVersion=([0-9]{1,9})',head)
+    if not sep or not match:
+        return line+"\n저장 버전 정보를 읽을 수 없습니다."
+    version,archive = (x.decode('ascii') for x in match.groups())
+    line += f"\n호환 저장 형식 {version} · 내부 번호 {archive}"
+    if archive not in ('88734','88634','113002'):
+        return line+"\n직접 편집을 지원하지 않는 저장 형식입니다."
+    if archive=='88734':
+        try:
+            _,body = _unpack(data)
+        except (ValueError,IndexError,struct.error,zlib.error):
+            return line+"\n2016 문서의 머리글·그림 또는 압축 형식이 지원 구조와 다릅니다."
+        known = {b'TextData':'문자',b'LineData':'선',b'PictureData':'그림',
+                 b'BoxData':'상자',b'RichTextData':'서식 문자',b'ScriptDs':'스크립트'}
+        types = [v for k,v in known.items() if _definition(k) in body]
+        if re.search(rb'\xff\xff\x01\x00..Bc[A-Za-z0-9_]+Data',body,re.S):
+            types.append('바코드')
+        if types:
+            line += "\n감지된 구조 · " + ", ".join(types)
+    return line+"\n개체·배치 또는 저장값을 모두 복원할 수 없어 직접 편집을 중단했습니다."
+
+
+def reference_available(path):
+    """Offer only explicit, nonprinting access after validating archive and PNGs."""
+    try:
+        if path.suffix.lower() != '.btw':
+            return False
+        with path.open('rb') as f:
+            raw=f.read(MAX_FILE+1)
+        _check(len(raw)<=MAX_FILE)
+        header=raw[:8192].split(b'\x1a',1)[0]
+        if b'ArchiveVersion=88734' in header:
+            _,body=_unpack(raw)
+        elif b'ArchiveVersion=113002' in header:
+            _,body=_unpack(raw,archive=113002,version=b'2022 R1')
+        else:
+            return False
+        _check(body.count(_tag('BackgroundPicturePage'))==1)
+        im = read_preview_stream(io.BytesIO(raw))
+        lo,hi = im.convert('L').getextrema()
+        return min(im.size)>=24 and lo<200 and hi-lo>30
+    except (OSError,ValueError,IndexError,zlib.error,struct.error,Image.DecompressionBombError):
+        return False

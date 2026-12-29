@@ -995,7 +995,8 @@ def _load_editor_document(path: Path, *, config_path: Path | None = None) -> dic
             except ValueError:
                 raise original from None
     except (OSError, ValueError) as exc:
-        raise ValueError(f"BarTender 도안(.btw)을 열지 못했습니다.\n{exc}") from exc
+        from .btw_snapshot import failure_details
+        raise ValueError("BarTender 원본 열기 실패\n" + failure_details(path)) from exc
 
 
 def _open_design_image(path: str | Path) -> Image.Image:
@@ -2991,8 +2992,8 @@ class LabelDesignerApp(tk.Tk):
         if self.template_path:
             name = "새 라벨" if self._is_default_template_path() else self.template_path.name
             marker = " *" if self._has_unsaved_changes() else ""
-            return f"채움랩 라벨 디자이너 - {name}{marker}"
-        return "채움랩 라벨 디자이너"
+            return f"채움랩 라벨 디자이너 RC2.1 - {name}{marker}"
+        return "채움랩 라벨 디자이너 RC2.1"
 
     def _show_initial_template_error(self) -> None:
         if self._initial_template_error:
@@ -9778,7 +9779,7 @@ class LabelDesignerApp(tk.Tk):
             self._document_tabs[self._active_document_tab] = self._stash_document_tab()
             self._restore_document_tab(index)
 
-    def _start_document_tab(self, source: Path | None = None, *, reference: Path | None = None) -> None:
+    def _start_document_tab(self, source: Path | None = None, *, reference: Path | None = None, reference_only: bool = False) -> None:
         if not self._tab_switch_allowed():
             return
         if source is not None:
@@ -9809,7 +9810,8 @@ class LabelDesignerApp(tk.Tk):
                 return
         self._draw_document_tabs()
         if reference is not None:
-            self.open_ocr_tools()
+            if not reference_only:
+                self.open_ocr_tools()
         elif source is None:
             self.open_paper_settings()
 
@@ -10396,11 +10398,23 @@ class LabelDesignerApp(tk.Tk):
 
     def _offer_btw_preview(self, source: Path, *, initial: bool = False) -> bool:
         from .bartender_preview import has_alternate_preview
+        from .btw_snapshot import reference_available, failure_details
+        if reference_available(source):
+            if messagebox.askyesno(
+                    "RC2.1 · 참고 그림만 열기",
+                    failure_details(source) + "\n\n저장된 그림만 열까요? 원본과 다를 수 있습니다. "
+                    "그림은 인쇄되지 않으며 편집 가능한 원본 개체가 아닙니다.",
+                    parent=self, default="no"):
+                if initial and not self.elements and not self._has_unsaved_changes():
+                    self._add_design_reference(source)
+                else:
+                    self._start_document_tab(reference=source, reference_only=True)
+            return True
         if not has_alternate_preview(source):
             return False
         accept = messagebox.askyesno(
-            "BarTender 미리보기로 계속",
-            "이 버전은 원본 개체를 직접 열 수 없습니다. 파일에 저장된 미리보기를 새 탭에서 OCR로 읽을까요?\n\n"
+            "RC2.1 · BarTender 미리보기로 계속",
+            failure_details(source) + "\n\n 파일에 저장된 미리보기를 새 탭에서 OCR로 읽을까요?\n\n"
             "미리보기는 이전 내용일 수 있습니다. 참고 그림 자체는 인쇄하지 않습니다. "
             "용지 크기와 인식 결과를 원본과 대조하고 바코드·엑셀 연결을 확인하세요.",
             parent=self, default="no",
@@ -13232,7 +13246,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"복원 기록: {result.rollback_path}")
         return 0
     # The parallel test executable must not take over an installed designer's associations.
-    portable = getattr(sys, "frozen", False) and Path(sys.executable).name.casefold() in ("chaeumlab-btw.exe", "chaeumlab-direct.exe")
+    portable = getattr(sys, "frozen", False) and Path(sys.executable).name.casefold() in ("chaeumlab-btw.exe", "chaeumlab-direct.exe", "chaeumlab-rc2.1.exe")
     if (args.smoke_test or portable) and not args.base_dir:
         base_dir = executable_dir()
     else:
