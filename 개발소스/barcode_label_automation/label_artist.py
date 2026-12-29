@@ -2,7 +2,7 @@
 
 Two bounded record layouts are supported. New 2.x variants must match exactly one. It never executes
 vendor code or reconnects a database. A directly opened document can include
-one verified bitmap supplied alongside the label. Stored directories are ignored.
+one sibling BMP or up to two embedded 2.3 images. Stored directories are ignored.
 Native edits translate known coordinate fields in an immutable source image.
 """
 from __future__ import annotations
@@ -17,7 +17,7 @@ from pathlib import Path, PureWindowsPath
 MAX_SIZE = 2 * 1024 * 1024
 VERSION = struct.pack("<II", 2, 7)
 LEGACY = struct.pack("<II", 2, 3)
-TYPES = {4: b"CEntityText", 6: b"CEntityPicture", 7: b"CEntityBarcode"}
+TYPES = {4: b"CEntityText", 5: b"CEntityText", 6: b"CEntityPicture", 7: b"CEntityBarcode"}
 CLASS_PREFIX = b"\xff\xff\x01\x00"
 PX_MM = 25.4 / 96
 FORMAT_ERROR = "지원 범위 밖의 LAFX 구조이거나 파일이 손상되었습니다. 원본 파일은 변경되지 않습니다."
@@ -41,12 +41,18 @@ def _require(ok: bool) -> None:
         raise ValueError(FORMAT_ERROR)
 
 
-def _string(data: bytes, pos: int) -> tuple[str, int]:
+def _string(data: bytes, pos: int, *, multiline: bool = False) -> tuple[str, int]:
     _require(0 <= pos <= len(data) - 4 and data[pos:pos + 3] == b"\xff\xfe\xff")
     size = data[pos + 3]
-    end = pos + 4 + size * 2
-    _require(size < 255 and end <= len(data))
-    value = data[pos + 4:end].decode("utf-16-le")
+    pos += 4
+    if size == 255:
+        _require(multiline)
+        size, = struct.unpack_from("<H", data, pos)
+        _require(255 <= size <= 4096)
+        pos += 2
+    end = pos + size * 2
+    _require(end <= len(data))
+    value = data[pos:end].decode("utf-16-le")
     _require("\0" not in value)
     return value, end
 
@@ -72,6 +78,7 @@ class Item:
     printable: bool = True
     locked: bool = False
     picture: str = ""
+    embedded_png: str = ""
 
     def geometry(self) -> tuple[float, float, float, float]:
         left, top, right, bottom = self.rect
@@ -82,7 +89,7 @@ def _body(data: bytes, pos: int, tag: int, *, legacy: bool, caption: bool = Fals
     version = data[:8]
     _require(data[pos:pos + 12] == struct.pack("<I", tag) + version)
     name, pos = _string(data, pos + 12)
-    value, pos = _string(data, pos)
+    value, pos = _string(data, pos, multiline=tag == 5)
     # Only allow the verified Lock bit. Reject all unknown adjacent flags.
     flags = data[pos:pos + 9]
     _require(flags in (bytes(9), bytes(4) + b"\x01" + bytes(4)))
@@ -100,23 +107,46 @@ def _body(data: bytes, pos: int, tag: int, *, legacy: bool, caption: bool = Fals
     _require(excluded in (0, 1))
     if tag == 6:
         _require(not value and not field and not caption)
-        stored, pos = _string(data, pos + (52 if legacy else 60))
+        # A 2.3 embedded record has a format and byte count before the
+        # picture. The path follows the data and is only a display hint.
+        fmt, size = struct.unpack_from("<II", data, pos + 36)
+        embedded = version == LEGACY and fmt in (2, 4)
+        if embedded:
+            start = pos + 44
+            stop = start + size
+            _require(size > 0 and stop + 16 <= len(data))
+            _require(data[stop:stop + 16] == bytes(12) + struct.pack("<I", 2))
+            stored, pos = _string(data, stop + 16)
+        else:
+            stored, pos = _string(data, pos + (52 if legacy else 60))
         # Never pass the embedded path to any OS API, including exists().
         leaf = PureWindowsPath(stored).name
         _require(leaf and not re.search(r'[<>:"/\\|?*\x00-\x1f]', leaf) and leaf == leaf.strip())
-        _require(leaf.casefold().endswith(".bmp") and len(leaf) <= 160)
+        extension = {2: ".gif", 4: ".png"}[fmt] if embedded else ".bmp"
+        _require(leaf.casefold().endswith(extension) and len(leaf) <= 160)
         _require(not re.fullmatch(r"(?i:CON|PRN|AUX|NUL|(?:COM|LPT)[0-9¹²³])", leaf.split(".")[0].rstrip()))
+        if embedded:
+            from .artist_picture import read_embedded
+            pos += 28
+            for _ in range(2):
+                dimension, pos = _string(data, pos)
+                _require(bool(re.fullmatch(r"[0-9]{1,4}(?:[.][0-9]{1,3})?", dimension))
+                         and 0 < float(dimension) <= 1000)
+            png = read_embedded(data[start:stop], "GIF" if fmt == 2 else "PNG")
+            return Item(name, "image", "", "", tuple(map(int, rect)), (coords,),
+                        printable=not excluded, locked=locked, picture=leaf, embedded_png=png), pos
         _require(data[pos+28:pos+36] == b"\xff\xfe\xff\0" * 2)
         return Item(name, "image", "", "", tuple(map(int, rect)), (coords,),
                     printable=not excluded, locked=locked, picture=leaf), pos + 36
-    if tag == 4:
+    if tag in (4, 5):
         font, pos = _string(data, pos + (48 if legacy else 56))
         points, = struct.unpack_from("<f", data, pos)
         _require(math.isfinite(points) and 0 < points <= 500)
         _, pos = _string(data, pos + 65)
         end = pos + (8 if legacy else 16)
         _require(end <= len(data))
-        return Item(name, "text", value, field, tuple(map(int, rect)), (coords,),
+        kind = "multiline_text" if tag == 5 else "text"
+        return Item(name, kind, value, field, tuple(map(int, rect)), (coords,),
                     font=font, points=points, printable=not excluded, locked=locked), end
 
     # Measure relative to each variable-length record, never to the file.
@@ -207,12 +237,15 @@ class Label:
             if item.locked:
                 obj["locked"] = True
             if item.kind == "image":
-                if picture_dir is None:
-                    raise ValueError("그림이 있는 도안은 라벨디자이너의 파일 → 열기에서 여세요.")
-                from .artist_picture import read_sibling
-                obj.update(text=item.picture, image_fit="stretch", artist_picture_png=read_sibling(picture_dir, item.picture))
+                png = item.embedded_png
+                if not png:
+                    if picture_dir is None:
+                        raise ValueError("그림이 있는 도안은 라벨디자이너의 파일 → 열기에서 여세요.")
+                    from .artist_picture import read_sibling
+                    png = read_sibling(picture_dir, item.picture)
+                obj.update(text=item.picture, image_fit="stretch", artist_picture_png=png)
                 del obj["review_source"], obj["review_confirmed"]
-            elif symbologies is None:
+            elif symbologies is None or item.kind == "multiline_text":
                 if "{{" in item.value or "}}" in item.value:
                     raise ValueError("외부 데이터 수식이 있는 도안은 원본 프로그램에서 확인하세요.")
                 obj["source_field_hint"] = item.field
@@ -283,27 +316,32 @@ def _parse_layout(data: bytes, legacy: bool) -> Label:
              and h == round(float(height) / PX_MM) and 1 <= count <= 128)
     pos = first - 4
     items: list[Item] = []
-    classes: dict[int, int] = {}
+    classes: dict[int, bytes] = {}
+    pictures = 0
     for i in range(count):
         tag, = struct.unpack_from("<I", data, pos)
-        if tag not in TYPES:
+        if tag not in TYPES or (tag == 5 and data[:8] != LEGACY):
             raise _UnsupportedObject(f"{i+1}번째 개체 종류({tag})를 지원하지 않습니다.")
+        if tag == 6:
+            pictures += 1
+            _require(pictures <= 2)
         pos += 4
         if data[pos:pos + 4] == CLASS_PREFIX:
             length, = struct.unpack_from("<H", data, pos + 4)
             _require(data[pos + 6:pos + 6 + length] == TYPES[tag])
-            classes[0x8001 + i + len(classes)] = tag
+            classes[0x8001 + i + len(classes)] = TYPES[tag]
             pos += 6 + length
         else:
             ref, = struct.unpack_from("<H", data, pos)
-            _require(classes.get(ref) == tag)
+            _require(classes.get(ref) == TYPES[tag])
             pos += 2
         item, pos = _body(data, pos, tag, legacy=legacy)
         _require(bool(item.name.strip()) and not any(old.name == item.name for old in items))
         items.append(item)
     _require(pos == len(data))
-    _require(sum(bool(i.picture) for i in items) <= 1)
-    _require(any(i.kind in ("text", "barcode") for i in items))
+    if pictures > 1:
+        _require(all(i.embedded_png for i in items if i.kind == "image"))
+    _require(any(i.kind in ("text", "multiline_text", "barcode") for i in items))
     label = Label(data, printer, dpi, float(width), float(height), tuple(items))
     _require(all(label._inside(o.rect) for o in items))
     return label

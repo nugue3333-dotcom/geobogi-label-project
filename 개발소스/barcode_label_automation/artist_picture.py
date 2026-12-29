@@ -1,4 +1,4 @@
-"""A single local BMP from a supported label can travel in the edited copy."""
+"""Portable artwork for Label Artist copies, without external directory lookups."""
 from __future__ import annotations
 
 import base64
@@ -45,6 +45,28 @@ def read_sibling(directory: Path, name: str) -> str:
     except (OSError, ValueError, Image.DecompressionBombError) as exc:
         raise ValueError(f"라벨과 같은 폴더에 원본 그림 ‘{name}’을 넣고 다시 여세요. "
                          f"그림을 확인할 수 없어 도안을 열지 않았습니다.\n{exc}") from exc
+    return _encode(image, name)
+
+
+def read_embedded(payload: bytes, kind: str) -> str:
+    """Decode a single bounded frame. Do not load artwork by its historical path."""
+    if kind not in ("GIF", "PNG") or not 0 < len(payload) <= MAX_BITMAP_BYTES:
+        raise ValueError("지원하지 않는 내장 그림입니다.")
+    if kind == "GIF" and not payload.endswith(b";"):
+        raise ValueError("GIF 그림의 끝을 찾을 수 없습니다.")
+    if kind == "PNG" and not payload.endswith(b"\x00\x00\x00\x00IEND\xaeB\x60\x82"):
+        raise ValueError("PNG 그림의 끝을 찾을 수 없습니다.")
+    try:
+        if kind == "PNG":
+            with Image.open(BytesIO(payload), formats=["PNG"]) as source:
+                source.verify()
+        image = _image(payload, kind)
+    except (OSError, SyntaxError, ValueError, Image.DecompressionBombError) as exc:
+        raise ValueError("내장 그림을 확인할 수 없습니다.") from exc
+    return _encode(image, kind)
+
+
+def _encode(image: Image.Image, name: str) -> str:
     buffer = BytesIO()
     # Exclude paths, profiles, and unrelated input metadata from the label.
     image.info.clear()

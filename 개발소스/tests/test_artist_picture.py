@@ -186,3 +186,93 @@ def test_ambiguous_layout_is_rejected(monkeypatch):
     monkeypatch.setattr(artist, "_parse_layout", lambda data, legacy: label)
     with pytest.raises(ValueError, match="두 가지"):
         artist.parse(variant(4, 3))
+
+
+def embedded_example(*, animated=False, extended=False):
+    """Synthetic 2.3 records with class references and variable image lengths."""
+    from io import BytesIO
+
+    version = struct.pack("<II", 2, 3)
+    raw = version + string("Demo") + bytes(5) + struct.pack("<I", 203) + bytes(3)
+    raw += string() + string("72") + string("40") + struct.pack("<4I", 96, 272, 151, 4)
+
+    def record(tag, name, value, bounds, ref=None):
+        cls = artist.TYPES[tag]
+        header = struct.pack("<H", ref) if ref else struct.pack("<HHH", 65535, 1, len(cls)) + cls
+        return (struct.pack("<I", tag) + header + struct.pack("<I", tag) + version
+                + string(name) + value + bytes(9) + struct.pack("<4d", *bounds)
+                + string() + bytes(44) + string() * 2)
+
+    for index, y in enumerate([4, 58]):
+        value = string("한글\r\n\r\nLOT 00070  ")
+        if extended and not index:
+            value = b"\xff\xfe\xff\xff" + struct.pack("<H", 260) + ("가" * 260).encode("utf-16le")
+        raw += record(5, f"note{index}", value, (6, y, 145, y + 48), 0x8001 if index else None)
+        raw += bytes(48) + string("Demo") + struct.pack("<f", 11) + bytes(61) + string("text") + bytes(8)
+    for index, (fmt, name) in enumerate([(2, "GIF"), (4, "PNG")]):
+        image = Image.new("RGB", (17, 13), "white")
+        image.putpixel((5, 6), (0, 0, 0))
+        buf = BytesIO()
+        if animated and name == "GIF":
+            image.save(buf, name, save_all=True, append_images=[Image.new("RGB", image.size, "black")])
+        else:
+            image.save(buf, name)
+        payload = buf.getvalue()
+        y = 10 + 60 * index
+        raw += record(6, f"mark{index}", string(), (180, y, 225, y + 42), 0x8004 if index else None)
+        raw += bytes(36) + struct.pack("<II", fmt, len(payload)) + payload + bytes(12) + struct.pack("<I", 2)
+        raw += string("Z:\\Unconnected\\symbol." + name.lower()) + bytes(28) + string("11.91") + string("11.11")
+    return raw
+
+
+def test_multiline_and_two_embedded_images_survive_open_move_and_print(tmp_path, monkeypatch):
+    from dataclasses import replace
+    from barcode_label_automation import artist_picture
+    from barcode_label_automation.config import load_config
+    monkeypatch.setattr(artist_picture, "read_sibling", lambda *_: pytest.fail("unexpected disk lookup"))
+    src = tmp_path / "sample.lafx"
+    data = embedded_example()
+    src.write_bytes(data)
+    label = artist.read_label(src)
+    assert label.moved("mark1", 1, 0).moved("mark1", -1, 0).data == data
+    draft = designer._load_editor_document(src)
+    assert "Unconnected" not in json.dumps(draft)
+    assert [e["type"] for e in draft["elements"]] == ["multiline_text"] * 2 + ["image"] * 2
+    for item in draft["elements"][2:]:
+        assert not item["image_path"]
+        assert decode_picture(item["artist_picture_png"]).getpixel((5, 6)) == (0, 0, 0, 255)
+    with pytest.raises(ValueError, match="미확인"):
+        renderer(draft, tmp_path)._validate_output_row({}, row_number=1)
+    for item in draft["elements"][:2]:
+        assert item["text"] == "한글\r\n\r\nLOT 00070  "
+        item["review_confirmed"] = True
+    saved = tmp_path / "again.cllabel"
+    designer._atomic_write_json(saved, draft)
+    app = renderer(designer.load_template_file(saved), tmp_path)
+    app._validate_output_row({}, row_number=1)
+    assert app.render_preview_image().tobytes() == renderer(draft, tmp_path).render_preview_image().tobytes()
+    cfg = load_config(tmp_path / "config.ini")
+    cfg = replace(cfg, label=replace(cfg.label, width_mm=72, height_mm=40))
+    assert app.render_designer_print_command(cfg, {}, 1)
+    assert src.read_bytes() == data
+
+
+def test_extended_multiline_length_is_bounded():
+    data = embedded_example(extended=True)
+    assert artist.parse(data).items[0].value == "가" * 260
+    with pytest.raises(ValueError):
+        artist.parse(data.replace(b"\xff\xfe\xff\xff\x04\x01", b"\xff\xfe\xff\xff\xff\xff", 1))
+
+
+@pytest.mark.parametrize("bad", [
+    lambda raw: raw[:-1],
+    lambda raw: raw.replace(b"\x89PNG", b"NONE"),
+    lambda raw: raw.replace(b"GIF8", b"NONE"),
+    lambda raw: raw.replace(string("11.91"), string("NaN")),
+    lambda raw: raw.replace(b"\x04\x80\x06\x00", b"\x01\x80\x06\x00"),
+    lambda raw: raw[:raw.index(b"GIF8")-4] + b"\xff"*4 + raw[raw.index(b"GIF8"):],
+    lambda raw: embedded_example(animated=True),
+])
+def test_invalid_embedded_records_never_yield_partial_labels(bad):
+    with pytest.raises(ValueError):
+        artist.parse(bad(embedded_example()))
