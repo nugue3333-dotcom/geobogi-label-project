@@ -184,7 +184,7 @@ DESIGNER_OPEN_TYPES = [
 ]
 DIRECT_FORMATS = {".btw": "BarTender", ".lafx": "Label Artist-II"}
 ARTIST_EDIT_NOTICE = "Label Artist-II 편집용 사본 · 엑셀 미연결 · 바코드 규격과 값을 확인하세요. Ctrl+P 인쇄 · Ctrl+S 새 도안 저장"
-BTW_EDIT_NOTICE = "BarTender 편집용 사본 · 글꼴과 위치를 확인하세요. Ctrl+P로 인쇄하고 Ctrl+S로 새 도안을 저장하세요."
+BTW_EDIT_NOTICE = "BarTender 편집용 사본 · 저장값 기준 · DB·자동 강조 미연결 · 서식과 위치 확인 후 Ctrl+S로 새 도안 저장"
 IMAGE_FILE_TYPES = [
     ("Photoshop/사진 파일", "*.psd *.png *.jpg *.jpeg *.bmp *.gif *.tif *.tiff *.webp"),
     ("Photoshop", "*.psd"),
@@ -986,7 +986,14 @@ def _load_editor_document(path: Path, *, config_path: Path | None = None) -> dic
         if b"ArchiveVersion=113002" in header:
             from .bartender_named import read_named
             return normalize_template(read_named(path))
-        return normalize_template(read_document(path).editable_template())
+        try:
+            return normalize_template(read_document(path).editable_template())
+        except ValueError as original:
+            from .btw_snapshot import editable_snapshot
+            try:
+                return normalize_template(editable_snapshot(path))
+            except ValueError:
+                raise original from None
     except (OSError, ValueError) as exc:
         raise ValueError(f"BarTender 도안(.btw)을 열지 못했습니다.\n{exc}") from exc
 
@@ -6600,7 +6607,8 @@ class LabelDesignerApp(tk.Tk):
         dialog.rowconfigure(1, weight=1)
         ttk.Label(
             dialog,
-            text=("문자·바코드 값과 배치를 확인하세요. 원본 DB는 자동 연결되지 않습니다. 다음 화면에서 프린터와 매수를 선택합니다."
+            text=("BarTender 저장값입니다. DB·스크립트·자동 강조는 적용되지 않습니다. 원본과 값·강조 표시·배치를 대조하세요."
+                  if "BarTender" in origins else "문자·바코드 값과 배치를 확인하세요. 원본 DB는 자동 연결되지 않습니다. 다음 화면에서 프린터와 매수를 선택합니다."
                   if then_print else "원본과 값을 대조한 뒤 '전체 값 확인'을 누르세요. 잘못된 값은 먼저 수정하세요."),
             style="Title.TLabel", wraplength=720,
         ).grid(row=0, column=0, sticky="w", padx=18, pady=(16, 10))

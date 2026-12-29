@@ -2,7 +2,7 @@
 
 Two bounded record layouts are supported. New 2.x variants must match exactly one. It never executes
 vendor code or reconnects a database. A directly opened document can include
-one sibling BMP or up to two embedded 2.3 images. Stored directories are ignored.
+one sibling BMP or up to four embedded legacy-layout images. Stored directories are ignored.
 Native edits translate known coordinate fields in an immutable source image.
 """
 from __future__ import annotations
@@ -110,7 +110,7 @@ def _body(data: bytes, pos: int, tag: int, *, legacy: bool, caption: bool = Fals
         # A 2.3 embedded record has a format and byte count before the
         # picture. The path follows the data and is only a display hint.
         fmt, size = struct.unpack_from("<II", data, pos + 36)
-        embedded = version == LEGACY and fmt in (2, 4)
+        embedded = legacy and fmt in (2, 4)
         if embedded:
             start = pos + 44
             stop = start + size
@@ -320,11 +320,11 @@ def _parse_layout(data: bytes, legacy: bool) -> Label:
     pictures = 0
     for i in range(count):
         tag, = struct.unpack_from("<I", data, pos)
-        if tag not in TYPES or (tag == 5 and data[:8] != LEGACY):
+        if tag not in TYPES or (tag == 5 and not legacy):
             raise _UnsupportedObject(f"{i+1}번째 개체 종류({tag})를 지원하지 않습니다.")
         if tag == 6:
             pictures += 1
-            _require(pictures <= 2)
+            _require(pictures <= 4)
         pos += 4
         if data[pos:pos + 4] == CLASS_PREFIX:
             length, = struct.unpack_from("<H", data, pos + 4)
@@ -340,6 +340,7 @@ def _parse_layout(data: bytes, legacy: bool) -> Label:
         items.append(item)
     _require(pos == len(data))
     if pictures > 1:
+        _require(sum(len(i.embedded_png or "") for i in items) <= 4000000)
         _require(all(i.embedded_png for i in items if i.kind == "image"))
     _require(any(i.kind in ("text", "multiline_text", "barcode") for i in items))
     label = Label(data, printer, dpi, float(width), float(height), tuple(items))
