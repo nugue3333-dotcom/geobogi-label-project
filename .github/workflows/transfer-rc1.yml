@@ -1,0 +1,75 @@
+name: Verify and transfer RC1 installer
+on:
+  push:
+    branches: [delivery/rc1-setup-52454908961]
+permissions:
+  actions: read
+jobs:
+  transfer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Retrieve and verify the exact RC1 archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api repos/$GITHUB_REPOSITORY/actions/artifacts/18118825718/zip > RC1.zip
+          echo "523371ee7d1b2f8f47ab0f6807fe36db1bab607cdf6b186da76bdf8a1e102c08  RC1.zip" | sha256sum -c -
+          unzip -t RC1.zip
+          split -d -b 96M RC1.zip part
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rc1-part00
+          path: part00
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rc1-part01
+          path: part01
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rc1-part02
+          path: part02
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rc1-part03
+          path: part03
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rc1-part04
+          path: part04
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rc1-part05
+          path: part05
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rc1-part06
+          path: part06
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rc1-part07
+          path: part07
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
