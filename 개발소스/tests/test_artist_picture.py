@@ -276,3 +276,29 @@ def test_extended_multiline_length_is_bounded():
 def test_invalid_embedded_records_never_yield_partial_labels(bad):
     with pytest.raises(ValueError):
         artist.parse(bad(embedded_example()))
+
+
+@pytest.mark.parametrize("lang,brand", [("slcs", "bixolon"), ("tspl", "tsc"), ("zpl", "zebra")])
+@pytest.mark.parametrize("kind", ["GIF", "PNG"])
+def test_transparent_artwork_prints_on_white_stock(tmp_path, lang, brand, kind):
+    from dataclasses import replace
+    from io import BytesIO
+    from barcode_label_automation.config import load_config
+    from scripts.check_direct_barcodes import extract
+
+    artwork = Image.new("RGBA", (24, 24), (0, 0, 0, 0))
+    ImageDraw.Draw(artwork).rectangle((7, 7, 16, 16), fill="black")
+    buf = BytesIO()
+    artwork.save(buf, kind)
+    from barcode_label_automation.artist_picture import read_embedded
+    encoded = read_embedded(buf.getvalue(), kind)
+    element = dict(type="image", x=1, y=1, width=10, height=10,
+                   image_fit="stretch", artist_picture_png=encoded)
+    draft = designer.normalize_template(dict(label=dict(width_mm=30, height_mm=30), elements=[element]))
+    app = renderer(draft, tmp_path)
+    cfg = load_config(tmp_path / "config.ini")
+    cfg = replace(cfg, printer=replace(cfg.printer, brand=brand, language=lang),
+                  label=replace(cfg.label, width_mm=30, height_mm=30, dpi=203))
+    bitmap = extract(lang, app.render_designer_print_command(cfg, {}, 1))
+    assert bitmap.getpixel((1, 1)) and not bitmap.getpixel((40, 40))
+    assert decode_picture(encoded).getpixel((0, 0)) == (255, 255, 255, 255)

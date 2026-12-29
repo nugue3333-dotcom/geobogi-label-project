@@ -63,6 +63,13 @@ def read_embedded(payload: bytes, kind: str) -> str:
         image = _image(payload, kind)
     except (OSError, SyntaxError, ValueError, Image.DecompressionBombError) as exc:
         raise ValueError("내장 그림을 확인할 수 없습니다.") from exc
+    # The 2.3 importer targets opaque white label stock. Preserve the source
+    # archive but remove hidden RGB from transparent pixels before resampling,
+    # including when an edited copy is printed by older desktop versions.
+    if image.getchannel("A").getextrema()[0] < 255:
+        paper = Image.new("RGBA", image.size, "white")
+        paper.alpha_composite(image)
+        image = paper
     return _encode(image, kind)
 
 
