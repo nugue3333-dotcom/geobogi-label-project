@@ -1,13 +1,13 @@
 ﻿[Setup]
-AppId=ChaeumLAB.LabelDesigner.Next
-AppName=채움랩 라벨디자이너 Next
+AppId=ChaeumLAB.LabelDesigner.Next.RC1
+AppName=채움랩 라벨디자이너 Next RC1
 AppVersion=v1.00
-VersionInfoVersion=2026.12.28.1
+VersionInfoVersion=2026.12.29.1
 ChangesAssociations=yes
 VersionInfoProductVersion=1.0.0.0
 VersionInfoProductTextVersion=v1.00
-DefaultDirName={autopf}\ChaeumLAB\LabelDesigner Next
-DefaultGroupName=채움랩 라벨디자이너 Next
+DefaultDirName={autopf}\ChaeumLAB\LabelDesigner Next RC1
+DefaultGroupName=채움랩 라벨디자이너 Next RC1
 OutputDir=output
 OutputBaseFilename=Setup
 WizardStyle=modern
@@ -23,14 +23,14 @@ Source: "..\config.example.ini"; DestDir: "{app}"; DestName: "config.ini"; Flags
 ; prepare_next_payload.py includes the entire verified tools/ocr tree exactly once.
 Source: "payload\*"; DestDir: "{app}"; Excludes: "config.ini,barcode_db.xlsx,print_queue.xlsx,labels.xlsx"; Flags: recursesubdirs
 [Registry]
-Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.btw\shell\ChaeumLAB.Next.Edit"; ValueType: string; ValueName: ""; ValueData: "채움랩으로 편집"; Flags: uninsdeletekey
-Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.btw\shell\ChaeumLAB.Next.Edit"; ValueType: string; ValueName: "Icon"; ValueData: """{app}\라벨디자이너.exe"",0"
-Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.btw\shell\ChaeumLAB.Next.Edit"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Single"
-Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.btw\shell\ChaeumLAB.Next.Edit\command"; ValueType: string; ValueName: ""; ValueData: """{app}\라벨디자이너.exe"" ""%1"""
-Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.lafx\shell\ChaeumLAB.Next.Edit"; ValueType: string; ValueName: ""; ValueData: "채움랩으로 편집"; Flags: uninsdeletekey
-Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.lafx\shell\ChaeumLAB.Next.Edit"; ValueType: string; ValueName: "Icon"; ValueData: """{app}\라벨디자이너.exe"",0"
-Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.lafx\shell\ChaeumLAB.Next.Edit"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Single"
-Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.lafx\shell\ChaeumLAB.Next.Edit\command"; ValueType: string; ValueName: ""; ValueData: """{app}\라벨디자이너.exe"" ""%1"""
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.btw\shell\ChaeumLAB.Next.RC1.Edit"; ValueType: string; ValueName: ""; ValueData: "채움랩 RC1으로 편집"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.btw\shell\ChaeumLAB.Next.RC1.Edit"; ValueType: string; ValueName: "Icon"; ValueData: """{app}\라벨디자이너.exe"",0"
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.btw\shell\ChaeumLAB.Next.RC1.Edit"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Single"
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.btw\shell\ChaeumLAB.Next.RC1.Edit\command"; ValueType: string; ValueName: ""; ValueData: """{app}\라벨디자이너.exe"" ""%1"""
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.lafx\shell\ChaeumLAB.Next.RC1.Edit"; ValueType: string; ValueName: ""; ValueData: "채움랩 RC1으로 편집"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.lafx\shell\ChaeumLAB.Next.RC1.Edit"; ValueType: string; ValueName: "Icon"; ValueData: """{app}\라벨디자이너.exe"",0"
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.lafx\shell\ChaeumLAB.Next.RC1.Edit"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Single"
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.lafx\shell\ChaeumLAB.Next.RC1.Edit\command"; ValueType: string; ValueName: ""; ValueData: """{app}\라벨디자이너.exe"" ""%1"""
 
 [Icons]
 Name: "{group}\사용설명서"; Filename: "{app}\docs\Next_고객_사용설명서.pdf"

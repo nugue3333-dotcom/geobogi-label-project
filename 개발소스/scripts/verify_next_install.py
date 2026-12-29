@@ -69,10 +69,10 @@ def verify_edit_commands(directory: Path, previous: dict[str, str | None]) -> No
     designer = directory / "라벨디자이너.exe"
     expected = f'"{designer}" "%1"'
     for extension in previous:
-        key = rf"SystemFileAssociations\{extension}\shell\ChaeumLAB.Next.Edit"
+        key = rf"SystemFileAssociations\{extension}\shell\ChaeumLAB.Next.RC1.Edit"
         title = winreg.QueryValue(winreg.HKEY_CLASSES_ROOT, key)
         command = winreg.QueryValue(winreg.HKEY_CLASSES_ROOT, key + r"\command")
-        if (title != "채움랩으로 편집" or not designer.is_file()
+        if (title != "채움랩 RC1으로 편집" or not designer.is_file()
                 or command.casefold() != expected.casefold()):
             raise RuntimeError(f"Unsafe or broken {extension} Explorer edit verb: {command}")
         print(f"Verified {extension}: quoted edit-only Explorer command, default handler unchanged", flush=True)

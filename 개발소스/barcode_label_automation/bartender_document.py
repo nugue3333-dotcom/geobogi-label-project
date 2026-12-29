@@ -388,7 +388,19 @@ def read_document(path: Path) -> Document:
     if path.suffix.lower() != '.btw':
         raise ValueError('BarTender 도안(.btw)을 선택하세요.')
     with path.open('rb') as f:
-        return parse(f.read(MAX_FILE+1))
+        raw = f.read(MAX_FILE+1)
+    try:
+        return parse(raw)
+    except ValueError as exc:
+        if b"ArchiveVersion=88634" in raw[:8192].split(b"\x1a", 1)[0]:
+            raise ValueError("BarTender 10.1은 직접 편집할 수 없습니다. 검증된 미리보기 또는 원본 앱에서 내보낸 PNG를 사용하세요. 자동 강조와 DB는 복원되지 않습니다.") from exc
+        try:
+            _, body = _unpack(raw)
+        except (ValueError, struct.error, IndexError, zlib.error):
+            raise exc
+        if _definition(b"PictureData") in body:
+            raise ValueError("BarTender 2016 호환 문서에 그림이 있어 직접 편집을 중단했습니다. 도안 불러오기에서 참고 그림으로 열고 용지 크기·여백과 인쇄값을 대조하세요.") from exc
+        raise
 
 
 def save_new(doc: Document, path: Path):

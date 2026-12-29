@@ -2,6 +2,8 @@
 from io import BytesIO
 from pathlib import Path
 import re
+import struct
+import zlib
 from typing import BinaryIO
 
 from PIL import Image, ImageOps
@@ -22,6 +24,8 @@ def _read_preview_png(source: BinaryIO) -> Image.Image:
         raise ValueError(_ERROR)
     with Image.open(BytesIO(data), formats=["PNG"]) as image:
         if image.width * image.height > 8_000_000:
+            raise ValueError(_ERROR)
+        if getattr(image, "n_frames", 1) != 1:
             raise ValueError(_ERROR)
         image.verify()
     with Image.open(BytesIO(data), formats=["PNG"]) as image:
@@ -67,15 +71,55 @@ def read_preview_stream(source: BinaryIO) -> Image.Image:
     end = header.find(b"\x1a")
     if not header.startswith(b"\r\nBar Tender Format File\r\n") or end < 0:
         raise ValueError(_ERROR)
-    # Supported prefix has two embedded images and an empty UTF-16 name.
-    if header[end+5:end+9] != b"\x02\x00\x00\x00" or header[end+25:end+29] != b"\xff\xfe\xff\x00":
+    if header[end+5:end+9] != b"\x02\x00\x00\x00":
         raise ValueError(_ERROR)
-    source.seek(end + 33)
+    source.seek(end + 25)
+    if source.read(3) != b"\xff\xfe\xff":
+        raise ValueError(_ERROR)
+    code = source.read(1)
+    if not code:
+        raise ValueError(_ERROR)
+    units = code[0]
+    if units == 255:
+        length = source.read(2)
+        units = int.from_bytes(length, "little")
+        if len(length) != 2 or not 255 <= units <= 4096:
+            raise ValueError(_ERROR)
+    label = source.read(units * 2)
+    if len(label) != units * 2:
+        raise ValueError(_ERROR)
+    label.decode("utf-16-le")
+    marker = source.read(4)
+    legacy = header[end+1:end+5] == struct.pack("<I", 88634)
+    if units or legacy:
+        if (not legacy or header[end+1:end+17] != struct.pack("<4I", 88634, 2, 0, 88634)
+                or re.findall(rb"^Document: ([^\r\n]+)", header[:end], re.M)
+                != [b"CompatibleVersion=10.1; ArchiveVersion=88634"]
+                or marker not in (bytes(4), struct.pack("<I", 1))):
+            raise ValueError(_ERROR)
+    elif marker != bytes(4):
+        raise ValueError(_ERROR)
     try:
         picture = _read_preview_png(source)
         mask = _read_preview_png(source)
     except (OSError, SyntaxError, Image.DecompressionBombError) as exc:
         raise ValueError(_ERROR) from exc
+    if legacy:
+        # Only allow a reference after checking the complete bounded envelope.
+        remaining = 16 * 1024 * 1024 - source.tell()
+        if remaining < 3 or source.read(2) != b"\x00\x01":
+            raise ValueError(_ERROR)
+        stream = zlib.decompressobj()
+        try:
+            body = stream.decompress(source.read(remaining - 1), 4 * 1024 * 1024 + 1)
+        except zlib.error as exc:
+            raise ValueError(_ERROR) from exc
+        from .bartender_document import _tag
+        if (not stream.eof or stream.unused_data or stream.unconsumed_tail or source.read(1)
+                or len(body) > 4 * 1024 * 1024
+                or not body.startswith(_tag("BarTender") + _tag("idbtlf"))
+                or body.count(_tag("BackgroundPicturePage")) != 1):
+            raise ValueError(_ERROR)
     if picture.mode not in ("RGB", "RGBA") or mask.mode not in ("P", "L", "1") or picture.size != mask.size:
         raise ValueError(_ERROR)
     colors = mask.convert("RGB").getcolors(2)

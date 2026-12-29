@@ -45,7 +45,10 @@ def ensure_user_data_dir(install_dir: Path) -> Path:
 
 
 def _local_app_data_dir() -> Path:
-    return _base_local_app_data_dir() / APP_DATA_VENDOR_DIR_NAME / APP_DATA_PRODUCT_DIR_NAME
+    name = APP_DATA_PRODUCT_DIR_NAME
+    if getattr(sys, "frozen", False) and (executable_dir() / "ChaeumLAB-RC1.txt").is_file():
+        name += "-RC1"
+    return _base_local_app_data_dir() / APP_DATA_VENDOR_DIR_NAME / name
 
 
 def _legacy_local_app_data_dir() -> Path:
