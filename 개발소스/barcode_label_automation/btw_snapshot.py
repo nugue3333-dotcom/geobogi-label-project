@@ -313,10 +313,10 @@ def failure_details(path):
         with path.open('rb') as f:
             data = f.read(MAX_FILE+1)
     except OSError:
-        return "RC2.1 · 파일 읽기 실패 · 로컬 복사본과 접근 권한을 확인하세요."
+        return "RC2.1 · .btw · 파일 읽기 실패 · 로컬 복사본과 접근 권한을 확인하세요."
     if len(data)>MAX_FILE:
-        return "RC2.1 · 16 MiB 읽기 한도 초과"
-    line = f"RC2.1 · {len(data):,} bytes · {hashlib.sha256(data).hexdigest()[:10]}"
+        return "RC2.1 · .btw · 16 MiB 읽기 한도 초과"
+    line = f"RC2.1 · .btw · {len(data):,} bytes · {hashlib.sha256(data).hexdigest()[:10]}"
     head,sep,_ = data[:8192].partition(b'\x1a')
     if not data.startswith(b'\r\nBar Tender Format File\r\n'):
         return line+"\n표준 BTW 시작 서명을 찾지 못했습니다."
@@ -353,8 +353,6 @@ def reference_available(path):
         header=raw[:8192].split(b'\x1a',1)[0]
         if b'ArchiveVersion=88734' in header:
             _,body=_unpack(raw)
-        elif b'ArchiveVersion=113002' in header:
-            _,body=_unpack(raw,archive=113002,version=b'2022 R1')
         else:
             return False
         _check(body.count(_tag('BackgroundPicturePage'))==1)
