@@ -12,8 +12,10 @@ def test_installer_materials_and_help_shortcuts_are_current(tmp_path: Path) -> N
     files.verify_public_files(tmp_path)
     for guide in files.TEXT_GUIDES:
         contents = (tmp_path / guide).read_text(encoding="utf-8-sig")
-        for required in (__version__, "F1", "Ctrl+O", ".btw", ".lafx", ".cllabel", "Ctrl+Shift+O",
-                         "자동 이전되지 않습니다", "프린터 설정", r"%LOCALAPPDATA%\ChaeumLAB\LabelPrintNext"):
+        for required in (__version__, "설치 및 사용 안내", "ChaeumLAB_100_Offline_Setup.exe",
+                         ".cllabel", "Ctrl + S", "Ctrl + R", "Ctrl + P",
+                         "자동으로 가져오지 않습니다", "프린터 설정",
+                         rf"%LOCALAPPDATA%\Programs\ChaeumLAB\{__version__}"):
             assert required in contents
         assert "프린터설정.exe" not in contents
     assert len(files.PDF_GUIDES) >= 5

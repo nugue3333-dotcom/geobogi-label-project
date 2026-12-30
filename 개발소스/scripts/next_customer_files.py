@@ -56,7 +56,8 @@ def stage_public_files(directory: Path) -> None:
         shutil.copyfile(ROOT / ZINT / name, directory / ZINT / name)
     verify_zint(directory)
     text = quick_start_text()
-    if __version__ not in text or r"%LOCALAPPDATA%\ChaeumLAB\LabelPrintNext" not in text:
+    install_folder = rf"%LOCALAPPDATA%\Programs\ChaeumLAB\{__version__}"
+    if __version__ not in text or install_folder not in text:
         raise ValueError("The quick start guide must match the release and working folder")
     shutil.copyfile(ROOT / QUICK, directory / WORD)
     for name in TEXT_GUIDES:
