@@ -68,3 +68,29 @@ def test_reject_invalid_envelope(tmp_path, corruption):
 def test_no_template_tokens_or_invalid_lengths(tmp_path):
     malicious = VALUE + _tag("{{UNTRUSTED}}") + b"\1" + EMPTY
     assert saved_fields(document(tmp_path, malicious + VALUE + EMPTY[:3] + b"\xff")) == []
+
+
+def test_local_literal_only():
+    from barcode_label_automation.btw_fields import _literal
+    one = VALUE + _tag("00009") + b"\1" + EMPTY
+    assert _literal(one, 88734) == "00009"
+    for block in [one + one, VALUE + _tag("file.column") + b"\1" + _tag("COLUMN"),
+                  VALUE + _tag("Sample Text") + b"\1" + EMPTY, one[:-1]]:
+        assert _literal(block, 88734) is None
+
+
+@pytest.mark.parametrize("version,gap", [(88411,32),(88624,40),(88634,40),(88734,41)])
+def test_object_position_and_safe_columns(version, gap):
+    import struct
+    from barcode_label_automation.btw_fields import _direct_items, _94, _101
+    start = b"\x40\x80" + struct.pack("<5i", 100, 200, 0, 0, 0) + _tag("DataSource") + bytes(gap)
+    start += _tag("Text 1") + bytes(0 if gap == 32 else 16) + b"\xff\xff"
+    marker = {88411:_94+bytes(16)+b"\xff"*4, 88624:_101}.get(version,VALUE)
+    literal = start + marker + _tag("0009") + b"\1" + EMPTY
+    db = start + marker + _tag("items.sku") + b"\1" + _tag("sku")
+    label = dict(width_mm=60, height_mm=40)
+    obj, = _direct_items(literal + db, version, label)
+    assert (obj["x"],obj["y"],obj["text"]) == (2.54, 5.08, "0009")
+    assert obj["review_confirmed"] is False
+    assert not list(_direct_items(literal.replace(_tag("Text 1"),_tag("Barcode 1")), version, label))
+    assert not list(_direct_items(literal[:-2], version, label))

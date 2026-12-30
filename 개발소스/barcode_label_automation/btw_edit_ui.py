@@ -41,6 +41,45 @@ def import_original(app, path=None):
 
 
 def offer(app, path, image):
+    from .btw_fields import read_draft, saved_fields
+
+    def work():
+        draft = read_draft(path, image)
+        return draft, saved_fields(path) if draft else []
+
+    def apply(result):
+        draft, suggestions = result
+        if not draft:
+            return choose_preview(app, path, image)
+        before = app._active_document_tab
+        app._start_document_tab(draft=draft)
+        if app._active_document_tab == before:
+            return
+        app._btw_suggestions = suggestions
+        symbols = sum(e["type"] == "barcode" for e in app.elements)
+        objects = len(app.elements) - symbols
+        app.status_var.set(f"BTW 원본 개체 {objects}개 · 그림에서 판독한 바코드 {symbols}개 · 원본 대조 필수")
+        messagebox.showinfo("부분 복원 · 인쇄 전 확인",
+            f"원본에서 가져온 개체 {objects}개, 저장된 그림에서 판독한 바코드 {symbols}개입니다.\n"
+            "문자 OCR은 사용하지 않았습니다. DB와 스크립트는 연결되지 않습니다.\n"
+            "누락된 개체나 잘못된 값이 있을 수 있습니다. 원본과 크기, 배치, 코드 값을 대조하세요.\n\n"
+            "파일 → 가져오기 → BTW 원본 대조 및 영역 추가에서 확인하세요.", parent=app)
+
+    app._start_background_job("BTW 저장 개체 및 바코드 확인", work,
+                              lambda result: _when_ready(app, lambda: apply(result)))
+
+
+def open_preview(app):
+    path = _choose(app)
+    if path:
+        image = btw_edit.preview(path)
+        if image is None:
+            messagebox.showwarning("BTW", "확인할 수 있는 저장 그림이 없습니다.", parent=app)
+        else:
+            choose_preview(app, path, image)
+
+
+def choose_preview(app, path, image):
     from .label_designer_app import OCR_LANGUAGE_OPTIONS
     width, height = image.info["btw_size_hint"]
     dialog = tk.Toplevel(app)

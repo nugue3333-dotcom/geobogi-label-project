@@ -95,7 +95,7 @@ def test_horizontal_direct(tmp_path):
     assert first['rotation']==second['rotation']==0
     assert second['text']=='0017' and not second['review_confirmed']
     f.write_bytes(data[:-7])
-    with pytest.raises(ValueError,match='RC2.4') as error:
+    with pytest.raises(ValueError,match='v1.00') as error:
         app._load_editor_document(f)
     assert '88734' in str(error.value) and '0017' not in str(error.value).split('bytes')[0]
     assert not snap.reference_available(f)

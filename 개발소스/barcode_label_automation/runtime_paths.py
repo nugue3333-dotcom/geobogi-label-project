@@ -46,7 +46,7 @@ def ensure_user_data_dir(install_dir: Path) -> Path:
 
 def release_channel(folder: Path) -> str:
     """Do not reuse another release candidate's settings or OCR installation."""
-    for name in ("RC2.4", "RC2.3", "RC2.2", "RC1"):
+    for name in ("v1.00", "RC2.4", "RC2.3", "RC2.2", "RC1"):
         if (folder / f"ChaeumLAB-{name}.txt").is_file():
             return name
     return ""

@@ -3007,8 +3007,8 @@ class LabelDesignerApp(tk.Tk):
         if self.template_path:
             name = "새 라벨" if self._is_default_template_path() else self.template_path.name
             marker = " *" if self._has_unsaved_changes() else ""
-            return f"채움랩 라벨 디자이너 RC2.4 - {name}{marker}"
-        return "채움랩 라벨 디자이너 RC2.4"
+            return f"채움랩 라벨 디자이너 v1.00 - {name}{marker}"
+        return "채움랩 라벨 디자이너 v1.00"
 
     def _show_initial_template_error(self) -> None:
         if self._initial_template_error:
@@ -3122,6 +3122,7 @@ class LabelDesignerApp(tk.Tk):
                     (None, None),
                     ("도안 불러오기", self.add_label_image_element),
                     ("BarTender 원본 개체 가져오기...", self.import_btw_objects),
+                    ("BTW 그림에서 OCR...", self.import_btw_preview),
                     ("BTW 원본 대조 및 영역 추가...", self.add_btw_region),
                     ("BarTender 위치 조정용 사본...", self.open_bartender_editor),
                     ("Label Artist-II 위치 조정용 사본...", self.open_artist_editor),
@@ -10440,6 +10441,10 @@ class LabelDesignerApp(tk.Tk):
             self.template_path_var.set(str(self.template_path))
         return False
 
+    def import_btw_preview(self) -> None:
+        from .btw_edit_ui import open_preview
+        open_preview(self)
+
     def import_btw_objects(self) -> None:
         from .btw_edit_ui import import_original
         import_original(self)
@@ -10461,7 +10466,7 @@ class LabelDesignerApp(tk.Tk):
             return True
         if reference_available(source):
             if messagebox.askyesno(
-                    "RC2.4 · 참고 그림만 열기",
+                    "v1.00 · 참고 그림만 열기",
                     "저장된 미리보기를 참고 그림으로 열까요?\n"
                     "그림은 인쇄되지 않습니다. 원본의 문자·바코드·DB 연결은 복원되지 않습니다.\n"
                     "저장 당시 그림과 현재 값이 다를 수 있습니다.\n\n" + failure_details(source),
@@ -10476,7 +10481,7 @@ class LabelDesignerApp(tk.Tk):
         if not has_alternate_preview(source):
             return False
         accept = messagebox.askyesno(
-            "RC2.4 · BarTender 미리보기로 계속",
+            "v1.00 · BarTender 미리보기로 계속",
             failure_details(source) + "\n\n 파일에 저장된 미리보기를 새 탭에서 OCR로 읽을까요?\n\n"
             "미리보기는 이전 내용일 수 있습니다. 참고 그림 자체는 인쇄하지 않습니다. "
             "용지 크기와 인식 결과를 원본과 대조하고 바코드·엑셀 연결을 확인하세요.",

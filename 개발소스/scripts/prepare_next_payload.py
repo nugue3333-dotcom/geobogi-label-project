@@ -27,10 +27,9 @@ for folder in ("assets", "templates", "tools/ocr"):
 stage_public_files(payload)
 shutil.copy2(ROOT / "config.example.ini", payload / "config.ini")
 shutil.copy2(ROOT / "labels.xlsx", payload / "labels.xlsx")
-(payload / "ChaeumLAB-RC2.4.txt").write_text(
-    "채움랩 RC2.4 2026.12.30.4 | 시험용 " + os.environ.get("GITHUB_SHA", "local") +
+(payload / "ChaeumLAB-v1.00.txt").write_text(
+    "채움랩 v1.00 2026.12.30.5 | 배포본 " + os.environ.get("GITHUB_SHA", "local") +
     "\n라벨디자이너.exe로 실행하세요. 원본 도안은 복사한 뒤 시험하세요."
-    "\nBTW 참고 그림은 인쇄되지 않습니다. 원본과 크기, 문자, 바코드, DB를 대조하세요."
     "\nOCR은 tools/ocr 전체가 필요합니다. 시험 전 기존 데이터와 대기열을 백업하세요.", encoding="utf-8-sig")
 write_release_manifest(payload, package_name=NEXT_PACKAGE, package_version=__version__, source_root=ROOT,
                        build_id=os.environ.get("GITHUB_SHA"),

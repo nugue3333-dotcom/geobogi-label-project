@@ -1,4 +1,4 @@
-"""Per-user side-by-side setup for the RC2.4 field build."""
+"""Per-user side-by-side setup for the v1.00 release."""
 import hashlib
 import json
 import os
@@ -58,9 +58,9 @@ def install(source, target, progress):
 def main():
     root=tk.Tk()
     root.withdraw()
-    title="채움LAB RC2.4 · Windows 현장 검증판"
-    path=Path(os.environ['LOCALAPPDATA'])/"Programs"/"ChaeumLAB"/"RC2.4"
-    if not messagebox.askokcancel(title,f"다음 폴더에 설치합니다. 기존 버전은 유지합니다.\n{path}\n\n실제 출력과 스캔 검증 전입니다.\n도안 원본을 보관하고 인쇄 전 코드를 대조하세요."):
+    title="채움LAB v1.00 · Windows x64 설치"
+    path=Path(os.environ['LOCALAPPDATA'])/"Programs"/"ChaeumLAB"/"v1.00"
+    if not messagebox.askokcancel(title,f"다음 폴더에 설치합니다. 기존 버전은 유지합니다.\n{path}\n\n사용 전에 한 장을 시험 출력하고 스캔하세요.\n도안 원본을 보관하고 인쇄 전 코드를 대조하세요."):
         return
     root.title(title)
     status=tk.Label(root,width=68,height=5,text="설치 파일을 확인합니다.")
