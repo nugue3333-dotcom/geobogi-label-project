@@ -1,6 +1,8 @@
 import os
 from pathlib import Path
 
+from barcode_label_automation import __version__
+
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 CUSTOMER_DIR = Path(os.environ.get("CHAEUM_TEST_INSTALL_DIR") or PROJECT_ROOT / "고객용_실행폴더")
@@ -158,7 +160,7 @@ def test_customer_docs_use_chaeumlab_user_data_folder() -> None:
 
     for name in doc_names:
         text = (CUSTOMER_DIR / name).read_text(encoding="utf-8-sig")
-        assert r"%LOCALAPPDATA%\ChaeumLAB\LabelPrintNext" in text, name
+        assert rf"%LOCALAPPDATA%\Programs\ChaeumLAB\{__version__}" in text, name
         assert r"저장됩니다. 고객 PC 백업 시 이 폴더" not in text, name
         assert r"자동으로 %LOCALAPPDATA%\GeobogiLabel" not in text, name
         assert r"%LOCALAPPDATA%\GeobogiLabel 폴더에 저장됩니다" not in text, name
