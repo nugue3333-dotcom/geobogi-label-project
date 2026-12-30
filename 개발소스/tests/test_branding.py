@@ -3,6 +3,8 @@ from pathlib import Path
 
 from PIL import Image
 
+from barcode_label_automation import __version__
+
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 CUSTOMER_DIR = Path(os.environ.get("CHAEUM_TEST_INSTALL_DIR") or PROJECT_ROOT / "고객용_실행폴더")
@@ -20,7 +22,7 @@ def test_top_brand_labels_use_chaeumlab() -> None:
         assert "apply_window_icon" in source
         if path.name == "label_designer_app.py":
             assert 'app_role="designer"' in source
-            assert 'return f"채움랩 라벨 디자이너 - ' in source
+            assert f'return f"채움랩 라벨 디자이너 {__version__.split()[-1]} - ' in source
         else:
             assert "load_header_logo" in source
             assert "HeaderLogo.TLabel" in source
@@ -116,8 +118,9 @@ def test_window_titles_use_chaeumlab_brand() -> None:
     manager = (PROJECT_ROOT / "barcode_label_automation" / "label_manager_app.py").read_text(encoding="utf-8")
     settings = (PROJECT_ROOT / "barcode_label_automation" / "settings_app.py").read_text(encoding="utf-8")
 
-    assert 'return f"채움랩 라벨 디자이너 - {name}{marker}"' in designer
-    assert 'return "채움랩 라벨 디자이너"' in designer
+    rc = __version__.split()[-1]
+    assert f'return f"채움랩 라벨 디자이너 {rc} - {{name}}{{marker}}"' in designer
+    assert f'return "채움랩 라벨 디자이너 {rc}"' in designer
     assert 'self.title("채움랩 라벨 출력 관리")' in manager
     assert 'self._base_title = "채움랩 프린터 설정"' in settings
     assert 'self.title(f"{self._base_title}{\' *\' if dirty else \'\'}")' in settings
