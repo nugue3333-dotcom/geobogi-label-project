@@ -217,7 +217,9 @@ def _detected(image, ui):
             if box[0]>=box[2] or box[1]>=box[3]:
                 continue
             key = (str(result.format), result.symbology_identifier, bytes(result.bytes))
-            prior = next((x for x in found if _overlap(x[1], box) > .45), None)
+            padded = (box[0]-3,box[1]-3,box[2]+3,box[3]+3)
+            prior = next((x for x in found if _overlap(x[1], box) > .45 or
+                          (x[2]==key and _overlap((x[1][0]-3,x[1][1]-3,x[1][2]+3,x[1][3]+3), padded)>.4)), None)
             if not prior and scale > 1 and min(box[2]-box[0],box[3]-box[1]) <= 2:
                 continue
             if prior:
@@ -225,6 +227,33 @@ def _detected(image, ui):
                     prior[3] = True
             elif len(found)<96:
                 found.append([result, box, key, False])
+    # Retry isolated bands with whitespace, including rotated and closely spaced codes.
+    for hint in stripe_boxes(image)[:24]:
+        x,y,x1,y1 = [round(v*n) for v,n in zip(hint,image.size*2)]
+        if any(_overlap(entry[1],(x,y,x1,y1))>.5 for entry in found):
+            continue
+        left,top=max(0,x-12),max(0,y-2)
+        crop=image.crop((left,top,min(image.width,x1+12),min(image.height,y1+2))).convert("L")
+        if crop.width*crop.height>180000:
+            continue
+        from PIL import ImageOps
+        sample=ImageOps.expand(crop,border=16,fill=255)
+        for large in (sample.resize((sample.width*3,sample.height*3),Image.Resampling.BICUBIC),
+                      sample.resize((sample.width*3,sample.height*3),Image.Resampling.LANCZOS)):
+            for result in ui.zxingcpp.read_barcodes(large)[:8]:
+                rect=ui._zxing_position_box(result,large.size)
+                if not result.text or not rect:
+                    continue
+                box=tuple(max(0,min(n,v//3-16+delta)) for v,delta,n in zip(rect,(left,top)*2,image.size*2))
+                if min(box[2]-box[0], box[3]-box[1])<4 or _overlap(box,(x,y,x1,y1))<.4:
+                    continue
+                key=(str(result.format),result.symbology_identifier,bytes(result.bytes))
+                prior=next((a for a in found if _overlap(a[1],box)>.4),None)
+                if prior:
+                    if prior[2]!=key:
+                        prior[3]=True
+                elif len(found)<96:
+                    found.append([result,box,key,False])
     for result, box, key, conflict in found:
         if not conflict:
             yield result, box
