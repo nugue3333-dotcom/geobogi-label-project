@@ -66,7 +66,20 @@ def read_bartender_preview(path: Path) -> Image.Image:
         return read_preview_stream(source)
 
 
-def read_preview_stream(source: BinaryIO) -> Image.Image:
+# Only the explicitly observed preview layouts are eligible for the
+# reference-only fallback. Do not extend this to named barcode archives.
+_REFERENCE_HEADERS = {
+    88411: b"CompatibleVersion=9.4; ArchiveVersion=88411; Sample=Yes",
+    88624: b"CompatibleVersion=10.1; ArchiveVersion=88624; Sample=Yes",
+    88731: b"CompatibleVersion=11.0; ArchiveVersion=88731",
+    88732: b"CompatibleVersion=11.0; ArchiveVersion=88732",
+    88733: b"CompatibleVersion=11.0; ArchiveVersion=88733",
+    88734: b"CompatibleVersion=2016 R1; ArchiveVersion=88734",
+}
+_LEGACY_HEADER = b"CompatibleVersion=10.1; ArchiveVersion=88634"
+
+
+def read_preview_stream(source: BinaryIO, *, reference_only: bool = False) -> Image.Image:
     header = source.read(4096)
     end = header.find(b"\x1a")
     if not header.startswith(b"\r\nBar Tender Format File\r\n") or end < 0:
@@ -90,21 +103,29 @@ def read_preview_stream(source: BinaryIO) -> Image.Image:
         raise ValueError(_ERROR)
     label.decode("utf-16-le")
     marker = source.read(4)
-    legacy = header[end+1:end+5] == struct.pack("<I", 88634)
-    if units or legacy:
-        if (not legacy or header[end+1:end+17] != struct.pack("<4I", 88634, 2, 0, 88634)
-                or re.findall(rb"^Document: ([^\r\n]+)", header[:end], re.M)
-                != [b"CompatibleVersion=10.1; ArchiveVersion=88634"]
+    archive = int.from_bytes(header[end+1:end+5], "little")
+    legacy = archive == 88634
+    expected = _LEGACY_HEADER if legacy else _REFERENCE_HEADERS.get(archive)
+    if reference_only and archive not in _REFERENCE_HEADERS:
+        raise ValueError(_ERROR)
+    # The direct 2016 editor also reads an already validated prefix in
+    # isolation. Only that path may omit the compressed document body.
+    verify_body = reference_only or legacy or (expected and (archive != 88734 or units))
+    if expected:
+        if (header[end+1:end+17] != struct.pack("<4I", archive, 2, 0, archive)
+                or re.findall(rb"^Document: ([^\r\n]+)", header[:end], re.M) != [expected]
                 or marker not in (bytes(4), struct.pack("<I", 1))):
             raise ValueError(_ERROR)
-    elif marker != bytes(4):
+    elif units or marker != bytes(4):
         raise ValueError(_ERROR)
     try:
         picture = _read_preview_png(source)
         mask = _read_preview_png(source)
     except (OSError, SyntaxError, Image.DecompressionBombError) as exc:
         raise ValueError(_ERROR) from exc
-    if legacy:
+    if verify_body:
+        if archive == 88411 and source.read(4) != bytes(4):
+            raise ValueError(_ERROR)
         # Only allow a reference after checking the complete bounded envelope.
         remaining = 16 * 1024 * 1024 - source.tell()
         if remaining < 3 or source.read(2) != b"\x00\x01":
@@ -132,6 +153,22 @@ def read_preview_stream(source: BinaryIO) -> Image.Image:
     result = Image.new("RGB", picture.size, "white")
     result.paste(picture.convert("RGB"), mask=paper)
     result = result.crop(bounds)
+    if verify_body:
+        # A size suggestion for an explicitly requested draft, never for printing.
+        anchor = body.index(_tag("BackgroundPicturePage"))
+        sizes = []
+        for distance in ((87, 103, 129) if archive == 88411 else (87,)):
+            if anchor < distance:
+                continue
+            pw, ph, orient, top, bottom, left, right, w, h, rows, cols = struct.unpack_from(
+                "<11i", body, anchor - distance)
+            if (min(pw, ph, w, h) >= 300 and max(pw, ph, w, h) < 60000
+                    and min(left, right, top, bottom) >= 0 and orient in (0, 1)
+                    and 1 <= rows <= 100 and 1 <= cols <= 100
+                    and abs(result.width * h / (result.height * w) - 1) < .025):
+                sizes.append((round(w * .0254, 3), round(h * .0254, 3)))
+        if len(sizes) == 1:
+            result.info["btw_size_hint"] = sizes[0]
     if legacy:
         # Only suggest a size for a complete rectangular sheet with no gaps.
         offset = body.index(_tag("BackgroundPicturePage")) - 87

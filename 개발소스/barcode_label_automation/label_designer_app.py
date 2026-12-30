@@ -56,7 +56,7 @@ from .print_progress import (
     PrintProgress,
 )
 from .portable_project import PROJECT_EXTENSION, export_portable_project, import_portable_project
-from .runtime_paths import executable_dir, runtime_base_dir
+from .runtime_paths import executable_dir, runtime_base_dir, release_channel
 from .sanitizer import sanitize_barcode, sanitize_slcs_text
 from .templates import mm_to_dots, print_orientation_command
 from .ui_tokens import COLORS, SPACING, TYPOGRAPHY
@@ -802,6 +802,12 @@ def normalize_template(template: dict[str, object]) -> dict[str, object]:
     height_mm = _normalize_label_mm(label.get("height_mm", DEFAULT_LABEL_HEIGHT_MM), DEFAULT_LABEL_HEIGHT_MM)  # type: ignore[union-attr]
     elements = template.get("elements") if isinstance(template.get("elements"), list) else []
     normalized = default_template(width_mm, height_mm)
+    if label.get("btw_proof"):
+        from .artist_picture import decode_picture
+        decode_picture(label["btw_proof"])
+        normalized["label"]["btw_proof"] = label["btw_proof"]
+        if isinstance(label.get("btw_checked"), str):
+            normalized["label"]["btw_checked"] = label["btw_checked"][:64]
     if label.get("ocr_preference") in (*OCR_LANGUAGE_OPTIONS.values(), "auto"):
         normalized["label"]["ocr_preference"] = label["ocr_preference"]
     if "print_orientation" in label:
@@ -902,7 +908,7 @@ def _normalize_element(element: dict[str, object]) -> dict[str, object]:
         if element.get("review_image_path"):
             normalized["review_image_path"] = str(element["review_image_path"])
         region = normalized_region(element.get("ocr_source_region"))
-        if region and element.get("review_source") == "ocr_estimate":
+        if region and element.get("review_source") in ("ocr_estimate", "code_read", "btw"):
             normalized["ocr_source_region"] = region
         candidate = element.get("region_candidate")
         if (isinstance(candidate, (list, tuple)) and len(candidate) == 2
@@ -1111,11 +1117,19 @@ def _pixel_box_to_label_mm(
     top = content_y + (y1 / max(1, image_height)) * content_height - pad_mm
     right = content_x + (x2 / max(1, image_width)) * content_width + pad_mm
     bottom = content_y + (y2 / max(1, image_height)) * content_height + pad_mm
-    left = max(0.0, min(label_width, left))
-    top = max(0.0, min(label_height, top))
-    right = max(left + 1.0, min(label_width, right))
-    bottom = max(top + 1.0, min(label_height, bottom))
-    return round(left, 1), round(top, 1), round(right - left, 1), round(bottom - top, 1)
+    def axis(start: float, end: float, limit: float) -> tuple[float, float]:
+        # Place the 1 mm minimum inward and quantize both edges on one grid.
+        # Independent rounding of the position and extent can overrun the label.
+        last = math.floor(limit * 10 + 1e-9)
+        if last < 10:
+            raise ValueError("라벨 가로와 세로는 각각 1 mm 이상이어야 합니다.")
+        first = max(0, min(last - 10, round(start * 10)))
+        stop = max(first + 10, min(last, round(end * 10)))
+        return first / 10, (stop - first) / 10
+
+    x, width = axis(left, right, label_width)
+    y, height = axis(top, bottom, label_height)
+    return x, y, width, height
 
 
 def _pixel_position_to_label_mm(
@@ -1482,7 +1496,7 @@ def _looks_like_1d_barcode_box(
 
 
 def _resolve_tesseract_executable(base_dir: Path | None = None) -> Path | None:
-    if getattr(sys, "frozen", False) and (executable_dir() / "ChaeumLAB-RC1.txt").is_file():
+    if getattr(sys, "frozen", False) and release_channel(executable_dir()):
         engine = executable_dir() / OCR_ENGINE_DIR / "tesseract.exe"
         return engine if engine.is_file() else None
     candidates: list[Path] = []
@@ -1513,7 +1527,7 @@ def _resolve_tesseract_executable(base_dir: Path | None = None) -> Path | None:
 
 
 def _tesseract_data_dir(tesseract_exe: Path, base_dir: Path | None = None) -> Path | None:
-    if getattr(sys, "frozen", False) and (executable_dir() / "ChaeumLAB-RC1.txt").is_file():
+    if getattr(sys, "frozen", False) and release_channel(executable_dir()):
         return executable_dir() / OCR_ENGINE_DIR / "tessdata"
     candidates = [
         tesseract_exe.parent / "tessdata",
@@ -2804,7 +2818,7 @@ class LabelDesignerApp(tk.Tk):
         self.install_dir = executable_dir() if getattr(sys, "frozen", False) else base_dir
         self.file_association_result = None
         if (getattr(sys, "frozen", False) and register_file_association
-                and not (self.install_dir / "ChaeumLAB-RC1.txt").is_file()):
+                and not release_channel(self.install_dir)):
             self.file_association_result = ensure_label_file_association(
                 self.install_dir / "라벨디자이너.exe",
                 icon_source=self.install_dir / "assets" / "brand" / "chaeumlab_label_file_icon_white.ico",
@@ -2992,8 +3006,8 @@ class LabelDesignerApp(tk.Tk):
         if self.template_path:
             name = "새 라벨" if self._is_default_template_path() else self.template_path.name
             marker = " *" if self._has_unsaved_changes() else ""
-            return f"채움랩 라벨 디자이너 RC2.1 - {name}{marker}"
-        return "채움랩 라벨 디자이너 RC2.1"
+            return f"채움랩 라벨 디자이너 RC2.4 - {name}{marker}"
+        return "채움랩 라벨 디자이너 RC2.4"
 
     def _show_initial_template_error(self) -> None:
         if self._initial_template_error:
@@ -3106,6 +3120,8 @@ class LabelDesignerApp(tk.Tk):
                     ("JSON 파일 읽기", self.open_template, "open"),
                     (None, None),
                     ("도안 불러오기", self.add_label_image_element),
+                    ("BarTender 원본 개체 가져오기...", self.import_btw_objects),
+                    ("BTW 원본 대조 및 영역 추가...", self.add_btw_region),
                     ("BarTender 위치 조정용 사본...", self.open_bartender_editor),
                     ("Label Artist-II 위치 조정용 사본...", self.open_artist_editor),
                     ("도안 적용", self.start_apply_design_template),
@@ -3504,6 +3520,13 @@ class LabelDesignerApp(tk.Tk):
 
     def open_print_dialog(self) -> None:
         """Print dialog (report R09)."""
+        if self.__dict__.get("template", {}).get("label", {}).get("btw_proof"):
+            from .btw_edit import check_review
+            try:
+                check_review(self.template["label"], self.elements)
+            except ValueError:
+                self.add_btw_region()
+                return
         for element in self.__dict__.get("elements", ()):
             if element.get("printable") is False:
                 continue
@@ -6256,7 +6279,7 @@ class LabelDesignerApp(tk.Tk):
         self.redraw()
         self._animate_selected_element()
         if Path(source).suffix.lower() == ".btw":
-            self.status_var.set("BarTender 참고 그림을 불러왔습니다. 용지 크기·방향을 확인하고 도안 적용 후 값·DB 필드를 검토하세요.")
+            self.status_var.set("BTW 참고 그림 · 인쇄 제외 · 실제 용지 크기와 방향을 확인하세요. 문자 추출은 OCR 도안 인식에서 진행합니다.")
         else:
             self.status_var.set("도안을 불러왔습니다. 도안 적용을 누르면 선, 텍스트, 바코드 후보를 생성합니다.")
         return True
@@ -6636,6 +6659,11 @@ class LabelDesignerApp(tk.Tk):
                 return
             item = by_id[active_key]
             path = str(item.get("review_image_path", ""))
+            if show_original.get() and self.template["label"].get("btw_proof"):
+                from .artist_picture import decode_picture
+                heading.set("BTW 저장 당시 그림")
+                picture.display(decode_picture(self.template["label"]["btw_proof"]), item.get("ocr_source_region"))
+                return
             if not show_original.get() or item.get("review_source") in ("btw", "lafx"):
                 heading.set("편집 중인 도안")
                 try:
@@ -6657,7 +6685,7 @@ class LabelDesignerApp(tk.Tk):
             except (OSError, ValueError, Image.DecompressionBombError) as exc:
                 picture.display(None, notice=f"원본을 열 수 없습니다.\n{exc}")
 
-        if any(item.get("review_image_path") for item in candidates):
+        if self.template["label"].get("btw_proof") or any(item.get("review_image_path") for item in candidates):
             ttk.Checkbutton(top_left, text="원본 대조", variable=show_original,
                             command=display_selection).pack(side="right")
 
@@ -9722,6 +9750,7 @@ class LabelDesignerApp(tk.Tk):
         self.redraw()
 
     _DOCUMENT_TAB_FIELDS = (
+        "_btw_suggestions",
         "template_path", "template", "elements", "_saved_payload_signature",
         "_history", "_history_index", "selected_id", "selected_ids",
         "data_source_path", "db_rows", "data_source_headers", "visible_data_indexes",
@@ -9779,7 +9808,8 @@ class LabelDesignerApp(tk.Tk):
             self._document_tabs[self._active_document_tab] = self._stash_document_tab()
             self._restore_document_tab(index)
 
-    def _start_document_tab(self, source: Path | None = None, *, reference: Path | None = None, reference_only: bool = False) -> None:
+    def _start_document_tab(self, source: Path | None = None, *, reference: Path | None = None,
+                            reference_only: bool = False, draft: dict | None = None) -> None:
         if not self._tab_switch_allowed():
             return
         if source is not None:
@@ -9796,10 +9826,19 @@ class LabelDesignerApp(tk.Tk):
         self._document_tabs.append({})
         self._untitled_recovery_id = uuid4().hex
         self._reset_document()
-        if source is not None or reference is not None:
+        if source is not None or reference is not None or draft is not None:
             try:
-                opened = (self._add_design_reference(reference) if reference is not None
-                          else self.open_template_path(source))
+                if draft is not None:
+                    self.template = normalize_template(draft)
+                    self.elements = list(self.template["elements"])
+                    self._load_values_to_controls()
+                    self.load_selected_properties()
+                    self._reset_history()
+                    self.redraw()
+                    opened = True
+                else:
+                    opened = (self._add_design_reference(reference) if reference is not None
+                              else self.open_template_path(source))
             except Exception:
                 self._document_tabs.pop()
                 self._restore_document_tab(previous)
@@ -9812,7 +9851,7 @@ class LabelDesignerApp(tk.Tk):
         if reference is not None:
             if not reference_only:
                 self.open_ocr_tools()
-        elif source is None:
+        elif source is None and draft is None:
             self.open_paper_settings()
 
     def close_document_tab(self) -> None:
@@ -9833,6 +9872,7 @@ class LabelDesignerApp(tk.Tk):
             self._reset_document()
 
     def _reset_document(self) -> None:
+        self._btw_suggestions = []
         if "_document_tabs" in self.__dict__:
             self.data_source_path = None
             self.db_rows = []
@@ -9902,7 +9942,7 @@ class LabelDesignerApp(tk.Tk):
         self.open_data_source_window()
 
     def _offer_start_dialog(self) -> None:
-        if self.grab_current() is not None:
+        if self.__dict__.get("_active_background_job") is not None or self.grab_current() is not None:
             return
         if self.elements or self._has_unsaved_changes() or self._initial_template_error:
             return
@@ -9973,6 +10013,9 @@ class LabelDesignerApp(tk.Tk):
             try:
                 self._start_document_tab(recent[selection[0]])
             except Exception as exc:
+                if isinstance(exc, ValueError) and self._offer_btw_preview(recent[selection[0]]):
+                    dialog.destroy()
+                    return
                 messagebox.showerror("최근 라벨 열기 실패", str(exc), parent=dialog)
                 return
             dialog.destroy()
@@ -10317,7 +10360,7 @@ class LabelDesignerApp(tk.Tk):
             "파일 → 열기(Ctrl+O)에서 .btw 또는 .lafx를 선택합니다. 지원하는 도안은 새 탭에 열립니다. "
             "개체를 두 번 클릭해 수정하고 Ctrl+S로 채움랩 사본(.cllabel)을 저장하세요.\n\n"
             "BarTender는 일부 2016 R1 문자·선·사각형과 2022 R1 이름 지정 데이터의 문자·바코드를 읽습니다. "
-            "미리보기로 계속할지 묻는 경우에는 참고 그림과 OCR 추정값을 원본과 대조하세요.\n\n"
+            "일부 9.4·10.1·11.0·2016 도안은 인쇄되지 않는 참고 그림으로 열립니다. OCR 결과와 원본을 대조하세요.\n\n"
             "Label Artist-II 2.x는 개체 구조를 검사합니다. 확인한 예시는 2.3·2.4·2.7이며, 구조가 다른 도안은 열리지 않을 수 있습니다. 연결된 BMP 로고는 같은 폴더에 두세요. "
             "종류 미확인 바코드는 두 번 클릭해 원래 규격을 지정하세요.\n\n"
             "원본 DB·수식은 자동으로 연결되지 않습니다. 용지 크기·방향과 데이터 연결을 확인한 뒤 "
@@ -10396,24 +10439,43 @@ class LabelDesignerApp(tk.Tk):
             self.template_path_var.set(str(self.template_path))
         return False
 
+    def import_btw_objects(self) -> None:
+        from .btw_edit_ui import import_original
+        import_original(self)
+
+    def add_btw_region(self) -> None:
+        from .btw_edit_ui import add_region
+        add_region(self)
+
     def _offer_btw_preview(self, source: Path, *, initial: bool = False) -> bool:
         from .bartender_preview import has_alternate_preview
         from .btw_snapshot import reference_available, failure_details
+        if source.suffix.lower() != ".btw":
+            return False
+        from .btw_edit import preview
+        image = preview(source)
+        if image is not None:
+            from .btw_edit_ui import offer
+            offer(self, source, image)
+            return True
         if reference_available(source):
             if messagebox.askyesno(
-                    "RC2.1 · 참고 그림만 열기",
-                    failure_details(source) + "\n\n저장된 그림만 열까요? 원본과 다를 수 있습니다. "
-                    "그림은 인쇄되지 않으며 편집 가능한 원본 개체가 아닙니다.",
+                    "RC2.4 · 참고 그림만 열기",
+                    "저장된 미리보기를 참고 그림으로 열까요?\n"
+                    "그림은 인쇄되지 않습니다. 원본의 문자·바코드·DB 연결은 복원되지 않습니다.\n"
+                    "저장 당시 그림과 현재 값이 다를 수 있습니다.\n\n" + failure_details(source),
                     parent=self, default="no"):
                 if initial and not self.elements and not self._has_unsaved_changes():
                     self._add_design_reference(source)
                 else:
                     self._start_document_tab(reference=source, reference_only=True)
+            else:
+                self.status_var.set("참고 그림 열기를 취소했습니다. 원본은 변경되지 않았습니다.")
             return True
         if not has_alternate_preview(source):
             return False
         accept = messagebox.askyesno(
-            "RC2.1 · BarTender 미리보기로 계속",
+            "RC2.4 · BarTender 미리보기로 계속",
             failure_details(source) + "\n\n 파일에 저장된 미리보기를 새 탭에서 OCR로 읽을까요?\n\n"
             "미리보기는 이전 내용일 수 있습니다. 참고 그림 자체는 인쇄하지 않습니다. "
             "용지 크기와 인식 결과를 원본과 대조하고 바코드·엑셀 연결을 확인하세요.",
@@ -10629,6 +10691,9 @@ class LabelDesignerApp(tk.Tk):
         label = self.template["label"]
         label_width = float(label["width_mm"])  # type: ignore[index]
         label_height = float(label["height_mm"])  # type: ignore[index]
+        if element_number is None and label.get("btw_proof"):
+            from .btw_edit import check_review
+            check_review(label, self.elements)
         ocr_layout.validate_print(printable_elements)
         ml.verify_fonts(printable_elements, _font_registry, _font_key)
         has_renderable_content = False
@@ -13246,7 +13311,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"복원 기록: {result.rollback_path}")
         return 0
     # The parallel test executable must not take over an installed designer's associations.
-    portable = getattr(sys, "frozen", False) and Path(sys.executable).name.casefold() in ("chaeumlab-btw.exe", "chaeumlab-direct.exe", "chaeumlab-rc2.1.exe")
+    portable = getattr(sys, "frozen", False) and Path(sys.executable).name.casefold() in ("chaeumlab-btw.exe", "chaeumlab-direct.exe", "chaeumlab-rc2.1.exe", "chaeumlab-rc2.2.exe")
     if (args.smoke_test or portable) and not args.base_dir:
         base_dir = executable_dir()
     else:

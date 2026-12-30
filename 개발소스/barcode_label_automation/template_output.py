@@ -41,6 +41,12 @@ def validate_rows(template: dict, rows: list[dict], base_dir: Path, *, dpi: int 
     app.template.setdefault("label", {})["dpi"] = dpi
     issues = []
     elements = list(app.elements)
+    if template["label"].get("btw_proof"):
+        from .btw_edit import check_review
+        try:
+            check_review(template["label"], elements)
+        except ValueError as exc:
+            return [DataIssue(0, 0, "BTW", str(exc))]
     if not any(bool(e.get("printable", True)) for e in elements):
         return [DataIssue(0, 0, "도안", "출력할 개체가 없습니다. 개체를 추가하세요.")]
     for row_number, row in enumerate(rows, 1):
@@ -92,3 +98,4 @@ def render_preview(template: dict, row: dict, base_dir: Path):
         app._preview_print_config = config
         app.template.setdefault("label", {})["dpi"] = config.label.dpi
     return app.render_preview_image()
+

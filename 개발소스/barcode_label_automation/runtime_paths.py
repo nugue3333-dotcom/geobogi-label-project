@@ -44,10 +44,18 @@ def ensure_user_data_dir(install_dir: Path) -> Path:
     return target
 
 
+def release_channel(folder: Path) -> str:
+    """Do not reuse another release candidate's settings or OCR installation."""
+    for name in ("RC2.4", "RC2.3", "RC2.2", "RC1"):
+        if (folder / f"ChaeumLAB-{name}.txt").is_file():
+            return name
+    return ""
+
+
 def _local_app_data_dir() -> Path:
     name = APP_DATA_PRODUCT_DIR_NAME
-    if getattr(sys, "frozen", False) and (executable_dir() / "ChaeumLAB-RC1.txt").is_file():
-        name += "-RC1"
+    if getattr(sys, "frozen", False) and (channel := release_channel(executable_dir())):
+        name += "-" + channel
     return _base_local_app_data_dir() / APP_DATA_VENDOR_DIR_NAME / name
 
 

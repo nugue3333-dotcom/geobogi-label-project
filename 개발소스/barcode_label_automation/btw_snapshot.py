@@ -313,10 +313,10 @@ def failure_details(path):
         with path.open('rb') as f:
             data = f.read(MAX_FILE+1)
     except OSError:
-        return "RC2.1 · .btw · 파일 읽기 실패 · 로컬 복사본과 접근 권한을 확인하세요."
+        return "RC2.4 · .btw · 파일 읽기 실패 · 로컬 복사본과 접근 권한을 확인하세요."
     if len(data)>MAX_FILE:
-        return "RC2.1 · .btw · 16 MiB 읽기 한도 초과"
-    line = f"RC2.1 · .btw · {len(data):,} bytes · {hashlib.sha256(data).hexdigest()[:10]}"
+        return "RC2.4 · .btw · 16 MiB 읽기 한도 초과"
+    line = f"RC2.4 · .btw · {len(data):,} bytes · {hashlib.sha256(data).hexdigest()[:10]}"
     head,sep,_ = data[:8192].partition(b'\x1a')
     if not data.startswith(b'\r\nBar Tender Format File\r\n'):
         return line+"\n표준 BTW 시작 서명을 찾지 못했습니다."
@@ -350,13 +350,7 @@ def reference_available(path):
         with path.open('rb') as f:
             raw=f.read(MAX_FILE+1)
         _check(len(raw)<=MAX_FILE)
-        header=raw[:8192].split(b'\x1a',1)[0]
-        if b'ArchiveVersion=88734' in header:
-            _,body=_unpack(raw)
-        else:
-            return False
-        _check(body.count(_tag('BackgroundPicturePage'))==1)
-        im = read_preview_stream(io.BytesIO(raw))
+        im = read_preview_stream(io.BytesIO(raw), reference_only=True)
         lo,hi = im.convert('L').getextrema()
         return min(im.size)>=24 and lo<200 and hi-lo>30
     except (OSError,ValueError,IndexError,zlib.error,struct.error,Image.DecompressionBombError):
