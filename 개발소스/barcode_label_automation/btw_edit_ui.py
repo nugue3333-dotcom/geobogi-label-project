@@ -209,3 +209,29 @@ def add_region(app):
         ttk.Button(row, text=text, command=command).pack(side="left", padx=3)
     dialog.bind("<Escape>", lambda _: dialog.destroy())
     dialog.grab_set()
+
+
+def auxiliary(app, path):
+    kind = path.suffix.lower()
+    instructions = {".btin":"통합 작업 파일입니다. 작업을 자동으로 실행하지 않습니다.",
+                    ".xlsx":"엑셀 자료입니다. 편집 사본을 저장한 뒤 데이터베이스 메뉴에서 연결하세요.",
+                    ".accdb":"Access 자료입니다. 자동으로 데이터베이스에 연결하지 않습니다."}
+    if kind in instructions:
+        messagebox.showinfo("보조 자료", instructions[kind], parent=app)
+        return True
+    if kind not in {".xml", ".dtd", ".txt", ".dat", ".csv"}:
+        return False
+    with path.open("rb") as stream:
+        data = stream.read(65536)
+    encoding = "utf-16" if data.startswith((b"\xff\xfe", b"\xfe\xff")) else "utf-8-sig"
+    try:
+        text = data.decode(encoding)
+    except UnicodeDecodeError:
+        text = data.decode("cp949","replace")
+    dialog = tk.Toplevel(app)
+    dialog.title(path.name + " · 읽기 전용 · 앞 64 KiB")
+    view = tk.Text(dialog, wrap="word", width=80, height=25)
+    view.pack(fill="both", expand=True)
+    view.insert("1.0", text.replace("\0", " "))
+    view.configure(state="disabled")
+    return True

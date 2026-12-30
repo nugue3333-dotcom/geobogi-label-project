@@ -180,6 +180,7 @@ DESIGNER_OPEN_TYPES = [
     ("라벨 도안 · BarTender · Label Artist-II", "*.cllabel *.gblabel *.btw *.lafx *.json"),
     ("Label Artist-II 도안", "*.lafx"),
     ("BarTender 도안", "*.btw"),
+    ("보조 자료 · 읽기 전용 및 연결 안내", "*.txt *.csv *.dat *.xml *.dtd *.btin *.accdb *.xlsx"),
     *LABEL_FILE_TYPES,
 ]
 DIRECT_FORMATS = {".btw": "BarTender", ".lafx": "Label Artist-II"}
@@ -10497,6 +10498,9 @@ class LabelDesignerApp(tk.Tk):
         if not source:
             return
         try:
+            from .btw_edit_ui import auxiliary
+            if auxiliary(self, Path(source)):
+                return
             self._start_document_tab(Path(source))
         except Exception as exc:
             if isinstance(exc, ValueError) and self._offer_btw_preview(Path(source)):
