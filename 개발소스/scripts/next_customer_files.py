@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from hashlib import sha256
 import json
+from io import BytesIO
 from pathlib import Path, PureWindowsPath
 import shutil
 from xml.etree import ElementTree
@@ -27,9 +28,33 @@ FILES = ("COPYING", "GS1-gs1-LICENSE.txt", "LICENSE", "MINGW-COPYING.txt", "READ
          "ZIG-LICENSE.txt", "build_static.py", "manual.txt", "provenance.json", ARCHIVE)
 
 
+def release_quick_start() -> bytes:
+    """Stamp the repository's public installer guide without editing the original."""
+    result = BytesIO()
+    channel = __version__.split()[-1]
+    with ZipFile(ROOT / QUICK) as book, ZipFile(result, "w") as out:
+        for info in book.infolist():
+            data = book.read(info)
+            if info.filename == "word/document.xml":
+                xml = data.decode("utf-8")
+                replacements = {
+                    "v1.00 RC2.4 빠른 시작": __version__ + " 빠른 시작",
+                    r"ChaeumLAB\LabelPrintNext입니다.": rf"ChaeumLAB\LabelPrintNext-{channel}입니다.",
+                    "채움랩으로 편집": f"채움랩 {channel}으로 편집",
+                    "Ctrl+R로 미리보기를": "파일 → 바코드 자동 판독 검사에서 미리보기의 값과 개수를 대조합니다. Ctrl+R로 미리보기를",
+                }
+                for original, current in replacements.items():
+                    if xml.count(original) != 1:
+                        raise ValueError("Check the public quick start template before packaging")
+                    xml = xml.replace(original, current)
+                data = xml.encode("utf-8")
+            out.writestr(info, data)
+    return result.getvalue()
+
+
 def quick_start_text() -> str:
     """Use the same approved text for the legacy Word and text help entry points."""
-    with ZipFile(ROOT / QUICK) as book:
+    with ZipFile(BytesIO(release_quick_start())) as book:
         root = ElementTree.fromstring(book.read("word/document.xml"))
     ns = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
     lines = ["".join(t.text or "" for t in p.iter(ns + "t")) for p in root.iter(ns + "p")]
@@ -58,7 +83,7 @@ def stage_public_files(directory: Path) -> None:
     text = quick_start_text()
     if __version__ not in text or r"%LOCALAPPDATA%\ChaeumLAB\LabelPrintNext" not in text:
         raise ValueError("The quick start guide must match the release and working folder")
-    shutil.copyfile(ROOT / QUICK, directory / WORD)
+    (directory / WORD).write_bytes(release_quick_start())
     for name in TEXT_GUIDES:
         (directory / name).write_text(text, encoding="utf-8-sig")
     for guide in PDF_GUIDES:
@@ -71,7 +96,7 @@ def verify_public_files(directory: Path) -> None:
     for name in PDF_GUIDES:
         if (directory / name).read_bytes() != expected:
             raise ValueError(f"Outdated PDF shortcut: {name}")
-    if (directory / WORD).read_bytes() != (ROOT / QUICK).read_bytes():
+    if (directory / WORD).read_bytes() != release_quick_start():
         raise ValueError("Outdated Word guide")
     for name in TEXT_GUIDES:
         if (directory / name).read_text(encoding="utf-8-sig") != quick_start_text():

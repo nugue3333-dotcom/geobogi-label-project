@@ -1289,8 +1289,14 @@ def _decoded_barcode_elements_from_image(
     for result in decoded:
         if len(elements) >= max_elements:
             break
-        text = str(getattr(result, "text", "") or "").strip()
-        if not text:
+        text = str(getattr(result, "text", "") or "")
+        identifier = str(getattr(result, "symbology_identifier", "") or "")
+        raw_bytes = bytes(getattr(result, "bytes", b""))
+        # Human-readable display text can spell control characters as <RS>, <GS>, etc.
+        if (identifier not in {"]C1", "]d2", "]Q3"} and raw_bytes.isascii()
+                and any(c < 32 or c == 127 for c in raw_bytes)):
+            text = raw_bytes.decode("ascii")
+        if not text.strip() or "\0" in text or "{{" in text or "}}" in text:
             continue
         box = _zxing_position_box(result, image.size)
         if box is None:
@@ -1299,9 +1305,7 @@ def _decoded_barcode_elements_from_image(
             continue
         x_mm, y_mm, w_mm, h_mm = _pixel_box_to_label_mm(box, image.size, label, pad_mm=0.8)
         barcode_type = _barcode_type_from_zxing_format(getattr(result, "format", ""))
-        identifier = str(getattr(result, "symbology_identifier", "") or "")
-        raw_bytes = bytes(getattr(result, "bytes", b""))
-        if identifier in {" ]C1".strip(), "]d2", "]Q3"}:
+        if identifier in {"]C1", "]d2", "]Q3"}:
             barcode_type = {"code128":"gs1_128", "datamatrix":"gs1_datamatrix", "qr":"gs1_qr"}.get(barcode_type, barcode_type)
         element = _element("barcode", text, x_mm, y_mm, w_mm, h_mm, font_size=8, align="center", barcode_type=barcode_type)
         element["barcode_recognition"] = {"aim":identifier,"raw_hex":raw_bytes.hex(),
@@ -3007,8 +3011,8 @@ class LabelDesignerApp(tk.Tk):
         if self.template_path:
             name = "새 라벨" if self._is_default_template_path() else self.template_path.name
             marker = " *" if self._has_unsaved_changes() else ""
-            return f"채움랩 라벨 디자이너 RC2.4 - {name}{marker}"
-        return "채움랩 라벨 디자이너 RC2.4"
+            return f"채움랩 라벨 디자이너 RC2.7 - {name}{marker}"
+        return "채움랩 라벨 디자이너 RC2.7"
 
     def _show_initial_template_error(self) -> None:
         if self._initial_template_error:
@@ -3116,6 +3120,7 @@ class LabelDesignerApp(tk.Tk):
                 ("용지 설정...", self.open_paper_settings, "paper"),
                 ("인쇄(P)...", self.open_print_dialog, "print", "Ctrl+P"),
                 ("인쇄 미리보기", self.show_label_preview, "preview", "Ctrl+R"),
+                ("바코드 자동 판독 검사...", self.inspect_page_barcodes, None),
                 ("OCR 도안 인식...", self.open_ocr_tools, "ocr", "Ctrl+Shift+O"),
                 ("가져오기", (
                     ("JSON 파일 읽기", self.open_template, "open"),
@@ -3123,6 +3128,7 @@ class LabelDesignerApp(tk.Tk):
                     ("도안 불러오기", self.add_label_image_element),
                     ("BarTender 원본 개체 가져오기...", self.import_btw_objects),
                     ("BTW 원본 대조 및 영역 추가...", self.add_btw_region),
+                    ("미확인 바코드 찾기...", self.review_missing_barcode),
                     ("BarTender 위치 조정용 사본...", self.open_bartender_editor),
                     ("Label Artist-II 위치 조정용 사본...", self.open_artist_editor),
                     ("도안 적용", self.start_apply_design_template),
@@ -6585,23 +6591,50 @@ class LabelDesignerApp(tk.Tk):
     def confirm_recognized_values(self, values: dict[str, str]) -> int:
         """Validate the entire requested batch before changing any recognition state."""
         by_id = {str(element["id"]): element for element in self._recognition_review_candidates()}
-        staged: list[tuple[dict[str, object], str]] = []
+        staged: list[tuple[dict[str, object], dict[str, object]]] = []
         for key, raw_value in values.items():
             if key not in by_id:
                 raise ValueError("도안이 변경되었습니다. '인식 값 전체 확인'을 다시 열어 주세요.")
             element = by_id[key]
             if element.get("barcode_type") == "unconfirmed":
                 raise ValueError("바코드를 두 번 클릭해 종류와 값을 먼저 확인하세요.")
-            value = raw_value if element.get("review_source") in ("btw", "lafx") else raw_value.strip()
-            if not value.strip() or (element.get("review_source") == "placeholder" and value == BARCODE_FALLBACK_VALUE):
+            code = element.get("type") in ("barcode", "qr")
+            literal = element.get("review_source") in ("btw", "lafx")
+            # str.strip also discards ASCII group/record separators.
+            value = raw_value if literal or code else raw_value.strip()
+            if not value.strip() or (element.get("review_source") == "placeholder" and value.strip() == BARCODE_FALLBACK_VALUE):
                 raise ValueError(f"'{element.get('text', '')}' 항목의 빈 값 또는 임시 값을 원본 값으로 수정하세요.")
             if element.get("locked") and value != str(element.get("text", "")):
                 raise ValueError("잠긴 개체의 값은 편집 → 잠금/해제 후 수정하세요.")
-            if element.get("review_source") in ("btw", "lafx") and ("{{" in value or "}}" in value):
+            changed = value != element.get("text", "")
+            if (literal or (code and changed)) and ("{{" in value or "}}" in value):
                 raise ValueError("표시할 고정값을 입력하세요. 데이터 연결은 개체 속성에서 설정하세요.")
-            staged.append((element, value))
-        for element, value in staged:
-            element["text"] = value
+            updates = {"text": value}
+            if code:
+                if "\0" in value:
+                    raise ValueError("바코드 값에는 NUL을 사용할 수 없습니다.")
+                parts = element.get("gs1_elements") or []
+                linked = (element.get("field") or element.get("udi_data") or element.get("serialization")
+                          or any(part.get("source_field") or part.get("value_format") for part in parts))
+                if linked and changed:
+                    raise ValueError("연결된 바코드 값은 개체 속성에서 수정하세요.")
+                if parts and _barcode_type(element) not in GS1_TYPES:
+                    raise ValueError("GS1 데이터와 바코드 종류를 개체 속성에서 확인하세요.")
+                if not linked and _barcode_type(element) in GS1_TYPES:
+                    # The renderer uses gs1_elements before text. Keep the two in sync
+                    # and validate the entire batch before mutating any element.
+                    payload = build_gs1(parse_gs1(value))
+                    if not changed and parts and build_gs1(parts).hri != payload.hri:
+                        raise ValueError("GS1 표시 값과 인쇄 값이 다릅니다. 개체 속성에서 확인하세요.")
+                    if changed or not parts:
+                        updates["gs1_elements"] = [dict(ai=x.ai, value=x.value, source_field="")
+                                                   for x in payload.elements]
+                        updates["text"] = payload.hri
+            staged.append((element, updates))
+        for element, updates in staged:
+            element.update(updates)
+            if "gs1_elements" in updates:
+                element.pop("recognition_error", None)
             element["review_confirmed"] = True
             ocr_layout.mark_reviewed(element)
         if staged:
@@ -6826,6 +6859,25 @@ class LabelDesignerApp(tk.Tk):
                 original_symbol = BARCODE_TYPES[current["source_symbol"]]
                 chosen = BARCODE_TYPES.get(current.get("barcode_type"), "종류 미확인")
                 notes.append(f"원본 규격 {original_symbol} · 현재 {chosen}")
+            code_info = current.get("barcode_recognition")
+            if isinstance(code_info, dict) and current.get("barcode_type") == "unconfirmed":
+                notes.append("미판독 · 검토 창을 닫고 파일 → 가져오기 → 미확인 바코드 찾기에서 종류와 값을 지정하세요.")
+            elif isinstance(code_info, dict) and code_info.get("method") in ("grid", "stacked"):
+                notes.append("저해상도 막대 폭 보정 후 판독 · 실물 스캔 값과 대조하세요.")
+            elif isinstance(code_info, dict):
+                note = {
+                    "pattern_match": "저장값 또는 표시 문자를 막대 패턴과 대조한 복원 후보입니다. 원본 스캔값을 확인하세요.",
+                    "overlap_match": "원본 막대가 겹쳐 있습니다. 인쇄 전에 두 바코드를 분리하고 스캔값을 대조하세요.",
+                    "tlc39": "TLC39 연결형 MicroPDF417입니다. 원본 연결 데이터와 배치를 유지하세요.",
+                    "tlc39_marker": "TLC39 끝 표식입니다. 단독 스캔 대상이 아닙니다.",
+                    "hex_grid": "MaxiCode 점 배열 복원 · 기본 메시지, 모드와 보조 메시지를 대조하세요.",
+                    "shared_sscc": "글자만 보이는 공유 SSCC입니다. 중복 인쇄를 막기 위해 인쇄하지 않습니다.",
+                    "postnet": "POSTNET 길이와 검증 숫자를 확인했습니다. 원본 우편번호와 대조하세요."
+                }.get(code_info.get("method"))
+                if note:
+                    notes.append(note)
+            if current.get("recognition_error"):
+                notes.append(str(current["recognition_error"]))
             if current.get("source_width_mm"):
                 notes.append(f"바코드 여백 포함 폭 {current['source_width_mm']:g} → {current['width']:g} mm · 배치를 확인하세요.")
             if by_id[active_key].get("source_field_hint") and not by_id[active_key].get("field"):
@@ -10444,6 +10496,55 @@ class LabelDesignerApp(tk.Tk):
         from .btw_edit_ui import import_original
         import_original(self)
 
+    def inspect_page_barcodes(self) -> None:
+        """Read preview pixels only. Do not modify approval or print state."""
+        title = "바코드 자동 판독 검사"
+        try:
+            from .label_scan import scan_page
+            image = self.render_preview_image()
+            results = scan_page(image)
+        except (ValueError, OSError, RuntimeError, ImportError) as exc:
+            messagebox.showwarning(title, str(exc), parent=self)
+            return
+        dialog = tk.Toplevel(self)
+        dialog.title(title)
+        classic_dialog_window(dialog)
+        dialog.transient(self)
+        set_initial_window_size(dialog, preferred_width=760, preferred_height=460, minimum_width=380, minimum_height=280)
+        ttk.Label(dialog, text=f"현재 미리보기에서 {len(results)}개 판독  ·  {image.width} × {image.height} px",
+                  padding=12).pack(anchor="w")
+        footer = ttk.Frame(dialog, padding=12)
+        footer.pack(side="bottom", fill="x")
+        ttk.Button(footer, text="닫기", command=dialog.destroy).pack(side="right")
+        ttk.Label(footer, text="누락 여부는 원본과 대조하세요. 실물 스캔과 인쇄 승인은 별도입니다.",
+                  wraplength=440).pack(side="left", expand=True, fill="x")
+        bar = ttk.Scrollbar(dialog)
+        bar.pack(side="right", fill="y")
+        view = tk.Text(dialog, wrap="char", padx=12, pady=8, yscrollcommand=bar.set)
+        view.pack(fill="both", expand=True)
+        bar.config(command=view.yview)
+        if not results:
+            view.insert("end", "판독된 바코드가 없습니다. 인쇄 크기와 바코드 주위 여백을 확인하세요.")
+        for i, (hit, (x, y, _, _)) in enumerate(results, 1):
+            view.insert("end", f"{i}. {hit.format}  {hit.symbology_identifier}  (x={x}, y={y})\n"
+                               f"데이터  {bytes(hit.bytes)!r}\n\n")
+        view.configure(state="disabled")
+        dialog.bind("<Escape>", lambda event: dialog.destroy())
+
+    def review_missing_barcode(self) -> None:
+        missing = [el for el in self.elements if el.get("barcode_type") == "unconfirmed"]
+        if not missing:
+            messagebox.showinfo("바코드 확인", "종류가 미확인인 바코드가 없습니다. 인식한 값도 원본과 대조하세요.", parent=self)
+            return
+        current = next((i for i, el in enumerate(missing) if el["id"] == self.selected_id), -1)
+        item = missing[(current + 1) % len(missing)]
+        self.selected_id = item["id"]
+        self.selected_ids = {self.selected_id}
+        self.load_selected_properties()
+        self.redraw()
+        self.status_var.set(f"미확인 바코드 {len(missing)}개 · 원본과 종류 및 값을 대조하세요.")
+        self.open_element_editor(item)
+
     def add_btw_region(self) -> None:
         from .btw_edit_ui import add_region
         add_region(self)
@@ -10461,7 +10562,7 @@ class LabelDesignerApp(tk.Tk):
             return True
         if reference_available(source):
             if messagebox.askyesno(
-                    "RC2.4 · 참고 그림만 열기",
+                    "RC2.7 · 참고 그림만 열기",
                     "저장된 미리보기를 참고 그림으로 열까요?\n"
                     "그림은 인쇄되지 않습니다. 원본의 문자·바코드·DB 연결은 복원되지 않습니다.\n"
                     "저장 당시 그림과 현재 값이 다를 수 있습니다.\n\n" + failure_details(source),
@@ -10476,7 +10577,7 @@ class LabelDesignerApp(tk.Tk):
         if not has_alternate_preview(source):
             return False
         accept = messagebox.askyesno(
-            "RC2.4 · BarTender 미리보기로 계속",
+            "RC2.7 · BarTender 미리보기로 계속",
             failure_details(source) + "\n\n 파일에 저장된 미리보기를 새 탭에서 OCR로 읽을까요?\n\n"
             "미리보기는 이전 내용일 수 있습니다. 참고 그림 자체는 인쇄하지 않습니다. "
             "용지 크기와 인식 결과를 원본과 대조하고 바코드·엑셀 연결을 확인하세요.",
@@ -11261,12 +11362,7 @@ class LabelDesignerApp(tk.Tk):
             groups = groups[:copies_on_sheet]
         page.info["protected_bounds"] = []
         for element in (item for group in groups for item in group):
-            x = mm_to_dots(float(element.get("x", 0)), dpi)
-            y = mm_to_dots(float(element.get("y", 0)), dpi)
-            w = max(1, mm_to_dots(float(element.get("width", 1)), dpi))
-            h = max(1, mm_to_dots(float(element.get("height", 1)), dpi))
-            if x < 0 or y < 0 or x+w > size[0] or y+h > size[1]:
-                raise ValueError("도트 변환 후 개체가 라벨 영역을 벗어납니다. 여백을 조정하세요.")
+            x, y, w, h = self._element_dot_box(element, dpi, *size)
             if element.get("type") in {"barcode", "qr"}:
                 page.info["protected_bounds"].append((x, y, w, h))
             if element.get("type") == "line" and _line_is_vertical(element):
@@ -11477,14 +11573,21 @@ class LabelDesignerApp(tk.Tk):
         return ""
 
     def _element_dot_box(self, element: dict[str, object], dpi: int, width_dot: int, height_dot: int) -> tuple[int, int, int, int]:
-        x = mm_to_dots(float(element.get("x", 0)), dpi)
-        y = mm_to_dots(float(element.get("y", 0)), dpi)
-        w = max(1, mm_to_dots(float(element.get("width", 1)), dpi))
-        h = max(1, mm_to_dots(float(element.get("height", 1)), dpi))
-        x = max(0, min(width_dot - 1, x))
-        y = max(0, min(height_dot - 1, y))
-        w = max(1, min(width_dot - x, w))
-        h = max(1, min(height_dot - y, h))
+        left, top = float(element.get("x", 0)), float(element.get("y", 0))
+        width, height = float(element.get("width", 1)), float(element.get("height", 1))
+        if left < 0 or top < 0 or width <= 0 or height <= 0:
+            raise ValueError("개체 위치와 크기를 확인하세요.")
+        x, y = mm_to_dots(left, dpi), mm_to_dots(top, dpi)
+        if element.get("type") == "line":
+            # The page and both ends of a rule share a single dot grid.
+            w = max(1, mm_to_dots(left + width, dpi) - x)
+            h = max(1, mm_to_dots(top + height, dpi) - y)
+        else:
+            # Keep the original dimensions of encoded symbols, including quiet zones.
+            w = max(1, mm_to_dots(width, dpi))
+            h = max(1, mm_to_dots(height, dpi))
+        if x + w > width_dot or y + h > height_dot:
+            raise ValueError("도트 변환 후 개체가 라벨 영역을 벗어납니다. 여백을 조정하세요.")
         return x, y, w, h
 
     def _tspl_text_bitmap_command(self, x: int, y: int, width: int, height: int, text: str, element: dict[str, object]) -> bytes:
@@ -12720,6 +12823,13 @@ def _barcode_check_mode(element: dict[str, object]) -> str:
 
 def _render_engine_barcode_box(code_type: str, value: str, width: int, height: int,
                                element: dict[str, object]) -> Image.Image:
+    meta = element.get("barcode_recognition")
+    if isinstance(meta, dict) and meta.get("method") == "tlc39" and code_type == "micropdf417":
+        from .btw_matrix import linked_render
+        return linked_render(meta, value, width, height)
+    if isinstance(meta, dict) and meta.get("method") == "tlc39_marker" and code_type == "code39":
+        from .btw_recovery import marker_render
+        return marker_render(value, width, height)
     if code_type in BARCODE_2D_TYPES and _barcode_first(dict(element, barcode_type=code_type)):
         source_options = dict(_barcode_options(element), cell_size=1)
         source = encode_barcode_image(code_type, sanitize_barcode(value), source_options)

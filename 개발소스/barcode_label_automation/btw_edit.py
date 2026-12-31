@@ -45,26 +45,40 @@ def region(box, size):
     return [v / n for v, n in zip(box, size * 2)]
 
 
-def _symbols(image, label):
+def _symbols(image, label, *, readings=None):
     from . import label_designer_app as ui
     kinds = {"Code 39": "code39", "Code 39 Extended": "code39extended", "Code 128": "code128",
-             "ITF": "itf", "PDF417": "pdf417", "MicroPDF417": "micropdf417", "QR Code": "qr",
+             "MaxiCode": "maxicode", "ITF": "itf", "PDF417": "pdf417", "MicroPDF417": "micropdf417", "QR Code": "qr",
              "Data Matrix": "datamatrix", "EAN-13": "ean13", "EAN-8": "ean8", "UPC-A": "upca",
              "UPC-E": "upce", "Aztec": "aztec", "Code 93": "code93", "Codabar": "codabar"}
-    for result, box in _detected(image, ui):
+    from .btw_codes import read_symbols
+    for result, box, angle, method in (read_symbols(image) if readings is None else readings):
+        if not box or box[2] <= box[0] or box[3] <= box[1] or not result.text:
+            continue
         kind = kinds.get(str(result.format), "unconfirmed")
         aim, raw = result.symbology_identifier, bytes(result.bytes)
         if aim in ("]C1", "]d2", "]Q3"):
             kind = {"code128": "gs1_128", "datamatrix": "gs1_datamatrix",
                     "qr": "gs1_qr"}.get(kind, "unconfirmed")
-        if "{{" in result.text or "}}" in result.text:
+        value = result.text
+        if kind not in ui.GS1_TYPES and raw and raw.isascii():
+            value = raw.decode("ascii")
+        if not value.strip() or "\x00" in value or "{{" in value or "}}" in value:
             continue
         mm = ui._pixel_box_to_label_mm(box, image.size, label, pad_mm=.4)
-        el = ui._element("barcode", result.text, *mm, font_size=8, align="center", barcode_type=kind)
-        el["barcode_options"]["human_readable"] = False
+        el = ui._element("barcode", value, *mm, font_size=8, align="center", barcode_type=kind)
+        options = el["barcode_options"]
+        options["human_readable"] = False
+        if kind in ui.BARCODE_1D_TYPES:
+            # Additional whitespace only. The encoder always adds standard quiet zones.
+            options["quiet_zone"] = 5
+        if aim == "]A5" and kind == "code39extended" and len(value) > 1:
+            # Extended Code 39 with a verified Mod 43 check character in the scan.
+            # Zint must recompute it after edits, not encode a second literal checksum.
+            el["text"] = value[:-1]
+            options["check_digit"] = "mod43"
         el.update(review_source="code_read", review_confirmed=False, ocr_source_region=region(box, image.size),
-                  barcode_recognition=dict(aim=aim, raw_hex=raw.hex(), content_type=str(result.content_type)))
-        angle = round(getattr(result, "rotation", 0)) % 360
+                  barcode_recognition=dict(method=method, aim=aim, raw_hex=raw.hex(), content_type=str(result.content_type)))
         if angle in (90, 180, 270):
             el["rotation"] = angle
         if kind in ui.GS1_TYPES:
@@ -148,7 +162,7 @@ def _rules(image, label):
     return items
 
 
-def convert(image, base_dir, language="auto"):
+def convert(image, base_dir, language="auto", *, hints=()):
     from . import label_designer_app as ui
     doc = ui.default_template(*image.info["btw_size_hint"])
     label = doc["label"]
@@ -159,6 +173,8 @@ def convert(image, base_dir, language="auto"):
     for el, box in _symbols(image, label):
         items.append(el)
         draw.rectangle(box, fill=255)
+    from .btw_codes import missing_symbols
+    initial_codes = list(items)
     rules = _rules(clean, label)
     scale = min(4.5, 1550 / max(clean.size))
     clean = clean.resize(tuple(max(1, round(i * scale)) for i in clean.size), Image.Resampling.BICUBIC)
@@ -181,82 +197,21 @@ def convert(image, base_dir, language="auto"):
             el.update(review_source="ocr_estimate", review_confirmed=False, fit_text_to_box=True,
                       ocr_min_confidence=score, ocr_language=selected, ocr_source_region=region(bounds, clean.size))
             items.append(el)
-    doc["elements"] = rules + items if items else []
+    from .btw_recovery import recover
+    extra = recover(image, hints, initial_codes, label, items)
+    if extra:
+        from .btw_codes import overlap
+        items = [item for item in items if item.get("type") != "text"
+                 or not any(overlap(item["ocr_source_region"], code["ocr_source_region"]) > .7
+                            for code in extra if code.get("printable", True))]
+    unresolved = missing_symbols(hints, initial_codes + extra, label)
+    doc["elements"] = rules + items + extra + unresolved if items or extra or unresolved else []
     return ui.normalize_template(doc)
-
-
-def _passes(image):
-    """Keep the original result and retry bounded high resolution variants."""
-    yield image, 1
-    import cv2
-    import numpy as np
-    gray = np.asarray(image.convert("L"))
-    for scale, method in ((4, cv2.INTER_LANCZOS4), (3, cv2.INTER_CUBIC),
-                          (2, cv2.INTER_LINEAR), (4, cv2.INTER_LINEAR)):
-        if image.width * image.height * scale**2 > 12000000:
-            continue
-        large = cv2.resize(gray, None, fx=scale, fy=scale, interpolation=method)
-        yield large, scale
-        for level in (182, 95, 147):
-            yield cv2.threshold(large, level, 255, cv2.THRESH_BINARY)[1], scale
 
 
 def _overlap(a, b):
     common = max(0, min(a[2], b[2])-max(a[0], b[0])) * max(0, min(a[3], b[3])-max(a[1], b[1]))
     return common / max(1e-9, min((r[2]-r[0])*(r[3]-r[1]) for r in (a,b)))
-
-
-def _detected(image, ui):
-    found = []
-    for sample, scale in _passes(image):
-        for result in ui.zxingcpp.read_barcodes(sample)[:96]:
-            rect = ui._zxing_position_box(result, (image.width*scale, image.height*scale))
-            if not rect or not result.text:
-                continue
-            box = tuple((x + (scale-1 if i>=2 else 0))//scale for i,x in enumerate(rect))
-            if box[0]>=box[2] or box[1]>=box[3]:
-                continue
-            key = (str(result.format), result.symbology_identifier, bytes(result.bytes))
-            padded = (box[0]-3,box[1]-3,box[2]+3,box[3]+3)
-            prior = next((x for x in found if _overlap(x[1], box) > .45 or
-                          (x[2]==key and _overlap((x[1][0]-3,x[1][1]-3,x[1][2]+3,x[1][3]+3), padded)>.4)), None)
-            if not prior and scale > 1 and min(box[2]-box[0],box[3]-box[1]) <= 2:
-                continue
-            if prior:
-                if prior[2] != key:
-                    prior[3] = True
-            elif len(found)<96:
-                found.append([result, box, key, False])
-    # Retry isolated bands with whitespace, including rotated and closely spaced codes.
-    for hint in stripe_boxes(image)[:24]:
-        x,y,x1,y1 = [round(v*n) for v,n in zip(hint,image.size*2)]
-        if any(_overlap(entry[1],(x,y,x1,y1))>.5 for entry in found):
-            continue
-        left,top=max(0,x-12),max(0,y-2)
-        crop=image.crop((left,top,min(image.width,x1+12),min(image.height,y1+2))).convert("L")
-        if crop.width*crop.height>180000:
-            continue
-        from PIL import ImageOps
-        sample=ImageOps.expand(crop,border=16,fill=255)
-        for large in (sample.resize((sample.width*3,sample.height*3),Image.Resampling.BICUBIC),
-                      sample.resize((sample.width*3,sample.height*3),Image.Resampling.LANCZOS)):
-            for result in ui.zxingcpp.read_barcodes(large)[:8]:
-                rect=ui._zxing_position_box(result,large.size)
-                if not result.text or not rect:
-                    continue
-                box=tuple(max(0,min(n,v//3-16+delta)) for v,delta,n in zip(rect,(left,top)*2,image.size*2))
-                if min(box[2]-box[0], box[3]-box[1])<4 or _overlap(box,(x,y,x1,y1))<.4:
-                    continue
-                key=(str(result.format),result.symbology_identifier,bytes(result.bytes))
-                prior=next((a for a in found if _overlap(a[1],box)>.4),None)
-                if prior:
-                    if prior[2]!=key:
-                        prior[3]=True
-                elif len(found)<96:
-                    found.append([result,box,key,False])
-    for result, box, key, conflict in found:
-        if not conflict:
-            yield result, box
 
 
 def stripe_boxes(image):

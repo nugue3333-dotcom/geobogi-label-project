@@ -116,19 +116,34 @@ def review_symbol(app, element, *, then_print=False):
     panel.pack(fill="both", expand=True)
     hint = element.get("source_field_hint")
     known = BARCODE_TYPES.get(element.get("source_symbol"))
+    meta = element.get("barcode_recognition")
+    family = BARCODE_TYPES.get(meta.get("family")) if isinstance(meta, dict) else None
     ttk.Label(panel, text="바코드 종류와 값을 확인하세요" if known else "원본과 같은 바코드 종류를 선택하세요",
               style="Title.TLabel").pack(anchor="w")
     reason = (f"원본은 {known}입니다. 값·여백·인쇄 크기를 확인하세요. " if known
               else "값만으로 종류를 판단할 수 없습니다. ")
+    if family and not known:
+        reason = f"문서 구조상 {family} 계열로 보입니다. 판독하지 못한 값과 정확한 종류를 원본에서 확인하세요. "
     ttk.Label(panel, text=(f"원본 필드 {hint}은 연결되지 않았습니다. " if hint else "")
               + reason + "DB 연결은 확인 후 개체 속성에서 설정하세요.",
               wraplength=410).pack(anchor="w", pady=(8, 16))
+    if family and not known and app.template["label"].get("btw_proof") and element.get("ocr_source_region"):
+        from PIL import ImageTk
+        from .artist_picture import decode_picture
+        original = decode_picture(app.template["label"]["btw_proof"])
+        l, t, r, b = element["ocr_source_region"]
+        area = (int(max(0, l-.035)*original.width), int(max(0, t-.04)*original.height),
+                int(min(1, r+.12)*original.width), int(min(1, b+.06)*original.height))
+        fragment = original.crop(area)
+        fragment.thumbnail((400, 104))
+        panel.proof = ImageTk.PhotoImage(fragment, master=panel)
+        ttk.Label(panel, image=panel.proof).pack(pady=(0, 6))
     choices = {label: key for key, label in BARCODE_TYPES.items()}
     box = ttk.Combobox(panel, values=tuple(choices), state="readonly", width=48, height=14)
     box.pack(fill="x", pady=(0, 12))
     if known:
         box.set(known)
-    ttk.Label(panel, text="인쇄할 바코드 값").pack(anchor="w")
+    ttk.Label(panel, text="인쇄할 바코드 값 · 원본을 스캔하거나 직접 입력").pack(anchor="w")
     val = ttk.Entry(panel)
     val.insert(0, element["text"])
     val.pack(fill="x", pady=(4, 10))
@@ -171,6 +186,8 @@ def review_symbol(app, element, *, then_print=False):
 
     select()
     box.bind("<<ComboboxSelected>>", select)
+    val.bind("<Return>", lambda _event: "break")
+    val.bind("<KeyRelease>", lambda _event: agree.set(False))
     ttk.Button(panel, text="확인", command=apply).pack(side="right")
     ttk.Button(panel, text="취소", command=window.destroy).pack(side="right", padx=8)
     window.update_idletasks()

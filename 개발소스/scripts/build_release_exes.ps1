@@ -67,8 +67,11 @@ function Assert-ExactExecutables {
 }
 
 $ProjectRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot "..")).Path
-$CustomerRoot = Join-Path $ProjectRoot "고객용_실행폴더"
 $FinalRoot = Split-Path -Parent $ProjectRoot
+$CustomerRoot = Join-Path $FinalRoot "고객용_실행폴더"
+if (-not (Test-Path -LiteralPath $CustomerRoot -PathType Container)) {
+    $CustomerRoot = Join-Path $ProjectRoot "고객용_실행폴더"
+}
 $DistRoot = Join-Path $ProjectRoot "dist"
 $BuildRoot = Join-Path $ProjectRoot (".release-build\" + $BuildId)
 $StageDist = Join-Path $BuildRoot "dist"

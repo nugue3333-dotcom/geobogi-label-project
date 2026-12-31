@@ -92,7 +92,9 @@ def start_copy(app, path, image, language):
     base = app.base_dir
 
     def work():
-        return btw_edit.convert(image, base, language), saved_fields(path)
+        from .btw_symbols import symbol_hints
+        hints = symbol_hints(path, recovery=True)
+        return btw_edit.convert(image, base, language, hints=hints), saved_fields(path)
 
     def apply(result):
         draft, fields = result
@@ -102,7 +104,19 @@ def start_copy(app, path, image, language):
             return
         app._btw_suggestions = fields
         count = sum(bool(e.get("review_source")) for e in app.elements)
-        app.status_var.set(f"BTW 편집 후보 {count}개 · 파일 → 가져오기 → BTW 원본 대조 및 영역 추가 · Ctrl+S 사본 저장")
+        codes = [e for e in app.elements if e.get("type") == "barcode"]
+        missing = sum(e.get("barcode_type") == "unconfirmed" for e in codes)
+        errors = sum(bool(e.get("recognition_error")) for e in codes)
+        if errors:
+            messagebox.showwarning("바코드 데이터 확인 필요",
+                f"규격 검증을 통과하지 못한 바코드 {errors}개가 있습니다. 인식 값 전체 확인에서 원본과 대조하고 수정하세요.",
+                parent=app)
+        if missing:
+            messagebox.showwarning("바코드 판독 누락",
+                f"복원 후보 {len(codes)-missing}개 · 미확인 {missing}개\n"
+                "주황색 미확인 영역을 두 번 클릭해 원본 종류와 값을 입력하세요. "
+                "영역 크기는 추정값입니다. 미확인 바코드는 출력할 수 없습니다.", parent=app)
+        app.status_var.set(f"BTW 편집 후보 {count}개 · 바코드·표식 복원 후보 {len(codes)-missing}개 · 미확인 {missing}개 · Ctrl+S 사본 저장")
         if not any(e["type"] == "text" for e in app.elements):
             messagebox.showinfo("문자 확인 필요", "자동으로 읽은 문자가 없습니다. OCR 파일 설치를 확인하거나 "
                                 "그림에서 영역을 지정해 문자를 추가하세요.", parent=app)
@@ -144,7 +158,8 @@ def add_region(app):
     canvas.pack()
     canvas.picture = ImageTk.PhotoImage(image.resize(size), master=canvas)
     canvas.create_image(0, 0, anchor="nw", image=canvas.picture)
-    codes = [e for e in app.elements if e.get("type") in ("barcode","qr") and e.get("printable",True)]
+    codes = [e for e in app.elements if e.get("type") in ("barcode","qr") and e.get("printable",True)
+             and e.get("barcode_recognition", {}).get("method") != "tlc39_marker"]
     known = [e["ocr_source_region"] for e in codes if e.get("ocr_source_region")]
     possible = [r for r in btw_edit.stripe_boxes(image)
                 if not any(btw_edit._overlap(r,k)>.35 for k in known)]
