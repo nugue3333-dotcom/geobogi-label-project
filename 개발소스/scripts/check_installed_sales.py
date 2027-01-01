@@ -93,19 +93,27 @@ def verify(target: Path, fixtures: Path) -> None:
                     raise AssertionError(f"Original or companion image changed, or an extra copy was created: {filename}")
             print(f"Installed edit window + source preservation verified: {filename}", flush=True)
         passed = 0
+        failures = []
         for language, examples in [*CASES.items(), ("kor+eng", FIELD_CASES)]:
             for index, expected in enumerate(examples):
                 for mode in (language, "auto"):
-                    stem = work / f"인식 {passed}-{language}-{mode}-{index}"
+                    stem = work / f"인식 {passed + len(failures)}-{language}-{mode}-{index}"
                     image, result = stem.with_suffix(".png"), stem.with_suffix(".json")
                     preview = stem.with_suffix(".preview.png")
                     specimen(collection, language, expected).save(image)
                     options = [] if mode == "kor+eng" else ["--ocr-language", mode]
                     run("--analyze-design", image, "--label-width-mm", "100", "--label-height-mm", "30",
                         "--analysis-json", result, "--analysis-preview", preview, *options)
-                    verify_analysis(result, preview, engine, mode, expected)
-                    passed += 1
-            print(f"Installed fixed + automatic OCR verified: {language} ({len(examples)} each)", flush=True)
+                    try:
+                        verify_analysis(result, preview, engine, mode, expected)
+                    except AssertionError as exc:
+                        failures.append(f"{language}/{mode}/{index}: {exc}")
+                        print(failures[-1], flush=True)
+                    else:
+                        passed += 1
+            print(f"Installed OCR checked: {language} ({len(examples)} per mode)", flush=True)
+        if failures:
+            raise AssertionError(f"Installed OCR: {passed} passed, {len(failures)} failed (see cases above)")
         print(f"INSTALLED_SALES_VERIFIED direct={len(documents)} ocr={passed}", flush=True)
 
 

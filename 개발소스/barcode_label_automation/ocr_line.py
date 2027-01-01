@@ -49,6 +49,7 @@ def choose_language(image, base_dir, initial):
         return initial
     deadline = monotonic() + 8
     best, selected = 55, initial
+    readings = {}
     for code in dict.fromkeys((initial, "kor+eng", "eng", "rus", "eng+rus", "jpn", "chi_sim", "chi_tra")):
         if monotonic() >= deadline:
             break
@@ -75,9 +76,61 @@ def choose_language(image, base_dir, initial):
                 if check_word(image, (x, y, x+w, y+h), result[1], values[-1], base_dir) != values[-1]:
                     score += 10
                     break
+        if result and score >= 55:
+            readings[code] = (score, result[0])
         if score > best:
             selected, best = code, score
+    if selected in ("eng+rus", "rus") and {"rus", "eng+rus"} <= readings.keys():
+        single, mixed = readings["rus"], readings["eng+rus"]
+        if abs(single[0] - mixed[0]) <= 8:
+            fonts = (p.with_name("NotoSansCJK-Regular.ttc") for p in host.font_asset_candidates(base_dir=base_dir))
+            collection = next((p for p in fonts if p.is_file()), None)
+            if collection:
+                return _resolve_scripts(image, single[1], mixed[1], collection, selected)
     return selected
+
+
+def _resolve_scripts(image, single_tsv, mixed_tsv, collection, fallback):
+    """Break close script ties using ink, never an alphabet substitution table."""
+    def words(tsv):
+        return " ".join(parts[11].strip() for line in tsv.splitlines()
+                        if len(parts := line.split("\t")) == 12 and parts[0] == "5" and parts[11].strip())
+
+    single, mixed = words(single_tsv), words(mixed_tsv)
+    if (not single or len(single) > 96 or len(mixed) > 96 or single == mixed
+            or not re.search("[Ѐ-ԯ]", single) or not re.search("[a-zA-Z]", mixed)):
+        return fallback
+    ink = _tight(255 - np.asarray(image.convert("L")))
+    if not ink.size:
+        return fallback
+
+    def distance(text):
+        trial = ImageFont.truetype(str(collection), 64)
+        sample = _tight(_render(trial, text))
+        if not sample.size:
+            return float("inf")
+        px = round(64 * ink.shape[1] / sample.shape[1])
+        if not 16 <= px <= 160:
+            return float("inf")
+        errors = []
+        for size in (px, px - 1, px + 1):
+            font = ImageFont.truetype(str(collection), size)
+            ref = _tight(_render(font, text))
+            if ref.size and abs(ink.shape[0] - ref.shape[0]) <= 2 and abs(ink.shape[1] - ref.shape[1]) <= 3:
+                errors.append(_error(ink, ref))
+        return min(errors, default=float("inf"))
+
+    try:
+        first, second = distance(single), distance(mixed)
+    except OSError:
+        return fallback
+    if first < .12 and first + .06 < second:
+        return "rus"
+    if second < .12 and second + .06 < first:
+        return "eng+rus"
+    # Some Latin and Cyrillic capitals really have identical outlines.
+    # Retain the engine's decision when the pixels cannot distinguish them.
+    return fallback
 
 
 def _tight(bitmap):

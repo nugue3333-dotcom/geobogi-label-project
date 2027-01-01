@@ -129,3 +129,26 @@ def test_print_preflight_counts_duplicate_payloads_without_touching_other_jobs()
     page.paste(single, (0,0))
     page.paste(single, (0,single.height+30))
     label_scan.verify_repeated([bar, second], resolve, lambda: page)
+
+
+def test_script_tie_requires_visible_evidence(tmp_path):
+    from pathlib import Path
+    from PIL import ImageDraw, ImageFont
+
+    font = Path(__file__).parents[1] / "assets/fonts/NotoSansCJKkr-Regular.otf"
+    def row(text):
+        return f"5\t1\t1\t1\t1\t1\t20\t20\t320\t55\t96\t{text}"
+
+    def select(printed, first, second, default):
+        page = Image.new("L", (900, 130), 255)
+        face = ImageFont.truetype(str(font), 49)
+        ImageDraw.Draw(page).text((20, 10), printed, font=face, fill=0)
+        return ocr_line._resolve_scripts(page, row(first), row(second), font, default)
+
+    single, mixed = "ПЕЧАТЬ МИР", "ПЕЧАТЬ MUP"
+    assert select(single, single, mixed, "eng+rus") == "rus"
+    assert select(mixed, single, mixed, "rus") == "eng+rus"
+    assert select("ПЕЧАТЬ BATH", "ПЕЧАТЬ ВАТН", "ПЕЧАТЬ BATH", "eng+rus") == "eng+rus"
+    assert select("OTHER", single, mixed, "eng+rus") == "eng+rus"
+    assert ocr_line._resolve_scripts(Image.new("L", (80, 40)), row(single), row(mixed),
+                                     tmp_path / "missing.ttc", "rus") == "rus"
