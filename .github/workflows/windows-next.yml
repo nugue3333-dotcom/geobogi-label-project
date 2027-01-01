@@ -145,14 +145,16 @@ jobs:
           name: Installed-OCR-acceptance
           path: 개발소스/installer/acceptance/
           if-no-files-found: error
-      - name: Read original files and verify 21 OCR transcriptions in installed EXE
-        if: github.ref == 'refs/heads/release/chaeumlab-v1.00-direct-ocr' || github.ref == 'refs/heads/release/chaeumlab-v1.00-lafx' || github.ref == 'refs/heads/release/chaeumlab-multilingual-ocr' || github.ref == 'refs/heads/release/chaeumlab-rc1'
-        timeout-minutes: 10
+      - name: Read original files and verify 33 fixed and 33 automatic OCR transcriptions in installed EXE
+        if: github.ref == 'refs/heads/release/chaeumlab-v1.00-direct-ocr' || github.ref == 'refs/heads/release/chaeumlab-v1.00-lafx' || github.ref == 'refs/heads/release/chaeumlab-multilingual-ocr' || github.ref == 'refs/heads/release/chaeumlab-rc1' || startsWith(github.ref, 'refs/heads/release/chaeumlab-rc2')
+        timeout-minutes: 20
         run: |
+          python -m scripts.make_foreign_examples pilot
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python scripts/check_installed_sales.py "$env:RUNNER_TEMP/ChaeumLAB-OCR-check" pilot
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Check OCR editor cancellation, review, corrections and saved document with installed assets
-        if: github.ref == 'refs/heads/release/chaeumlab-v1.00-direct-ocr' || github.ref == 'refs/heads/release/chaeumlab-v1.00-lafx' || github.ref == 'refs/heads/release/chaeumlab-multilingual-ocr' || github.ref == 'refs/heads/release/chaeumlab-rc1'
+        if: github.ref == 'refs/heads/release/chaeumlab-v1.00-direct-ocr' || github.ref == 'refs/heads/release/chaeumlab-v1.00-lafx' || github.ref == 'refs/heads/release/chaeumlab-multilingual-ocr' || github.ref == 'refs/heads/release/chaeumlab-rc1' || startsWith(github.ref, 'refs/heads/release/chaeumlab-rc2')
         timeout-minutes: 3
         run: python scripts/check_ocr_editor_flow.py "$env:RUNNER_TEMP/ChaeumLAB-OCR-check"
       - name: Verify installed advanced editor exits successfully

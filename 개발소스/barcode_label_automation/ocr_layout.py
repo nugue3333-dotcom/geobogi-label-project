@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from hashlib import sha256
 import json
 import math
+import re
 from pathlib import Path
 
 from .font_assets import APP_FONT_FAMILY
@@ -74,11 +75,55 @@ def restore_review(source, target):
         }
 
 
+_IDENTIFIER = re.compile(
+    r"^\s*(?:(?:MODEL|PART|SERIAL)(?:\s*(?:NO\.?|NUMBER|#))?|[SP]/?N|모델명?|품번|일련번호)\s*[:：]\s*(.+?)\s*$",
+    re.I,
+)
+
+
+def identifier_pairs(elements):
+    """Pair an explicit identifier caption only with a single bar immediately below it."""
+    codes = [e for e in elements if e.get("review_source") == "code_read"
+             and e.get("barcode_type") in ("code128", "code39") and e.get("printable", True)]
+    if not codes:
+        return
+    for line in elements:
+        if line.get("review_source") != "ocr_estimate" or not line.get("printable", True):
+            continue
+        match = _IDENTIFIER.fullmatch(str(line.get("text", "")))
+        if not match:
+            continue
+        x, y, w, h = _box(line)
+        near = []
+        for code in codes:
+            left, top, width, _ = _box(code)
+            overlap = min(x+w, left+width) - max(x, left)
+            if -.25*h <= top-(y+h) <= h and overlap >= .65*min(w, width):
+                near.append(code)
+        if len(near) == 1:
+            yield line, near[0], match[1]
+
+
+def validate_identifiers(elements, *, rendered=None):
+    for line, code, literal in identifier_pairs(elements):
+        if rendered:
+            match = _IDENTIFIER.fullmatch(rendered(line))
+            value = match[1] if match else rendered(line)
+            payload = rendered(code)
+        elif any(e.get("field") or "{{" in str(e.get("text", "")) for e in (line, code)):
+            continue  # Compare actual row values at output.
+        else:
+            value, payload = literal, code.get("text")
+        if value != payload:
+            raise ValueError("모델명·품번·일련번호와 바로 아래 바코드 값이 다릅니다. 원본과 대조해 수정하세요.")
+
+
 def validate_print(elements):
     printable = [e for e in elements if e.get("printable", True)]
     for item in printable:
         if _tracked(item) and not confirmed(item):
             raise ValueError("도안 인식 값이 미확인입니다. '인식 값 전체 확인'에서 원본과 비교해 확인하세요.")
+    validate_identifiers(printable)
     validate_layout(printable)
 
 

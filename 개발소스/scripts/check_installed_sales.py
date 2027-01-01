@@ -25,6 +25,13 @@ CASES = {
 }
 
 
+FIELD_CASES = (
+    "LOT A01B-0007", "2027-01-01", "0012345678905", "수량 24 EA", "제품명 바코드 라벨",
+    "제조일자 2026.12.31", "바코드 프린터 TE210", "BATCH 0O1Il5S8B", "NET WT. 0.25 kg",
+    "10 x 20 mm", "품번 AB-09-001", "CODE 128 / QR",
+)
+
+
 def specimen(collection: Path, language: str, expected: str) -> Image.Image:
     face = {"jpn": 0, "chi_sim": 2, "chi_tra": 3}.get(language, 1)
     font = ImageFont.truetype(str(collection), size=58, index=face)
@@ -36,6 +43,10 @@ def specimen(collection: Path, language: str, expected: str) -> Image.Image:
 
 def verify_analysis(path: Path, preview: Path, engine: Path, language: str, expected: str) -> None:
     data = json.loads(path.read_text(encoding="utf-8"))
+    if language == "auto":
+        language = data["ocr_language"]
+        if not language or language == "auto":
+            raise AssertionError("No OCR model selected")
     if not Path(data["ocr_engine"]).samefile(engine) or data["ocr_language"] != language:
         raise AssertionError(f"Wrong OCR engine or language for {language}")
     elements = data["elements"]
@@ -82,18 +93,19 @@ def verify(target: Path, fixtures: Path) -> None:
                     raise AssertionError(f"Original or companion image changed, or an extra copy was created: {filename}")
             print(f"Installed edit window + source preservation verified: {filename}", flush=True)
         passed = 0
-        for language, examples in CASES.items():
+        for language, examples in [*CASES.items(), ("kor+eng", FIELD_CASES)]:
             for index, expected in enumerate(examples):
-                stem = work / f"인식 {language}-{index}"
-                image, result = stem.with_suffix(".png"), stem.with_suffix(".json")
-                preview = stem.with_suffix(".preview.png")
-                specimen(collection, language, expected).save(image)
-                options = [] if language == "kor+eng" else ["--ocr-language", language]
-                run("--analyze-design", image, "--label-width-mm", "100", "--label-height-mm", "30",
-                    "--analysis-json", result, "--analysis-preview", preview, *options)
-                verify_analysis(result, preview, engine, language, expected)
-                passed += 1
-            print(f"Installed OCR text + safety + preview verified: {language} ({len(examples)})", flush=True)
+                for mode in (language, "auto"):
+                    stem = work / f"인식 {passed}-{language}-{mode}-{index}"
+                    image, result = stem.with_suffix(".png"), stem.with_suffix(".json")
+                    preview = stem.with_suffix(".preview.png")
+                    specimen(collection, language, expected).save(image)
+                    options = [] if mode == "kor+eng" else ["--ocr-language", mode]
+                    run("--analyze-design", image, "--label-width-mm", "100", "--label-height-mm", "30",
+                        "--analysis-json", result, "--analysis-preview", preview, *options)
+                    verify_analysis(result, preview, engine, mode, expected)
+                    passed += 1
+            print(f"Installed fixed + automatic OCR verified: {language} ({len(examples)} each)", flush=True)
         print(f"INSTALLED_SALES_VERIFIED direct={len(documents)} ocr={passed}", flush=True)
 
 

@@ -1286,7 +1286,9 @@ def _decoded_barcode_elements_from_image(
         decoded = []
     elements: list[dict[str, object]] = []
     boxes: list[tuple[int, int, int, int]] = []
-    for result in decoded:
+    from .label_scan import split_rows
+    hits = ((result, _zxing_position_box(result, image.size)) for result in decoded)
+    for result, box in split_rows(image.convert("L"), hits):
         if len(elements) >= max_elements:
             break
         text = str(getattr(result, "text", "") or "")
@@ -1298,7 +1300,6 @@ def _decoded_barcode_elements_from_image(
             text = raw_bytes.decode("ascii")
         if not text.strip() or "\0" in text or "{{" in text or "}}" in text:
             continue
-        box = _zxing_position_box(result, image.size)
         if box is None:
             continue
         if any(_boxes_overlap(box, existing, pad=3) for existing in boxes):
@@ -1718,6 +1719,14 @@ def _ocr_tsv_text_elements_from_image(
 
     elements: list[dict[str, object]] = []
     # A second OCR pass is optional. Bound latency even for dense multilingual artwork.
+    if len(grouped) == 1 and not scaled_excludes:
+        from .ocr_line import check_word
+        for word in next(iter(grouped.values()))[:12]:
+            bounds = tuple(int(word[k]) for k in ("left", "top", "right", "bottom"))
+            checked = check_word(image, bounds, ocr_size, str(word["text"]), base_dir)
+            if checked != word["text"]:
+                word["text"] = checked
+                word["confidence"] = min(60, word["confidence"])
     russian_checks = 2 if _OCR_LANGUAGE.get() == "eng+rus" else 0
     for words in grouped.values():
         if not any(float(word["confidence"]) >= 35 for word in words):
@@ -1824,7 +1833,7 @@ def _join_ocr_words(words: list[dict[str, object]], *, image: Image.Image | None
                     separate = _visible_word_space(image, ocr_size, previous, word, height) is not False
             elif _contains_hangul(prev_end) or _contains_hangul(next_start):
                 separate = gap >= height * 0.24
-                if 0 <= gap < height * 0.45:
+                if 0 <= gap < height * 0.80:
                     visible = _visible_word_space(image, ocr_size, previous, word, height)
                     if visible is not None:
                         separate = visible
@@ -2551,6 +2560,8 @@ def _text_first_label_elements(image, label, *, base_dir, max_elements):
     )
     _mark_review_candidates(codes, "code_read")
     _mark_review_candidates(lines, "ocr_estimate")
+    from .ocr_line import crosscheck_identifiers
+    crosscheck_identifiers(image, [*lines, *codes], base_dir)
     # A new transcription need not depend on a Windows system font. Never
     # substitute a font on an existing customer's saved document here.
     if any(line.get("font_name") == "Arial" for line in lines) and "Arial" not in _font_registry():
@@ -2610,6 +2621,8 @@ def _design_template_elements_upright(
         max_elements=min(50, max_elements),
     )
     _mark_review_candidates(ocr_text_elements, "ocr_estimate")
+    from .ocr_line import crosscheck_identifiers
+    crosscheck_identifiers(image, [*ocr_text_elements, *decoded_barcodes], base_dir)
     _mark_review_candidates(table_text_elements, "ocr_estimate")
     should_run_line_fallback = not ocr_text_elements or len(ocr_text_elements) < len([*decoded_barcodes, *probable_barcodes])
     if should_run_line_fallback:
@@ -6631,6 +6644,10 @@ class LabelDesignerApp(tk.Tk):
                                                    for x in payload.elements]
                         updates["text"] = payload.hri
             staged.append((element, updates))
+        changes = {element["id"]: updates for element, updates in staged}
+        pending = [dict(e, **changes.get(e["id"], {})) for e in by_id.values()
+                   if e["id"] in changes or ocr_layout.confirmed(e)]
+        ocr_layout.validate_identifiers(pending)
         for element, updates in staged:
             element.update(updates)
             if "gs1_elements" in updates:
@@ -10800,6 +10817,10 @@ class LabelDesignerApp(tk.Tk):
             from .btw_edit import check_review
             check_review(label, self.elements)
         ocr_layout.validate_print(printable_elements)
+        ocr_layout.validate_identifiers(
+            printable_elements, rendered=lambda e: _designer_code_value(e, row)
+            if _is_code_element(e) else render_element_text(e, row),
+        )
         ml.verify_fonts(printable_elements, _font_registry, _font_key)
         has_renderable_content = False
         for element_index, element in enumerate(printable_elements, start=1):
@@ -11299,8 +11320,17 @@ class LabelDesignerApp(tk.Tk):
             parser.write(config_file)
 
     def render_designer_print_command(self, config: object, row: dict[str, str], print_qty: int) -> bytes:
-        ocr_layout.validate_print(self._drawing_elements())
-        ml.verify_fonts(self._drawing_elements(), _font_registry, _font_key)
+        from .label_scan import verify_repeated
+
+        elements = self._drawing_elements()
+        ocr_layout.validate_print(elements)
+        ocr_layout.validate_identifiers(
+            elements, rendered=lambda e: _designer_code_value(e, row)
+            if _is_code_element(e) else render_element_text(e, row),
+        )
+        ml.verify_fonts(elements, _font_registry, _font_key)
+        verify_repeated(elements, lambda e: _designer_code_value(e, row),
+                        lambda: self._render_logical_print_image(config, row))
         from .printer_offsets import validate_offsets
         language = str(config.printer.language)  # type: ignore[attr-defined]
         label_settings = getattr(config, "label", None)

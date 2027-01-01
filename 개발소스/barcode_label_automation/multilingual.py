@@ -81,6 +81,9 @@ def session(image, base_dir, language):
     actual = (detect(image, base_dir) or DEFAULT) if auto else language
     if actual not in LANGUAGES.values():
         raise ValueError("지원하지 않는 인식 언어입니다.")
+    if auto:
+        from .ocr_line import choose_language
+        actual = choose_language(image, base_dir, actual)
     token = host._OCR_LANGUAGE.set(actual)
     active = AUTO_ACTIVE.set(auto)
     probes = _BUDGET.set(12)
