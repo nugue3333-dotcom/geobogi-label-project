@@ -152,3 +152,25 @@ def test_script_tie_requires_visible_evidence(tmp_path):
     assert select("OTHER", single, mixed, "eng+rus") == "eng+rus"
     assert ocr_line._resolve_scripts(Image.new("L", (80, 40)), row(single), row(mixed),
                                      tmp_path / "missing.ttc", "rus") == "rus"
+
+
+def test_complete_visual_evidence_beats_higher_confidence_fragment(monkeypatch, tmp_path):
+    data = tmp_path / "tessdata"
+    data.mkdir()
+    for lang in ("kor", "eng", "jpn"):
+        (data / (lang + ".traineddata")).touch()
+    (tmp_path / "NotoSansCJK-Regular.ttc").touch()
+    monkeypatch.setattr(ui, "font_asset_candidates", lambda **kw: [tmp_path / "app.otf"])
+    monkeypatch.setattr(ui, "_resolve_tesseract_executable", lambda _: tmp_path / "tesseract.exe")
+    page = Image.new("L", (440, 100), 255)
+    page.paste(0, (30, 20, 200, 60))
+
+    def probe(*args, **kw):
+        text, conf = ("상품", 80) if ui._OCR_LANGUAGE.get() == "kor+eng" else ("印刷", 97)
+        return f"5\t1\t1\t1\t1\t1\t30\t20\t170\t40\t{conf}\t{text}", page.size
+
+    monkeypatch.setattr(ui, "_run_tesseract_stdout", probe)
+    monkeypatch.setattr(ocr_line, "_line_error", lambda ink, line, path, index: 0 if line == "상품" else 1)
+    assert ocr_line.choose_language(page, tmp_path, "jpn") == "kor+eng"
+    monkeypatch.setattr(ocr_line, "_line_error", lambda *a, **kw: .5)
+    assert ocr_line.choose_language(page, tmp_path, "jpn") == "jpn"

@@ -47,6 +47,8 @@ def choose_language(image, base_dir, initial):
     folder = host._tesseract_data_dir(engine, base_dir) if engine else None
     if not folder:
         return initial
+    fonts = (p.with_name("NotoSansCJK-Regular.ttc") for p in host.font_asset_candidates(base_dir=base_dir))
+    collection = next((p for p in fonts if p.is_file()), None)
     deadline = monotonic() + 8
     best, selected = 55, initial
     readings = {}
@@ -62,6 +64,10 @@ def choose_language(image, base_dir, initial):
         finally:
             host._OCR_LANGUAGE.reset(token)
         score = _quality(result[0]) if result else 0
+        # A partial reading in another script can have higher confidence
+        # simply because the recognizer dropped the hard glyphs.
+        if code == "kor+eng" and result and collection and _verified_line(image, result, base_dir, collection):
+            return code
         # A complete Latin line with an independently matched identifier
         # can resolve a close tie against lookalike scripts.
         if code == "eng" and score >= 60 and result and score + 10 > best:
@@ -83,11 +89,62 @@ def choose_language(image, base_dir, initial):
     if selected in ("eng+rus", "rus") and {"rus", "eng+rus"} <= readings.keys():
         single, mixed = readings["rus"], readings["eng+rus"]
         if abs(single[0] - mixed[0]) <= 8:
-            fonts = (p.with_name("NotoSansCJK-Regular.ttc") for p in host.font_asset_candidates(base_dir=base_dir))
-            collection = next((p for p in fonts if p.is_file()), None)
             if collection:
                 return _resolve_scripts(image, single[1], mixed[1], collection, selected)
     return selected
+
+
+def _line_error(ink, text, collection, index=0):
+    trial = ImageFont.truetype(str(collection), 64, index=index)
+    sample = _tight(_render(trial, text))
+    if not sample.size:
+        return float("inf")
+    px = round(64 * ink.shape[1] / sample.shape[1])
+    if not 16 <= px <= 160:
+        return float("inf")
+    errors = []
+    for size in (px, px - 1, px + 1):
+        font = ImageFont.truetype(str(collection), size, index=index)
+        ref = _tight(_render(font, text))
+        if ref.size and abs(ink.shape[0] - ref.shape[0]) <= 2 and abs(ink.shape[1] - ref.shape[1]) <= 3:
+            errors.append(_error(ink, ref))
+    return min(errors, default=float("inf"))
+
+
+def _verified_line(image, result, base_dir, collection):
+    """Check the complete reconstructed line, including spaces, against the input."""
+    from . import label_designer_app as host
+
+    tsv, size = result
+    words = []
+    line_id = None
+    for row in tsv.splitlines():
+        cols = row.split("\t")
+        if len(cols) != 12 or cols[0] != "5" or not cols[11].strip():
+            continue
+        if (line_id is not None and line_id != cols[1:5]) or len(words) >= 12:
+            return False
+        line_id = cols[1:5]
+        try:
+            x, y, w, h = map(int, cols[6:10])
+        except ValueError:
+            return False
+        text = check_word(image, (x, y, x+w, y+h), size, cols[11].strip(), base_dir)
+        words.append(dict(text=text, left=x, top=y, right=x+w, bottom=y+h))
+    if not words:
+        return False
+    words.sort(key=lambda word: word["left"])
+    line = host._join_ocr_words(words, image=image, ocr_size=size)
+    if not line or len(line) > 96 or not re.search("[가-힣0-9]", line):
+        return False
+    ink = _tight(255 - np.asarray(image.convert("L")))
+    if not ink.size:
+        return False
+    try:
+        # Face 1 is the Korean typeface from the bundled Noto collection.
+        return _line_error(ink, line, collection, index=1) < .10
+    except OSError:
+        return False
 
 
 def _resolve_scripts(image, single_tsv, mixed_tsv, collection, fallback):
@@ -104,24 +161,9 @@ def _resolve_scripts(image, single_tsv, mixed_tsv, collection, fallback):
     if not ink.size:
         return fallback
 
-    def distance(text):
-        trial = ImageFont.truetype(str(collection), 64)
-        sample = _tight(_render(trial, text))
-        if not sample.size:
-            return float("inf")
-        px = round(64 * ink.shape[1] / sample.shape[1])
-        if not 16 <= px <= 160:
-            return float("inf")
-        errors = []
-        for size in (px, px - 1, px + 1):
-            font = ImageFont.truetype(str(collection), size)
-            ref = _tight(_render(font, text))
-            if ref.size and abs(ink.shape[0] - ref.shape[0]) <= 2 and abs(ink.shape[1] - ref.shape[1]) <= 3:
-                errors.append(_error(ink, ref))
-        return min(errors, default=float("inf"))
-
     try:
-        first, second = distance(single), distance(mixed)
+        first = _line_error(ink, single, collection)
+        second = _line_error(ink, mixed, collection)
     except OSError:
         return fallback
     if first < .12 and first + .06 < second:
